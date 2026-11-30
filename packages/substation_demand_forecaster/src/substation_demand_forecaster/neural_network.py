@@ -1,9 +1,10 @@
 """The forward pass of the step-5 neural network and the read-out of its quantiles.
 
 `mlp` and `forward` are ported line by line from the functional reference in each bundle's
-`reference_check.py`, applying the stored weights by their `state_dict` names, so the two can be
-compared side by side. The forward pass runs in float32 on the CPU; the quantile read-out bisects
-each Gaussian mixture's cumulative distribution function in float64.
+`reference_check.py`, applying the stored weights by their `state_dict` names, so that each
+ported function can be compared side by side with its reference. The forward pass runs in float32
+on the CPU; the quantile read-out bisects each Gaussian mixture's cumulative distribution
+function (CDF) in float64.
 """
 
 from dataclasses import dataclass
@@ -32,7 +33,10 @@ class QuantileForecast:
 def mlp(
     *, w: dict[str, torch.Tensor], prefix: str, x: torch.Tensor, layers: tuple[int, ...]
 ) -> torch.Tensor:
-    """Apply Linear layers named `prefix.<i>` with an exact GELU between them (no dropout)."""
+    """Apply Linear layers named `prefix.<i>` with an exact GELU activation between them.
+
+    GELU is the Gaussian error linear unit. The layers apply no dropout.
+    """
     for k, i in enumerate(layers):
         x = F.linear(x, w[f"{prefix}.{i}.weight"], w[f"{prefix}.{i}.bias"])
         if k < len(layers) - 1:
@@ -44,7 +48,7 @@ def forward(
     *, w: dict[str, torch.Tensor], x: torch.Tensor, primary: torch.Tensor,
     expected: tuple[torch.Tensor, torch.Tensor], config: NetworkConfig,
 ) -> torch.Tensor:  # fmt: skip
-    """Return the nine raw outputs: 3 mixture logits, 3 means, and 3 log standard deviations.
+    """Return the 9 raw outputs: 3 mixture logits, 3 means, and 3 log standard deviations.
 
     Args:
         w: One seed's tensors.

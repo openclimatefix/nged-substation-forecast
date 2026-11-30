@@ -1,10 +1,10 @@
 # Setting up Sentry telemetry
 
 How to point this project's error telemetry, power-freshness warnings, and daily forecast check-in
-at a Sentry.io project — first testing it from your laptop, then turning it on in production. This
-page is the operational recipe. The design rationale, such as why the service uses an explicit
-failure hook rather than log capture and how the freshness warning models recovery, is on the [Send
-telemetry to Sentry](../architecture/production-deployment.md#send-telemetry-to-sentry) design page.
+at a Sentry.io project — first testing it from your laptop, then turning it on in production. The
+design rationale, such as why the service uses an explicit failure hook rather than log capture and
+how the freshness warning models recovery, is on the [Send telemetry to
+Sentry](../architecture/production-deployment.md#send-telemetry-to-sentry) design page.
 
 Everything here is **opt-in**: with no `SENTRY_DSN` configured, every Sentry code path is a no-op,
 so a laptop or CI run sends nothing until you deliberately set it up.

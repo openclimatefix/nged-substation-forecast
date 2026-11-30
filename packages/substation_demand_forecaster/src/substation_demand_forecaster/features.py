@@ -3,8 +3,8 @@
 Every rule here reproduces the research code the neural network was trained on, value for value:
 the golden tests compare each column against the bundle's fixtures. Times are period-ending
 half-hour stamps on research's grid (`GRID_START`, 30-minute steps). The native origin O is the
-00Z ENS run's initialisation time plus 9 hours, and one forecast holds the valid times from
-O + 30 minutes to O + 339 hours.
+initialisation time of the 00Z run of the ECMWF ensemble (ENS) plus 9 hours, and one forecast holds
+the valid times from O + 30 minutes to O + 339 hours.
 
 The input matrix has five groups of columns:
 
@@ -12,8 +12,8 @@ The input matrix has five groups of columns:
   `log1p` of the value clipped at zero;
 - 21 date-time columns (`sun_columns` and `calendar_columns`) and 2 lead columns;
 - 8 lag columns (`lag_columns`): the day and week lag of cleaned power, at least 24 hours before
-  O, each as a value, a missing flag, and an age code, then the two lags' grid indices, which pick
-  each lag's expected-weather row (`build_expected_rows`);
+  O, each as a value, a missing flag, and an age code, then the two lags' grid indices, which
+  pick each lag's expected-weather row (`build_expected_rows`);
 - the knot position of the per-Primary offset (`knot_position`);
 - 14 thermal-lag and solar-gain ("B1") columns (`b1_columns`), trailing aggregates over a series
   that holds the analysis proxy (`analysis_proxy`) up to O and the day's run after it.
@@ -117,8 +117,8 @@ class InputMatrix:
     `lead_hours` (Float64), and `target_grid_index` (Int64)."""
     raw: np.ndarray
     """Float32 (rows, 60). A lag's value is its power as a fraction of effective capacity, NaN
-    when missing; every other column of the lag block, the knot position, and the grid indices
-    hold the values the neural network reads."""
+    when missing. Every other column of the lag block, the knot position, and the grid indices
+    already hold the values the neural network reads."""
     standardised: np.ndarray
     """Float32 (rows, 60): what the neural network reads."""
 
@@ -135,7 +135,7 @@ class ExpectedRows:
     """`datetime64[us]` (rows,): the 00Z initialisation of the ENS run behind the row; NaT where
     no run covers the half-hour."""
     raw: np.ndarray
-    """Float32 (rows, 28): the seven ENS means (precipitation through `log1p`) and the 21
+    """Float32 (rows, 28): the 7 ENS means (precipitation through `log1p`) and the 21
     date-time columns of the half-hour; NaN where no run covers the half-hour."""
     standardised: np.ndarray
     """Float16 (rows, 28): standardised like the first 37 input columns, clipped, NaN as 0."""
@@ -174,7 +174,10 @@ def _stamp_us(index: int) -> int:
 
 
 def _solar_position(*, us: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
-    """Return pvlib's SPA apparent zenith and azimuth in degrees at UTC stamps, shape (2, n)."""
+    """Return the apparent zenith and azimuth in degrees at UTC stamps, shape (2, n).
+
+    The angles come from pvlib's solar position algorithm (SPA).
+    """
     position = spa.solar_position(
         us.astype(np.float64) / 1e6,
         latitude,
@@ -234,8 +237,9 @@ def _signed_days_to_nearest(*, days: np.ndarray, targets: np.ndarray) -> np.ndar
 def _holiday_gaps(*, local_dates: np.ndarray, calendar: CalendarConfig) -> np.ndarray:
     """Return days to the nearest England bank holiday (clipped) and to Christmas (NaN far away).
 
-    Both are positive before the day and negative after it. The holiday calendar spans one year
-    either side of the dates, which reaches every holiday within the clip.
+    The holiday gap and the Christmas gap are each positive on the days before the holiday and
+    negative on the days after it. The holiday calendar spans one year either side of the dates,
+    which reaches every holiday within the clip.
 
     Args:
         local_dates: Europe/London dates, `datetime64[D]`.
@@ -613,7 +617,7 @@ def _date_time_columns(
 
 
 def _weather_columns(values: np.ndarray) -> np.ndarray:
-    """Return the network's weather columns from summary values: precipitation through `log1p`.
+    """Return the neural network's weather columns from summary values, precipitation via `log1p`.
 
     Args:
         values: Float64 (..., 7 or 14), in the order of `WEATHER_VARIABLES` (and again for the
@@ -635,10 +639,10 @@ def build_expected_rows(
     """Return every Primary's expected-weather row at each half-hour a lag of this forecast reads.
 
     For each half-hour g in (O − 8 days, O − 1 day], the row comes from the ENS summary of the
-    freshest run whose native origin is strictly before g; a missing run falls back to the
-    next-freshest run that covers g. The row holds that run's seven means (precipitation through
-    `log1p`) and the 21 date-time columns of g. Where no run covers g, the row is NaN, which
-    standardises to 0.
+    freshest run whose native origin is strictly before g; a run with no row at g is skipped, and
+    the row comes from the next-freshest run that covers g. The row holds that run's 7 means
+    (precipitation through `log1p`) and the 21 date-time columns of g. Where no run covers g, the
+    row is NaN, which standardises to 0.
 
     Args:
         bundle: The bundle's Primaries and standardisers.

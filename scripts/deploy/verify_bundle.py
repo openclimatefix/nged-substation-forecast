@@ -26,7 +26,8 @@ NOT_SHIPPED_SUFFIX: Final[str] = ".pt"
 PINNED_LIBRARIES: Final[tuple[str, ...]] = ("holidays", "pvlib")
 """Libraries whose version changes the input columns, so the image must hold research's version.
 
-`holidays` decides the bank-holiday columns, and `pvlib` the sun columns."""
+`holidays` supplies the dates behind the bank-holiday columns, and `pvlib` computes the sun
+columns."""
 
 
 def _sha256(path: Path) -> str:

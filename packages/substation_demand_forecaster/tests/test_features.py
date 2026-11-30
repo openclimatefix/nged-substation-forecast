@@ -239,7 +239,8 @@ def test_expected_rows_come_from_the_freshest_run_strictly_before(bundle: Bundle
     origin = _DAY + PUBLICATION_DELAY
     assert len(rows.grid_index) == bundle.primaries.height * 7 * STEPS_PER_DAY
     temperature = 2  # mean_temperature_2m's position in the expected-weather row
-    # The run one day back has its native origin at O - 1 day, not strictly before that half-hour.
+    # The run 1 day back has its native origin at O - 1 day, which is not strictly before that
+    # half-hour.
     for stamp, back in [(origin - timedelta(days=1), 2), (origin - timedelta(days=7.5), 8)]:
         row = _row_at(rows, primary=1, stamp=stamp)
         assert rows.raw[row, temperature] == back

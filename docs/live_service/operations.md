@@ -377,9 +377,9 @@ metadata of a run that wrote a forecast also names the bundle that made the fore
 **Three metadata fields show how much telemetry the lags had.** `day_lag_missing_fraction` and
 `week_lag_missing_fraction` are the shares of the forecast's input rows, across all the Primaries,
 whose day lag or week lag has no cleaned reading. `n_primaries_without_readings` counts the
-Primaries with no cleaned reading at all in the 7 days the lags read. Those 7 days end 1 day before
-the native origin, which is 09:00 UTC on the partition's day: the 00Z ENS run's initialisation time
-plus 9 hours, when the neural network was trained to treat the run as available.
+Primaries with no cleaned reading at all in the 7 days the lags read. The native origin is 09:00 UTC
+on the partition's day: the 00Z ENS run's initialisation time plus 9 hours, which is when the neural
+network was trained to treat the run as available. The 7 days end 1 day before the native origin.
 
 **A run with `n_rows` 0 still shows as a green, materialised partition in the Dagster UI.** A
 backfill launched over the "missing" partitions therefore skips that day. To find the days whose run
@@ -429,7 +429,8 @@ lag window is reported as `primaries_without_readings`.
 The asset raises on a bundle that is missing, has an unknown format version, names a recipe or a
 constant that the code does not implement, or was trained on Copernicus Atmosphere Monitoring
 Service (CAMS) values that the service cannot compute. The asset also raises on output that fails
-the `PowerForecast` contract; for these faults, read the traceback, fix the image, and redeploy. The
+the `PowerForecast` contract. For a bundle fault or a contract failure, read the traceback, fix the
+image, and redeploy. The
 asset raises too on a partition whose 12:00 UTC origin is before the bundle's refit time, which
 [Backfilling a missed partition](#backfilling-a-missed-partition) covers.
 

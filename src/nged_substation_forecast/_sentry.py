@@ -4,38 +4,36 @@ The three mechanisms below are independent, and all are no-ops when Sentry is un
 laptops and CI need no Sentry configuration:
 
 - **Error telemetry** — `init_sentry` initialises the SDK once per process (a no-op unless
-  ``Settings.sentry_dsn`` is set), and the `sentry_capture_failure` Dagster failure hook reports the
-  real exception (with traceback) from inside the run worker, tagged `FAULT_CATEGORY_TAG` so an
-  alert rule can tell a failed run from the degradation events below. It reports neither a cancelled
-  run nor the bare ``RetryRequested`` wrapper around an exhausted in-band retry.
+  ``Settings.sentry_dsn`` is set), and the `sentry_capture_failure` Dagster failure hook reports
+  the real exception (with traceback) from inside the run worker, tagged `FAULT_CATEGORY_TAG` so
+  an alert rule can tell a failed run from the degradation events below. It reports neither a
+  cancelled run nor the bare ``RetryRequested`` wrapper around an exhausted in-band retry.
   `report_check_degradation` and `report_asset_degradation` cover the production faults the hook
   cannot see, because they never fail a run: a check, or an asset, that caught its own exception
-  instead of raising. The hook is used rather than
-  Sentry's ``LoggingIntegration`` log-to-event capture — which `init_sentry` explicitly disables —
-  because Dagster logs a step failure without ``exc_info``, so the log-based path would yield a
-  message-only event with no stack trace, *and* would fire for every ``ERROR`` log anywhere in the
-  process (Dagster's own startup/step logs, ad-hoc materialisations, even a swallowed telemetry
-  error), swamping Sentry with events the design never intended to send. The hook is attached to the
-  *scheduled* asset jobs only, so it covers the unattended production workload;
-  manual, backfill, and `register_experiment_job` runs are watched by the operator at the Dagster
-  UI, not Sentry.
-  `report_asset_retry` is the early warning for an asset that is about to retry: it sends the caught
-  exception at *warning* level on the first failed attempt, so the operator learns of the fault
-  hours before the last retry fails. It is called from inside the asset, so it also fires in a
-  manual or backfill run.
+  instead of raising. The hook is used rather than Sentry's ``LoggingIntegration`` log-to-event
+  capture — which `init_sentry` explicitly disables — because Dagster logs a step failure without
+  ``exc_info``, so the log-based path would yield a message-only event with no stack trace, *and*
+  would fire for every ``ERROR`` log anywhere in the process (Dagster's own startup/step logs,
+  ad-hoc materialisations, even a swallowed telemetry error), swamping Sentry with events the
+  design never intended to send. The hook is attached to the *scheduled* asset jobs only, so it
+  covers the unattended production workload; manual, backfill, and `register_experiment_job` runs
+  are watched by the operator at the Dagster UI, not Sentry. `report_asset_retry` is the early
+  warning for an asset that is about to retry: it sends the caught exception at *warning* level
+  on the first failed attempt, so the operator learns of the fault hours before the last retry
+  fails. It is called from inside the asset, so it also fires in a manual or backfill run.
 - **The missed-check-in alarm** — `send_primary_substation_forecast_checkin` sends a
   *success-only* check-in to a Sentry cron monitor after each daily
   ``live_primary_substation_forecasts`` run that writes today's forecast. It is gated on
-  ``Settings.sentry_monitor_forecasts`` (not the DSN), so a laptop with a DSN set for error testing
-  never checks in to the production monitor. Sentry fires the alarm on the *absence* of a check-in
-  past the margin, because a dead daemon cannot report itself; in-band run errors are handled by
-  the failure hook above, never by this check-in.
+  ``Settings.sentry_monitor_forecasts`` (not the DSN), so a laptop with a DSN set for error
+  testing never checks in to the production monitor. Sentry fires the alarm on the *absence* of a
+  check-in past the margin, because a dead daemon cannot report itself. In-band run errors are
+  handled by the failure hook above, never by this check-in.
 - **Freshness warnings** — `report_power_freshness` forwards the ``power_data_is_fresh`` asset
   check's per-series staleness to Sentry as a *warning*-level event when any series is late.
-  Gated on the DSN like error telemetry, and fingerprinted per
-  environment so each deployment gets its own ongoing issue. Because a warning event models only
-  one direction of a two-way state (stale vs recovered), recovery is signalled by the events
-  *stopping* and is resolved by the operator — see the design page's freshness section.
+  Gated on the DSN like error telemetry, and fingerprinted per environment so each deployment
+  gets its own ongoing issue. Because a warning event models only one direction of a two-way
+  state (stale vs recovered), recovery is signalled by the events *stopping* and is resolved by
+  the operator — see the design page's freshness section.
 
 The ``environment`` tag (``Settings.sentry_environment``) separates deployments: ``production``
 on the always-on box, ``<name>-laptop`` on each developer's machine. An alert rule scoped to
@@ -92,7 +90,7 @@ PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: 
 }
 """The daily 12:00 UTC schedule, plus 300 minutes of grace before a day counts as missed.
 
-The asset retries a missing ECMWF ENS run every 30 minutes until about 16:00 UTC, and a run then
+The asset retries a missing ECMWF ENS run every 30 minutes until about 16:00 UTC. A run then
 takes a few minutes, so a healthy day can check in as late as about 16:10 UTC. The 5-hour margin
 moves the alarm to 17:00 UTC, past that last retry. Only *success* check-ins are sent, so the alarm
 keys off missed check-ins alone; ``max_runtime`` is omitted because it needs an ``in_progress``
@@ -254,7 +252,8 @@ def report_asset_degradation(
     Closes the same gap as `report_check_degradation` below, for an asset:
     ``power_time_series_and_metadata`` catches a failure of the ``TimeSeriesMetadata`` table upsert
     so that the power write still happens (rule 1 of
-    [The rules](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/inherent-stability/#the-rules)).
+    [The
+    rules](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/inherent-stability/#the-rules)).
 
     A no-op when Sentry is uninitialised (empty DSN), and never raises.
 
@@ -309,12 +308,13 @@ def report_check_degradation(check_name: str, exc: BaseException) -> None:
     """Report an asset check that could not evaluate its own inputs, as a Sentry error event.
 
     Every caller catches everything rather than raising (rule 7 of
-    [The rules](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/inherent-stability/#the-rules)),
-    so the run no longer fails and `sentry_capture_failure` no longer fires. Without this,
-    a check that cannot read its own inputs would show up only as a yellow tick in Dagster's Checks
-    view — and ``power_time_series_and_metadata_job`` has no cron monitor to notice the silence, so
-    nobody would be told. Sending the same exception the failure hook used to send restores the
-    signal without restoring the failure.
+    [The
+    rules](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/inherent-stability/#the-rules)),
+    so the run no longer fails and `sentry_capture_failure` no longer fires. Without this, a check
+    that cannot read its own inputs would show up only as a yellow tick in Dagster's Checks view —
+    and ``power_time_series_and_metadata_job`` has no cron monitor to notice the silence, so nobody
+    would be told. Sending the same exception the failure hook used to send restores the signal
+    without restoring the failure.
 
     A no-op when Sentry is uninitialised (empty DSN), like every other path here, and never raises:
     it is called from inside a check's own ``except`` handler, where a raise would escape the guard
@@ -340,8 +340,8 @@ def send_primary_substation_forecast_checkin(
 
     A no-op unless ``settings.sentry_monitor_forecasts`` is set. Sends a single ``OK`` check-in,
     never ``in_progress`` or ``error``, so the alarm fires only on the *absence* of a check-in.
-    Never raises: it runs after the asset has committed its Delta write, so a raise would report
-    the run as failed while the rows it produced sit committed.
+    Never raises: the function runs after the asset has committed its Delta write, so a raise would
+    report the run as failed while the rows the asset produced sit committed.
 
     Args:
         settings: The project settings carrying ``sentry_monitor_forecasts``.

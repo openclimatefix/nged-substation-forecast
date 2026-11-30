@@ -177,12 +177,12 @@ git rev-parse --short=8 HEAD
 ```
 
 An uncommitted change would be built into the image under the tag of a commit that does not contain
-the change. The build never contacts MLflow. The one trained model the image carries is the bundle
-of the step-5 neural network: the demand-forecasting neural network that research experiment 677
-built up one component at a time, as it stood after step 5. The build copies the bundle from a
-directory you name in [Step 4](#step-4-build-and-verify-the-image). Have that directory ready: it is
-the bundle the research repository exported for the month, the directory holding the bundle's
-`manifest.json`.
+the change. The build never contacts MLflow. The image carries one trained neural network, the
+step-5 neural network, as a bundle. The step-5 neural network is the demand-forecasting neural
+network that research experiment 677 built up one component at a time, as it stood after step 5. The
+build copies the bundle from a directory you name in [Step 4](#step-4-build-and-verify-the-image).
+Have that directory ready: it is the bundle the research repository exported for the month, the
+directory holding the bundle's `manifest.json`.
 
 ## Step 4 — Build and verify the image
 
@@ -1220,8 +1220,9 @@ daemons with green heartbeats.
 
 ## Step 16 — Turn on the schedules and verify end-to-end
 
-1. **First time only — delete a `power_forecasts` table that has the old schema.** An earlier
-   release stored one row per ensemble member, with the columns `ensemble_member` and `power_fcst`.
+1. **First time only — delete a `power_forecasts` table that has the old schema.** A
+   `power_forecasts` table written before the schema changed holds one row per ensemble member,
+   with the columns `ensemble_member` and `power_fcst`.
    The current schema has the 13 quantile columns `power_fcst_p1` to `power_fcst_p99` instead.
    `live_primary_substation_forecasts` cannot write to the old table: every run fails with
    `deltalake` `SchemaMismatchError: Cannot cast schema, number of fields does not match`. Check the

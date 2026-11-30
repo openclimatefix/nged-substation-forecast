@@ -1,7 +1,7 @@
 """The daily production forecast for the 16 Primaries, from the step-5 neural network.
 
-`live_primary_substation_forecasts` runs `substation_demand_forecaster` on the day's 00Z ECMWF ENS
-run and writes one row per Primary and half-hour to the `power_forecasts` Delta table.
+`live_primary_substation_forecasts` runs `substation_demand_forecaster` on the day's 00Z ECMWF
+ENS run and writes one row per Primary and half-hour to the `power_forecasts` Delta table.
 """
 
 from collections.abc import Callable
@@ -76,8 +76,8 @@ FORECAST_HORIZON: Final[timedelta] = timedelta(days=14)
 later."""
 
 HISTORY_DAYS: Final[int] = 13
-"""How many daily 00Z runs before the day's run the forecast reads: enough to reach the 12 days
-before the 09:00 UTC native origin that the cold-snap column looks back over."""
+"""How many daily 00Z runs before the day's run the forecast reads: 13, enough to reach back 12 days
+before the 09:00 UTC native origin, which is how far the cold-snap column looks back."""
 
 POWER_HISTORY: Final[timedelta] = timedelta(days=9)
 """How far before the native origin the cleaned-power read reaches; the week lag reaches 8 days
@@ -89,7 +89,7 @@ MAX_RETRIES: Final[int] = 8
 
 `ecmwf_ens` starts at 10:30 UTC and retries 8 times, 30 minutes apart, each wait counted from the
 end of the failed attempt. A failed attempt measured 81 s, so the last attempt starts at about
-14:41 UTC, and a successful attempt with its checks and its write takes up to about 10 minutes, so
+14:41 UTC. A successful attempt with its checks and its write takes up to about 10 minutes, so
 `ecmwf_ens` normally finishes by about 14:51 UTC. The forecast's last attempt clears that by more
 than an hour. It still clears the end of `ecmwf_ens` by 30 minutes when every failed `ecmwf_ens`
 attempt takes 6 minutes, about 4 times the measured time, because 14:30 + 8 × 6 min + 10 min is
@@ -172,7 +172,7 @@ def describe_day_run_faults(
 ) -> list[str]:
     """Return one sentence per way the day's run falls short of a whole run in the Primaries' cells.
 
-    The forecast is still made from the members and values present, and a value still missing goes
+    The forecast is still made from the members and values present. A value still missing goes
     through the standardiser as the training mean, so these faults degrade the forecast silently
     unless they are reported. The five cases, in the order they are returned, are a cell with no
     rows, a cell with fewer than 51 members at some lead, a lead missing inside the run, a run that
@@ -396,8 +396,8 @@ def months_past_refit(*, bundle: Bundle, nwp_init_time: datetime) -> int:
     """Return how many calendar months the day's run falls after the bundle's refit month.
 
     A real bundle's last offset knot is its refit month, so a positive value means the forecast's
-    valid times sit past the last knot, where the offset is held flat. A monthly refit keeps the
-    value at 0.
+    valid times sit past the last knot, where the offset is held flat. Under monthly refits the
+    value is 0 once the month's bundle is installed, and 1 on the days of the month before that.
     """
     refit = datetime.strptime(bundle.refit_month, "%Y-%m").replace(tzinfo=UTC)
     return (nwp_init_time.year - refit.year) * 12 + nwp_init_time.month - refit.month
@@ -431,8 +431,8 @@ def _report_stale_bundle(*, settings: Settings, bundle: Bundle, nwp_init_time: d
 def _refuse_a_forecast_before_the_refit_time(*, bundle: Bundle, partition_key: str) -> None:
     """Raise `Failure` when the partition's 12:00 UTC origin is before the bundle's refit time.
 
-    The refit trained on rows whose origin is at or before `refit_time_utc`, so a forecast from an
-    earlier origin would have seen the readings it forecasts.
+    The refit trained on rows whose origin is at or before `refit_time_utc`, so a forecast from
+    an earlier origin would have seen the readings it forecasts.
     """
     origin = partition_nwp_init_time(partition_key) + timedelta(hours=FORECAST_INIT_HOUR_UTC)
     if origin < bundle.refit_time_utc:
@@ -544,12 +544,12 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     """Forecast the 16 Primaries' demand for 14 days from the day's 00Z ECMWF ENS run.
 
     **What it reads and writes.** The partition is a day of ``ecmwf_ens_partitions``. The asset
-    reads that day's 00Z ENS run and the 13 daily runs before it from the ``nwp`` Delta table that
-    ``ecmwf_ens`` writes, and the Primaries' cleaned readings from the
-    ``cleaned_power_time_series`` table that ``clean_nged_power_data`` writes. It loads the step-5
-    neural network's bundle. The Primaries and their capacities come from the bundle, never from
-    the ``TimeSeriesMetadata`` table. It writes to ``power_forecasts``, under ``experiment_name``
-    ``primary_substation_demand_forecaster`` and ``fold_id`` ``"live"``, with
+    reads that day's 00Z ENS run and the 13 daily runs before it from the ``nwp`` Delta table
+    that ``ecmwf_ens`` writes, and the Primaries' cleaned readings from the
+    ``cleaned_power_time_series`` table that ``clean_nged_power_data`` writes. It loads the
+    step-5 neural network's bundle. The Primaries and their capacities come from the bundle,
+    never from the ``TimeSeriesMetadata`` table. It writes to ``power_forecasts``, under
+    ``experiment_name`` ``primary_substation_demand_forecaster`` and ``fold_id`` ``"live"``, with
     ``power_fcst_init_time`` at 12:00 UTC on the partition's day. A re-run replaces that
     ``power_fcst_init_time``'s rows.
 
@@ -562,10 +562,11 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     **What a degraded run looks like.** Each of these reaches Sentry tagged
     ``degraded_asset=live_primary_substation_forecasts``:
 
-    - The day's run is absent, or has no rows in any of the Primaries' H3 cells: the asset retries
-      every 30 minutes up to 8 times, with a Sentry warning on the first retry. If the run is
-      still unusable, the asset reports the degradation and finishes without writing or checking
-      in, so that day has no forecast. A backfill of a run more than 36 hours old does not retry.
+    - The day's run is absent, or has no rows in any of the Primaries' H3 cells: the asset
+      retries every 30 minutes up to 8 times, with a Sentry warning on the first retry. If the
+      run is still unusable, the asset reports the degradation and finishes without writing or
+      checking in, so that day has no forecast. A backfill of a run more than 36 hours old does
+      not retry.
     - A history run is missing: the thermal-lag and solar-gain columns are computed from the
       history that remains, as research computes them, the lags' expected-weather rows fall back
       to the next-freshest run, and the asset names the missing runs.
@@ -574,9 +575,9 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
       names the faults.
     - No ENS run covers some of the lags' expected-weather rows: those rows read zeros, and the
       asset counts them.
-    - The day's run falls two or more months after the bundle's refit month, or one month after it
-      and past the 7th of the month: the offset is held at the last knot's value, and the asset
-      names the bundle.
+    - The day's run falls two or more months after the bundle's refit month, or one month after
+      it and past the 7th of the month: the offset is held at the last knot's value, and the
+      asset names the bundle.
     - A Primary has no cleaned reading in the 7 days the lags read, which end 1 day before the
       native origin: its day and week lags read the missing encoding, and the asset names the
       Primary.
@@ -584,15 +585,15 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     A day or week lag with no cleaned reading makes the neural network read the missing encoding,
     which it was trained with, and the forecast degrades towards the lag-free forecast. A single
     missing lag is not reported, because stale telemetry has its own check,
-    ``power_data_is_fresh``; ``day_lag_missing_fraction`` and ``week_lag_missing_fraction`` in the
-    output metadata give the share of input rows whose lag is missing.
+    ``power_data_is_fresh``; ``day_lag_missing_fraction`` and ``week_lag_missing_fraction`` in
+    the output metadata give the share of input rows whose lag is missing.
 
     A bundle that is missing, has an unknown format version, or was trained on CAMS values the
     service cannot reproduce raises, because that is a deployment fault of ours. So does a
-    partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the bundle
-    was trained on the readings that forecast would cover. A backfill
-    reads the runs initialised up to its own day, so it sees the weather the live run saw; its lags
-    can differ from the live run's, because late telemetry is now on disk.
+    partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the
+    bundle was trained on the readings that forecast would cover. A backfill reads the runs
+    initialised up to its own day, so it sees the weather the live run saw. The backfill's lags
+    can differ from the live run's lags, because late telemetry is now on disk.
     """
     settings = Settings()
     nwp_init_time = partition_nwp_init_time(context.partition_key)

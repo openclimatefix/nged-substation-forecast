@@ -4,8 +4,10 @@
 forecasts no series, while research has a neural network for the 16 Primaries that beats the manual
 heuristic and climatology at every lead band. The neural network is step 5 of research experiment
 677 at monthly refits. Training stays in `nged-ml-research`, so production needs inference only,
-from a plain directory of weights and constants that research experiment 705 exports. The goal is a
-daily forecast for the Primaries in the live service before the Christmas 2026 break.
+from a plain directory of weights and constants that research exports. Research experiment 705
+(the design and first export of the step-5 bundle) defined that directory, and research experiment
+727 (the re-export of the step-5 bundle as bundle format 2) exports the bundles production serves.
+The goal is a daily forecast for the Primaries in the live service before the Christmas 2026 break.
 
 **The planned solution.** A new workspace package, `substation_demand_forecaster`, rebuilds the
 neural network's 60 input columns from the `nwp` and `cleaned_power_time_series` Delta tables, runs
@@ -22,10 +24,10 @@ after this plan's code merges.
 ## Verdict, size, and departures
 
 **Verdict: worth implementing, as the issue describes.** The maintainer chose the step-5 neural
-network over the full Candidate on 2026-11-18. Experiment 677 measured a normalised MAE of the
-median of 7.39 and a CRPS of 4.19 points of capacity for step 5 at monthly refits, against 7.48 and
-4.26 for the Candidate. Step 5 also needs no daily K1 run, no stored lag-free table, and no
-neighbour list.
+network over the full Candidate on 2026-11-18. Experiment 677 measured a normalised mean absolute
+error (MAE) of the median of 7.39 and a continuous ranked probability score (CRPS) of 4.19 points of
+capacity for step 5 at monthly refits, against 7.48 and 4.26 for the Candidate. Step 5 also needs no
+daily K1 run, no stored lag-free table, and no neighbour list.
 
 **Size: complex.** The five triggers:
 
@@ -39,7 +41,9 @@ neighbour list.
 - **Callers I could not name without searching:** does not fire. `select_analysis_proxy` and
   `_upsample_nwp_to_half_hourly` are called unchanged, and every other function is new.
 
-**Reviews: both plan reviews (simplicity, then correctness), and all three diff reviews.**
+**Reviews: both plan reviews (simplicity, then correctness), then, on the diff, an Opus
+correctness review, a mutation review, a Fable review, a `/code-review` at medium effort, two Opus
+prose sweeps, a Sonnet prose review, and a final Opus correctness review.**
 
 **The contract change has landed.** The maintainer decided on 2026-11-18 that `PowerForecast` itself
 changes from one `power_fcst` per `ensemble_member` to 13 `Float32` quantile columns at the levels
@@ -74,8 +78,9 @@ series and half-hour, with no member structure.
    from today's `TimeSeriesMetadata` table.
 3. **The asset checks that today's 00Z run is present** with the existing
    `_available_nwp_init_times`. If it is not, the asset raises `RetryRequested` every 30 minutes,
-   up to 6 times, so until 15:00 UTC. That is 30 minutes after the last retry of `ecmwf_ens`
-   (8 retries from 10:30 UTC), which can itself take about 10 minutes to finish.
+   up to 8 times, so until about 16:00 UTC. The asset's last attempt therefore starts more than an
+   hour after `ecmwf_ens` normally finishes its own last retry (8 retries from 10:30 UTC, ending by
+   about 14:51 UTC).
 4. **The asset reads the NWP it needs in one scan** of the `nwp` Delta table, pruned to the 16 H3
    cells and to the runs with `init_time` at or after the 00Z run of the day 13 days before the
    native origin's date, up to today's 00Z run, so the scan includes the 00Z run 13 days back. The
@@ -87,32 +92,34 @@ series and half-hour, with no member structure.
 5. **`substation_demand_forecaster.ens_summary.summarise_runs(nwp, primaries)` builds the ENS
    summary per run.** It first joins each H3 cell to the Primaries' `time_series_id`, drops
    `h3_index`, and renames `init_time` to `nwp_init_time`, because `_upsample_nwp_to_half_hourly`
-   raises on any other column. It then calls `_upsample_nwp_to_half_hourly` on each member
-   separately, with the Primaries' coordinates as `solar_coordinates` and
+   raises on any other column. It then calls `_upsample_nwp_to_half_hourly` once on all members
+   together, with `ensemble_member` as one of the keys, so that each member is interpolated on its
+   own. The call passes the Primaries' coordinates as `solar_coordinates` and
    `strict_radiation_schedule=False`, so that one run with an unusual radiation lead degrades
    instead of failing the asset. It derives `wind_speed_10m = sqrt(u² + v²)` per member, and only
-   then takes the member mean and the population standard deviation (`ddof=0`). Experiment 705 found
-   that averaging first is wrong by up to 4.24 m/s in wind speed. Precipitation gets `log1p` of the
+   then takes the member mean and the population standard deviation (`ddof=0`). On the run of
+   2026-04-01, experiment 705 found that averaging the members first and interpolating once gives
+   wind speeds up to 4.24 m/s away from research's stored summary. Precipitation gets `log1p` of the
    value clipped at zero, applied to both the mean and the standard deviation, as the bundle's
    `ens_summary_recipe` states. The summary is built out to 351 hours after the 00Z run, because
    research's daily minimum and maximum temperature columns cover the whole local day of the last
-   valid time. Step 6 then crops the input rows to the 339-hour horizon. The upsample is called once
-   on all members together with a member key, not once per member.
+   valid time. Step 6 then crops the input rows to the 339-hour horizon.
 6. **`substation_demand_forecaster.features.build_input_matrix(...)` builds the 60 columns** for
    each (Primary, valid half-hour) from the native origin plus 0.5 hours to plus 339 hours, in the
-   order of `components/step5/columns.json`. The function takes the recipe from the component
-   folder that the bundle's manifest lists, and dispatches on that name through one dictionary of
-   recipes, so that the same package can later serve BSPs and GSPs with a different recipe. Only
-   `step5` exists today, and a bundle that names another recipe raises `ValueError`, because that
-   is our own packaging bug:
+   order of `components/step5/columns.json`. The function takes the recipe from the component folder
+   that the bundle's manifest lists, and dispatches on that name through one dictionary of recipes,
+   so that the same package can later serve bulk supply points (BSPs) and grid supply points (GSPs)
+   with a different recipe. Only `step5` exists today, and a bundle that names another recipe raises
+   `ValueError`, because that is our own packaging bug:
     - the 14 ENS means and standard deviations of today's run;
     - the 21 calendar and sun columns, computed from the valid time. The sun columns are the
       apparent zenith cosine and the azimuth sine and cosine at the half-hour's stamp minus 15
-      minutes, computed with pvlib's SPA on numpy arrays (`pvlib.spa.solar_position_numpy`), to
-      match research's `pvlib.solarposition.get_solarposition`. The calendar columns are the
-      local-hour sines and cosines at 24 and 12 hours in Europe/London, a one-hot day of week, the
-      COVID flag, three Christmas columns, and three bank-holiday columns from the `holidays`
-      package's England calendar, as research experiment 87 computes them;
+      minutes, computed with pvlib's implementation of the solar position algorithm (SPA) on numpy
+      arrays (`pvlib.spa.solar_position_numpy`), to match research's
+      `pvlib.solarposition.get_solarposition`. The calendar columns are the local-hour sines and
+      cosines at 24 and 12 hours in Europe/London, a one-hot day of week, the COVID flag, three
+      Christmas columns, and three bank-holiday columns from the `holidays` package's England
+      calendar, as research experiment 87 computes them;
     - the 2 lead columns (lead over 336 hours, and its square root);
     - the 14 thermal-lag and solar-gain ("B1") columns, built over the analysis-proxy history
       before the native origin and today's run after it, with the two previous-day CAMS columns set
@@ -189,7 +196,7 @@ series and half-hour, with no member structure.
 
 #### The main error-handling paths
 
-- **Today's 00Z run is absent at 15:00 UTC**: the asset reports a degradation to Sentry tagged
+- **Today's 00Z run is absent at about 16:00 UTC**: the asset reports a degradation to Sentry tagged
   `degraded_asset=live_primary_substation_forecasts`, naming the run, and finishes without writing.
   It does not forecast from yesterday's run, because every lead would be 24 hours longer than the
   neural network trained on. The service then writes no forecast for that day, because no other
@@ -358,9 +365,9 @@ of research backtest origins, drop one history run at a time from the 13-day win
 13 positions in turn), rebuild the 60 input columns, and run the forecast. Report the largest change
 in each of the 14 thermal-lag columns, the largest change in the p50 quantile as a fraction of
 capacity, and the largest change in the p5 to p95 interval width. The number says how much a single
-missing run costs, and so whether the degradation report is enough or the asset should also widen
-the bands. It is a measurement, not a gate: the plan changes only if the change is larger than the
-bundle's own seed-to-seed spread.
+missing run changes the forecast, and so whether the degradation report is enough or the asset
+should also widen the bands. The measurement is not a gate: the plan changes only if the measured
+change is larger than the bundle's own seed-to-seed spread.
 
 ## Verification commands
 
@@ -407,8 +414,8 @@ scripts/deploy/build_and_verify_image.sh   # bundle checksums and copy
   days later, which adds one row that research never scored.
 - **The zero clamp on the eight MVA Primaries.** The step-5 fixtures are unclamped, and the golden
   tests compare before the clamp. Decided on 2026-11-27: clamp, because an apparent-power series
-  cannot be negative and clamping keeps each row's quantiles non-decreasing. The cost is that the
-  clamped quantiles differ slightly from the unclamped ones that research scored.
+  cannot be negative and clamping keeps each row's quantiles non-decreasing. The clamped quantiles
+  therefore differ slightly from the unclamped quantiles that research scored.
 - **Which bundle ships and its release number.** The production bundle is `drop/2026-10`, and the
   bundle's `model_release` is 0, which means "not a release". Decided on 2026-11-27: ship it as 0
   for the first live runs, and cut a numbered release when the first monthly refit that production
@@ -416,7 +423,7 @@ scripts/deploy/build_and_verify_image.sh   # bundle checksums and copy
   past 2026-10-31 and first runs on about 2026-12-06, so origins from 2026-12-01 to 2026-12-05 use
   the October weights.
 - **Whether research's ENS summaries equal production's.** Research calls
-  `_upsample_nwp_to_half_hourly` per member on its own archive, and nobody has checked that the
+  `_upsample_nwp_to_half_hourly` per member on its own archive, and this plan has not checked that the
   archive equals production's `nwp` table, so the 1e-5 golden test on the summary may fail for a
   reason that is not a bug. The first implementation step runs that comparison before anything else
   depends on it. The analysis-proxy window was verified on one Primary, one origin, and two
@@ -452,5 +459,5 @@ columns now come from pvlib's SPA. The
 `definitions.py` and root `pyproject.toml` steps were added, and the `_upsample_nwp_to_half_hourly`
 column and `strict_radiation_schedule` traps are now handled. The B1 fallback now follows research's
 finite-value aggregation, the expected-weather fallback is specified, and the analysis-proxy unit
-test was replaced. The retry window now ends at 15:00 UTC. The version string, the release number's
+test was replaced. The retry window now ends at about 16:00 UTC. The version string, the release number's
 source, and the backfill retry rule were fixed.

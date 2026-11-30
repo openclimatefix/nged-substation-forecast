@@ -4,8 +4,8 @@ Research exports one bundle per monthly refit. The bundle is a plain directory, 
 own `README.md`: `manifest.json` (format version, release number, seeds, file list),
 `config.json` (every constant of the recipe), `primaries.json` (the 16 Primaries), and one
 component folder holding the column order, the standardisers, the offset knots, and each seed's
-weights as `seed<N>.npz`. `load_bundle` reads all of it once and returns a frozen `Bundle`, so
-nothing downstream reads a file.
+weights as `seed<N>.npz`. `load_bundle` reads every file of the bundle once and returns a frozen
+`Bundle`, so nothing downstream reads a file.
 """
 
 import json
@@ -26,7 +26,10 @@ STEP5_RECIPE: Final[str] = "demand_network_step5"
 """The manifest's `kind` of the one recipe this package implements."""
 
 NATIVE_ORIGIN_HOUR_UTC: Final[int] = 9
-"""The neural network treats the 00Z ENS run as available at 09:00 UTC: the native origin."""
+"""The hour at which the neural network treats the 00Z ECMWF ensemble (ENS) run as available.
+
+That time, 09:00 UTC, is the native origin.
+"""
 
 PUBLICATION_DELAY: Final[timedelta] = timedelta(hours=NATIVE_ORIGIN_HOUR_UTC)
 """Native origin minus the ENS run's initialisation time."""
@@ -60,9 +63,9 @@ B1_TRAILING_WINDOW_STEPS: Final[tuple[int, int, int]] = (6, 12, 48)
 SERVABLE_CAMS_COLUMNS_SOURCE: Final[str] = "arm drop"
 """The `cams_columns_source` of a bundle the live service can serve.
 
-Production fills the two previous-day CAMS columns with zeros, which is how the CAMS-free arm
-(`drop`) was trained. A bundle trained on real CAMS values (`arm replay`) would read zeros it never
-saw in training.
+Production fills the two previous-day Copernicus Atmosphere Monitoring Service (CAMS) columns with
+zeros, which is how the CAMS-free arm (`drop`) was trained. A bundle trained on real CAMS values
+(`arm replay`) would read zeros it never saw in training.
 """
 
 _HOLIDAY_CALENDAR: Final[str] = "holidays.country_holidays('GB', subdiv='ENG')"
@@ -152,7 +155,7 @@ class Bundle:
     """Everything the forecast reads from one exported bundle."""
 
     model_release: int
-    """0 for a bundle that is not a release of the forecasting model, otherwise its number."""
+    """The release number that production gives the bundle's neural network, 0 if not a release."""
     research_commit: str
     refit_month: str
     refit_time_utc: datetime
@@ -351,8 +354,10 @@ def load_bundle(path: Path) -> Bundle:
         The bundle's constants, standardisers, Primaries, and each seed's weights.
 
     Raises:
-        ValueError: If the format version, the recipe, or a constant is one this package does not
-            implement.
+        ValueError: If the format version, the number of components, the recipe, the quantile
+            levels, or another constant is one this package does not implement; if the manifest
+            lists a different number of seeds than weights files; or if `primaries.json` or the
+            target statistics in `standardisers.json` are not in `primary_index` order.
     """
     manifest = _read_json(path / "manifest.json")
     _check(

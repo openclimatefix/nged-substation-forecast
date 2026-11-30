@@ -31,7 +31,7 @@ rows, in [Performance and Scale](performance.md#the-other-hard-ceiling-polars-32
   also depends on. `pvlib` is the example: the dev group lists pvlib as the radiation test's
   independent solar-position reference, and `substation_demand_forecaster` pins pvlib as a runtime
   dependency to compute the forecast's sun columns. The check that a test-only package stays out of
-  the image is one command, and it belongs in the pull request that adds such a dependency:
+  the image is one command. Run the command in the pull request that adds a test-only dependency:
 
     ```bash
     test "$(uv export --no-dev --format requirements-txt | grep -ciE '^(moto|pytest)==')" -eq 0

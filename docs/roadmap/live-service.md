@@ -81,14 +81,13 @@ health](engineering-health.md#scientific-rigor-tests-and-cleanup).*
 
 ## Live forecast assets
 
-**The design gives each time-series type a live Dagster asset of its own, and one live forecast
-asset exists: `live_primary_substation_forecasts`, for the 16 Primary substations.**
-Each live asset owns its partitions and its schedule, and writes `fold_id="live"` rows
-to `power_forecasts`. The helpers a live asset reuses sit in neutral modules: the NWP-run lookup
-`_available_nwp_init_times` in `defs/assets.py`, beside `ecmwf_ens`, and `write_power_forecasts`
-in the `delta_store` package. [Operating the live service](../live_service/operations.md) is the
-permanent home this page's shipped material moves to (and, eventually, this whole page, once every
-section below has landed).
+**The design gives each time-series type a live Dagster asset of its own. One live forecast asset
+exists: `live_primary_substation_forecasts`, for the 16 Primary substations.** Each live asset owns
+its partitions and its schedule, and writes `fold_id="live"` rows to `power_forecasts`. The helpers
+a live asset reuses sit in neutral modules: the NWP-run lookup `_available_nwp_init_times` in
+`defs/assets.py`, beside `ecmwf_ens`, and `write_power_forecasts` in the `delta_store` package.
+[Operating the live service](../live_service/operations.md) is the permanent home this page's
+shipped material moves to (and, eventually, this whole page, once every section below has landed).
 
 ## Production model artifacts
 

@@ -256,7 +256,8 @@ def test_a_missing_day_run_sends_no_checkin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(module, "datetime", _Noon)
-    monkeypatch.setattr(module, "MAX_RETRIES", 0)  # today's run, so the first attempt is the last
+    # Today's run is recent enough to retry, so `MAX_RETRIES` of 0 makes the first attempt the last.
+    monkeypatch.setattr(module, "MAX_RETRIES", 0)
     _write_nwp(env["nwp"], days_back=list(range(1, 14)))
     _materialize(dagster_instance)
     assert [call["fingerprint"][1] for call in degradations] == ["day_run_missing"]
@@ -511,7 +512,7 @@ def test_months_past_refit_counts_calendar_months(
     [
         # A bundle of the next month, so the partition is before its refit month.
         ("2026-05", "2026-05-01T00:00:00+00:00"),
-        # A refit time one second after the partition's 12:00 UTC origin.
+        # A refit time 1 second after the partition's 12:00 UTC origin.
         ("2026-04", "2026-04-17T12:00:01+00:00"),
     ],
 )
@@ -576,7 +577,8 @@ def test_a_day_run_without_any_primarys_cell_writes_nothing_on_the_last_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(module, "datetime", _Noon)
-    monkeypatch.setattr(module, "MAX_RETRIES", 0)  # today's run, so the first attempt is the last
+    # Today's run is recent enough to retry, so `MAX_RETRIES` of 0 makes the first attempt the last.
+    monkeypatch.setattr(module, "MAX_RETRIES", 0)
     _write_nwp(env["nwp"], days_back=list(range(14)), day_run_cells=(_CELLS[0] + 1,))
     metadata = _materialize(dagster_instance)
     assert metadata["n_rows"] == 0
@@ -638,7 +640,11 @@ def test_the_metadata_counts_missing_lags_and_primaries_without_readings(
 
 
 def test_the_forecasts_last_attempt_clears_a_slow_ecmwf_ens_by_30_minutes() -> None:
-    """`ecmwf_ens`'s last attempt ends after its retries, 8 failed 6-minute attempts, and 10 min."""
+    """Check the forecast's last attempt starts at least 30 minutes after a slow `ecmwf_ens` ends.
+
+    The slow `ecmwf_ens` starts at 10:30 UTC and makes 8 retries, each a 6-minute failed attempt
+    followed by a 30-minute wait, then a final 10-minute successful attempt.
+    """
     ens_end = (
         timedelta(hours=10, minutes=30)
         + ingest_assets._ECMWF_ENS_MAX_RETRIES
@@ -742,7 +748,7 @@ def test_a_primary_with_readings_in_part_of_the_lag_window_is_not_reported(
     env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
 ) -> None:
     # Primary 102 has no reading in the last 3 days, so every day lag and some week lags are
-    # missing, but the older half of the lag window still has readings.
+    # missing, but the older 5 of the lag window's 7 days still have readings.
     partial = PRIMARIES[1]["time_series_id"]
     write_cleaned_copy(
         env["nged"] / "power_time_series.delta",

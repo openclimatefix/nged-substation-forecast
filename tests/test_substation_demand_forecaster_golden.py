@@ -6,7 +6,7 @@ under the local artifacts folder. They skip when that directory holds no fixture
 hold NGED telemetry, so they are not committed and the tests run on the workstation only. The
 tests read the weather and the cleaned power from production's own `nwp` and
 `cleaned_power_time_series` Delta tables (through `get_settings()`), so they test the real read
-path; the fixtures are the expected values only.
+path. The fixtures are the expected values only.
 """
 
 import re
@@ -157,7 +157,7 @@ def _max_abs(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def _max_relative(want: np.ndarray, got: np.ndarray) -> float:
-    """Return the largest difference over the larger of the value's size and 1."""
+    """Return the largest absolute difference, each divided by the larger of `|want|` and 1."""
     want, got = want.astype(np.float64), got.astype(np.float64)
     assert np.array_equal(np.isnan(want), np.isnan(got)), "the NaN positions differ"
     finite = ~np.isnan(want)

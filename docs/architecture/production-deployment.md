@@ -158,17 +158,17 @@ operator-facing health state has one home rather than two.
 other four production assets, `power_time_series_and_metadata`, `clean_nged_power_data`,
 `h3_grid_weights`, and `ecmwf_ens`, ingest or prepare the forecast's inputs. Once a day
 `live_primary_substation_forecasts` forecasts the demand of 16 Primary substations for 14 days
-with the step-5 neural network (the demand-forecasting neural network that research experiment 677
-built up one component at a time, as it stood after step 5), and writes 13 quantiles per half-hour
-to the `power_forecasts` delivery table under `fold_id="live"`. The asset's schedule,
-`live_primary_substation_forecasts_schedule`, fires at 12:00 UTC.
+with the step-5 neural network, and writes 13 quantiles per half-hour to the `power_forecasts`
+delivery table under `fold_id="live"`. The step-5 neural network is the demand-forecasting neural
+network that research experiment 677 built up one component at a time, as it stood after step 5.
+The asset's schedule, `live_primary_substation_forecasts_schedule`, fires at 12:00 UTC.
 
 **The asset runs once a day because its weather input changes once a day.** The service ingests one
 ECMWF ensemble (ENS) run per day, the 00Z run. The neural network was trained to forecast from the
 00Z run as if the run became available at 09:00 UTC. The asset always forecasts from that same 09:00
 UTC origin and relabels the rows to the 12:00 UTC origin of the delivery contract. The lags the
-neural network reads are a day and a week old, so a second run later the same day would read the
-same ENS run, the same origin, and nearly the same telemetry, and would write nearly the same
+neural network reads are a day and a week old. A second run later the same day would therefore read
+the same ENS run, the same origin, and nearly the same telemetry, and would write nearly the same
 forecast.
 
 **The 12:00 UTC slot follows the NWP download without waiting on the download's run status.**
@@ -188,9 +188,9 @@ bug of ours: a missing or unservable bundle, a partition whose origin is before 
 time, and an output that breaks the `PowerForecast` contract.
 
 **Each degradation reaches Sentry through `report_asset_degradation`, fingerprinted by the
-degradation's kind and the environment.** The event carries an exception the asset synthesises,
-which has no stack trace worth grouping on, so the fingerprint is what groups a fault that repeats
-every day into one Sentry issue. [Operating the live
+degradation's kind and the environment.** The event carries an exception that the asset synthesises,
+so the exception has no stack trace worth grouping on. The fingerprint is therefore what groups a
+fault that repeats every day into one Sentry issue. [Operating the live
 service](../live_service/operations.md#the-daily-primary-substation-forecast) lists the kinds and
 the operator's action for each.
 
@@ -231,9 +231,9 @@ level. **Read the tag, never the level**, whenever the question is whether to te
 **Both kinds must be delivered.** A late NWP run is not our fault and does not stop the forecast,
 and we still have to hear about it, because only a human can ask Dynamical.org what happened;
 silence is reserved for a healthy service, not for a degraded service. That even-handedness is [rule
-4](../design-philosophy/inherent-stability.md#the-rules), and the two sides of the rule are unevenly
+4](../design-philosophy/inherent-stability.md#the-rules). The two sides of the rule are unevenly
 built: three of the five event senders cover the broke side, and the degraded side has only
-`report_power_freshness`, which is why most of the degradation our checks detect is invisible from
+`report_power_freshness`. Most of the degradation our checks detect is therefore invisible from
 outside Dagster ([#501](https://github.com/openclimatefix/nged-substation-forecast/issues/501)).
 
 Three independent Sentry mechanisms live in `nged_substation_forecast._sentry`, all active in every
@@ -261,9 +261,9 @@ configured — so laptops and CI stay silent by default.
     of failing the run — which, by design, is every one of them: the two standalone `@asset_check`s,
     and the three per-run checks computed inside the `ecmwf_ens` asset. `report_check_degradation`
     covers exactly that gap: each check's catch-all sends the same exception the hook would have
-    sent, tagged `asset_check` with the check's name, and `report_asset_degradation` does the same
-    tagged `degraded_asset` for an *asset* that degrades rather than failing — today, when
-    `power_time_series_and_metadata` cannot upsert the metadata table or write the downloaded-files
+    sent, tagged `asset_check` with the check's name. `report_asset_degradation` does the same,
+    tagged `degraded_asset`, for an *asset* that degrades rather than failing. Today that happens
+    when `power_time_series_and_metadata` cannot upsert the metadata table or write the downloaded-files
     list, when `clean_nged_power_data` cannot vacuum the cleaned table, and when
     `live_primary_substation_forecasts` meets any of the six degradation kinds that [Operating the
     live service](../live_service/operations.md#the-daily-primary-substation-forecast) lists, from a
@@ -331,7 +331,7 @@ none, because a check-in is not an event and no alert rule routes on it.
   daemon, a stopped box, or a schedule that stopped firing. The check-in is a success-only signal,
   so a failed run shows up twice, as a `run_failed` event and then as the missed check-in.
   `send_primary_substation_forecast_checkin` returns at once unless
-  `Settings.sentry_monitor_forecasts` is true, and without a DSN the Sentry SDK is inactive, so the
+  `Settings.sentry_monitor_forecasts` is true. Without a DSN the Sentry SDK is inactive, so the
   check-in also sends nothing. `Settings.sentry_monitor_forecasts` is true only in production, for
   the reason [below](#separating-laptop-telemetry-from-production). A backfill of a past day sends
   no check-in, because the check-in says that the service is alive today. The check-in never
@@ -402,8 +402,8 @@ project (see [Requirements → Operating model &
 handover](../background/requirements.md#operating-model-handover)). The working assumption is that
 NGED runs the service on its own AWS account, operated day to day by NGED staff who did not develop
 the code, working from the runbooks. For that operator there is no tracking server on the hot path
-to break. The neural network inside the image changes only when a new image is deployed, and that
-stability is a feature, not a limitation.
+to break. The neural network inside the image changes only when a new image is deployed, so the
+served forecast is stable between deployments.
 
 The cross-validation pipeline does load models from MLflow, through
 `BaseForecaster.load_from_mlflow` (see [ML orchestration: model

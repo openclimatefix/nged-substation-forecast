@@ -10,10 +10,11 @@
 # Usage:
 #   scripts/deploy/build_and_verify_image.sh <bundle-dir>
 #
-# <bundle-dir> is the exported step-5 neural-network bundle that the live_primary_substation_forecasts
-# asset serves: the directory holding its manifest.json. The bundle reaches the image as a second
-# named build context, `primary_substation_bundle`, so it never has to sit inside the repository
-# checkout or pass through .dockerignore. Everything else is derived.
+# <bundle-dir> is the exported step-5 neural-network bundle that the
+# live_primary_substation_forecasts asset serves: the directory holding its manifest.json. The
+# bundle reaches the image as a second named build context, `primary_substation_bundle`, so it never
+# has to sit inside the repository checkout or pass through .dockerignore. Everything else is
+# derived.
 #
 # The image is built for linux/arm64 REGARDLESS of the host architecture. The Elastic Container
 # Service (ECS) task definition declares ARM64, and the control-plane box is a Graviton instance.
@@ -26,9 +27,9 @@
 # it is not.
 #
 # The image tag is "<git commit>-r<model_release>-<research commit>-<refit month>", derived by
-# _image_tag.sh, which push_and_deploy_image.sh sources too. Every software release and every bundle refit
-# therefore gets a new tag, and the previous image stays available for rollback. The GIT_SHA build
-# arg becomes an Open Container Initiative (OCI) label purely for traceability (inspect with
+# _image_tag.sh, which push_and_deploy_image.sh sources too. Every software release and every bundle
+# refit therefore gets a new tag, and the previous image stays available for rollback. The GIT_SHA
+# build arg becomes an Open Container Initiative (OCI) label purely for traceability (inspect with
 # `docker inspect`).
 #
 # The smoke test runs `dagster definitions validate` in the image with --network=none and no
