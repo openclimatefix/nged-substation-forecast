@@ -40,9 +40,10 @@ from substation_demand_forecaster.features import (
 from nged_substation_forecast.defs import assets as ingest_assets
 from nged_substation_forecast.defs import primary_substation_forecast_assets as module
 from nged_substation_forecast.defs.primary_substation_forecast_assets import (
+    HISTORY_DAYS,
     MAX_RETRIES,
     contract_rows,
-    describe_day_run_faults,
+    describe_run_faults,
     live_primary_substation_forecasts,
 )
 
@@ -166,8 +167,11 @@ def test_writes_671_rows_per_primary_from_12_30_to_11_30_14_days_later(
     assert (rows["nwp_init_time"] == _DAY).all()
     assert rows["experiment_name"].unique().to_list() == ["primary_substation_demand_forecaster"]
     assert rows["fold_id"].unique().to_list() == ["live"]
-    # Two members per cell is an incomplete run, and nothing else is missing.
-    assert [call["fingerprint"][1] for call in degradations] == ["day_run_incomplete"]
+    # Two members per cell makes every run incomplete, and nothing else is missing.
+    assert [call["fingerprint"][1] for call in degradations] == [
+        "history_run_incomplete",
+        "day_run_incomplete",
+    ]
 
 
 def test_a_second_run_of_the_partition_replaces_its_rows(
@@ -401,12 +405,12 @@ def _day_run(cells: tuple[int, ...] = _CELLS) -> pl.DataFrame:
     return frame.with_columns(pl.col("init_time", "valid_time").cast(pl.Datetime("us", "UTC")))
 
 
-def test_describe_day_run_faults_names_each_shortfall(tmp_path: Path) -> None:
+def test_describe_run_faults_names_each_shortfall(tmp_path: Path) -> None:
     bundle = load_bundle(write_bundle(tmp_path / "bundle"))
     whole = pl.concat(
         [_day_run().with_columns(ensemble_member=pl.lit(member)) for member in range(51)]
     )
-    assert describe_day_run_faults(native=whole, nwp_init_time=_DAY, bundle=bundle) == []
+    assert describe_run_faults(native=whole, init_time=_DAY, bundle=bundle) == []
 
     lead_6 = _DAY + timedelta(hours=6)
     faulty = whole.filter(
@@ -419,7 +423,7 @@ def test_describe_day_run_faults_names_each_shortfall(tmp_path: Path) -> None:
         .otherwise(pl.col("downward_short_wave_radiation_flux_surface"))
     )
     faulty = faulty.filter(pl.col("ensemble_member") != 50)
-    faults = describe_day_run_faults(native=faulty, nwp_init_time=_DAY, bundle=bundle)
+    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     assert len(faults) == 5
     assert str(_CELLS[1]) in faults[0]
     assert "fewer than 51 members at some lead" in faults[1]
@@ -428,14 +432,14 @@ def test_describe_day_run_faults_names_each_shortfall(tmp_path: Path) -> None:
     assert "null downward_short_wave_radiation_flux_surface" in faults[4]
 
 
-def test_describe_day_run_faults_finds_a_lead_missing_from_one_cell_only(tmp_path: Path) -> None:
+def test_describe_run_faults_finds_a_lead_missing_from_one_cell_only(tmp_path: Path) -> None:
     bundle = load_bundle(write_bundle(tmp_path / "bundle"))
     whole = pl.concat(
         [_day_run().with_columns(ensemble_member=pl.lit(member)) for member in range(51)]
     )
     lead_6 = _DAY + timedelta(hours=6)
     faulty = whole.filter((pl.col("h3_index") != _CELLS[1]) | (pl.col("valid_time") != lead_6))
-    faults = describe_day_run_faults(native=faulty, nwp_init_time=_DAY, bundle=bundle)
+    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     assert faults == [f"missing lead time(s) in hours, by H3 cell: {{{_CELLS[1]}: [6]}}"]
 
 
@@ -665,7 +669,7 @@ def test_a_member_missing_from_the_later_leads_in_every_cell_is_reported(tmp_pat
     lead_144 = _DAY + timedelta(hours=144)
     faulty = whole.filter((pl.col("ensemble_member") != 7) | (pl.col("valid_time") < lead_144))
     n_late_leads = whole.filter(pl.col("valid_time") >= lead_144)["valid_time"].n_unique()
-    faults = describe_day_run_faults(native=faulty, nwp_init_time=_DAY, bundle=bundle)
+    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     assert faults == [
         (
             f"fewer than 51 members at some lead in H3 cell(s) {sorted(_CELLS)} (fewest 50, at up"
@@ -724,24 +728,33 @@ def test_a_report_that_raises_still_lets_the_forecast_write_and_check_in(
         raise RuntimeError(kind)
 
     monkeypatch.setattr(module, "_report_degradation", broken_report)
-    # Each of the four guarded reports has a degradation to send: a stale bundle, missing history
-    # runs, expected-weather rows no run covers, and a Primary without readings.
+    # Each of the six guarded reports has a degradation to send: a stale bundle, missing history
+    # runs, an incomplete history run and an incomplete day's run (two members, not 51),
+    # expected-weather rows no run covers, and a Primary without readings.
     write_bundle(env["bundle"], manifest_overrides={"refit_month": "2026-02"})
     write_cleaned_copy(
         env["nged"] / "power_time_series.delta",
         flag_where=pl.col("time_series_id") == PRIMARIES[1]["time_series_id"],
     )
     _write_nwp(env["nwp"], days_back=[0, 1])
-    assert _materialize(dagster_instance)["n_rows"] == 2 * 671
+    metadata = _materialize(dagster_instance)
+    assert metadata["n_rows"] == 2 * 671
     assert checkins == [True]
-    assert set(reported) == {
-        "bundle_stale",
-        "history_runs_missing",
-        "expected_weather_uncovered",
-        "primaries_without_readings",
-    }
+    # A raising report neither silences the reports after it nor empties the metadata.
+    assert metadata["missing_history_runs"].count(",") == HISTORY_DAYS - 2
+    assert metadata["incomplete_history_runs"] == "2026-04-16"
+    assert sorted(reported) == sorted(
+        [
+            "bundle_stale",
+            "history_runs_missing",
+            "history_run_incomplete",
+            "day_run_incomplete",
+            "expected_weather_uncovered",
+            "primaries_without_readings",
+        ]
+    )
     # Each caught exception reaches Sentry with its stack trace, once per guarded report.
-    assert len(degradations) == 4
+    assert len(degradations) == 6
 
 
 def test_a_primary_with_readings_in_part_of_the_lag_window_is_not_reported(
@@ -760,3 +773,40 @@ def test_a_primary_with_readings_in_part_of_the_lag_window_is_not_reported(
     assert metadata["day_lag_missing_fraction"] == pytest.approx(0.5)
     assert metadata["n_primaries_without_readings"] == 0
     assert "primaries_without_readings" not in [call["fingerprint"][1] for call in degradations]
+
+
+def test_a_history_run_missing_a_lead_is_reported_once_and_named(
+    env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
+) -> None:
+    records = [
+        record
+        for back in range(14)
+        for record in _run_records(_DAY - timedelta(days=back))
+        if not (back == 5 and record["valid_time"] == _DAY - timedelta(days=5, hours=-6))
+    ]
+    write_test_nwp(str(env["nwp"]), records)
+    metadata = _materialize(dagster_instance)
+    incomplete = [
+        call for call in degradations if call["fingerprint"][1] == "history_run_incomplete"
+    ]
+    assert len(incomplete) == 1
+    message = str(incomplete[0]["exc"])
+    assert "2026-04-12: " in message
+    assert "missing lead time(s) in hours" in message
+    assert "2026-04-12" in metadata["incomplete_history_runs"]
+
+
+def test_describe_run_faults_reports_a_null_temperature_at_one_lead(tmp_path: Path) -> None:
+    bundle = load_bundle(write_bundle(tmp_path / "bundle"))
+    whole = pl.concat(
+        [_day_run().with_columns(ensemble_member=pl.lit(member)) for member in range(51)]
+    )
+    lead_6 = _DAY + timedelta(hours=6)
+    faulty = whole.with_columns(
+        temperature_2m=pl.when(pl.col("valid_time") == lead_6)
+        .then(None)
+        .otherwise(pl.col("temperature_2m"))
+    )
+    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
+    n_null = faulty.filter(pl.col("valid_time") == lead_6).height
+    assert faults == [f"{n_null} null temperature_2m value(s)"]

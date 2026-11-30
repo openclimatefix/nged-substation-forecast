@@ -283,9 +283,12 @@ def report_asset_retry(asset_name: str, exc: BaseException) -> None:
     16](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/design-principles/#16-a-failure-names-its-own-cause-in-the-telemetry)).
 
     The event carries the ``retrying_asset`` tag and not ``fault_category``, so an alert rule that
-    routes on ``fault_category:run_failed`` is not triggered. The event's fingerprint is Sentry's
-    default grouping plus a ``retrying_asset`` marker, so the warning does not share an issue with
-    the run-failed event that follows if every retry fails.
+    routes on ``fault_category:run_failed`` is not triggered. The event's fingerprint is
+    ``retrying_asset``, the asset name, the exception's type, and the client's environment, for the
+    reason `POWER_DATA_STALE_FINGERPRINT` gives. The fingerprint holds no part of the message, which
+    names the day's run, so every day an asset retries for the same reason adds to one ongoing
+    issue, and the warning does not share an issue with the run-failed event that follows if every
+    retry fails.
 
     A no-op when Sentry is uninitialised (empty DSN), and never raises.
 
@@ -299,7 +302,12 @@ def report_asset_retry(asset_name: str, exc: BaseException) -> None:
         value=asset_name,
         exc=exc,
         failure_note=f"Failed to report the retrying {asset_name} asset to Sentry",
-        fingerprint=["{{ default }}", "retrying_asset"],
+        fingerprint=[
+            "retrying_asset",
+            asset_name,
+            type(exc).__name__,
+            str(sentry_sdk.get_client().options.get("environment")),
+        ],
         level="warning",
     )
 

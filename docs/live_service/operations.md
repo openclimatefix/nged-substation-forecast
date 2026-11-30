@@ -371,8 +371,9 @@ duplicates a forecast.
 rows for each of the 16 Primaries) and `n_time_series` 16. `n_rows` 0 means the day's ENS run never
 arrived, or arrived with no rows in any of the Primaries' H3 cells, and the day has no forecast. The
 metadata of a run that wrote a forecast also names the bundle that made the forecast, in
-`model_release`, `research_commit`, and `refit_month`, and lists any missing history run in
-`missing_history_runs`. A run with `n_rows` 0 carries only `nwp_init_time` and `n_rows`.
+`model_release`, `research_commit`, and `refit_month`. The metadata lists any missing history run
+in `missing_history_runs` and any incomplete history run in `incomplete_history_runs`. A run with
+`n_rows` 0 carries only `nwp_init_time` and `n_rows`.
 
 **Three metadata fields show how much telemetry the lags had.** `day_lag_missing_fraction` and
 `week_lag_missing_fraction` are the shares of the forecast's input rows, across all the Primaries,
@@ -397,14 +398,15 @@ the box, and a Dagster run with `n_rows` 0 points at the NWP feed. Setting up th
 
 **Each degradation reaches Sentry tagged `degraded_asset:live_primary_substation_forecasts`, and its
 message names the ENS runs or the bundle involved.** Sentry groups the events by kind, so a fault
-that repeats every day stays one Sentry issue. None of the six kinds stops a forecast that could
+that repeats every day stays one Sentry issue. None of the seven kinds stops a forecast that could
 still be made:
 
 | Kind | What happened | What the asset did | What to do |
 |---|---|---|---|
 | `day_run_missing` | By the last retry, at about 16:00 UTC, the day's 00Z run was not in the `nwp` table, or had no rows in any of the Primaries' H3 cells | Wrote nothing and sent no check-in, so the day has no forecast | Recover the `ecmwf_ens` partition, then materialise the same day's `live_primary_substation_forecasts` partition |
 | `history_runs_missing` | One or more of the 13 history runs is absent | Computed the thermal-lag and solar-gain columns from the history that remains, and took the lags' expected-weather rows from the next-freshest run | Materialise the missing `ecmwf_ens` partitions if Dynamical.org still serves them |
-| `day_run_incomplete` | The day's run has, in some but not all of the Primaries' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or null radiation after lead 0 | Forecast from the values present: a missing lead is interpolated from its neighbours, fewer members give the mean and spread of the members present, and an input still missing takes its training mean | Chase Dynamical.org, then re-materialise both partitions once the complete run is republished |
+| `history_run_incomplete` | One or more of the 13 history runs falls short in one of the ways `day_run_incomplete` lists; the message names each run and its faults, in one report per forecast | Computed the thermal-lag and solar-gain columns and the lags' expected-weather rows from the values present, with an input still missing taking its training mean; `incomplete_history_runs` in the run metadata lists the runs | As for `history_runs_missing` |
+| `day_run_incomplete` | The day's run has, in some but not all of the Primaries' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null value in a weather column the forecast reads (counted after lead 0 for radiation and precipitation, which are null at lead 0 in every run) | Forecast from the values present: a missing lead is interpolated from its neighbours, fewer members give the mean and spread of the members present, and an input still missing takes its training mean | Chase Dynamical.org, then re-materialise both partitions once the complete run is republished |
 | `expected_weather_uncovered` | No ENS run covers some of the half-hours the day and week lags read their expected weather from, which happens when several history runs are missing | Read zeros for those expected-weather rows; `n_uncovered_expected_weather_rows` in the run metadata counts them | As for `history_runs_missing` |
 | `bundle_stale` | The day's run falls 2 or more months after the deployed bundle's refit month, or 1 month after the refit month and after the 7th of the month. The neural network's level offset is fitted at one point per month, called a knot, up to the refit month, so the forecast's valid times then sit past the last knot, where the offset is held at the last knot's value. The first 7 days of a month are exempt, because the month's refit trains on ECMWF's ERA5 reanalysis, which publishes about 5 days late | Forecast with the old bundle | [Install the current month's bundle](#installing-a-new-monthly-bundle) |
 | `primaries_without_readings` | One or more of the bundle's Primaries has no cleaned reading in the 7 days the lags read, which end 1 day before the native origin; the message names their time series | Forecast those Primaries with the day and week lags read as missing, so their forecasts carry no recent level | Check `power_data_is_fresh` and the NGED feed for those time series (see [Degraded input data](#degraded-input-data-nwp-feed-down-or-telemetry-stalled)) |
@@ -412,9 +414,10 @@ still be made:
 **While the day's run is absent or has none of the Primaries' cells, the asset retries every 30
 minutes, 8 times.** The asset sends one `retrying_asset` warning, on the first failed attempt.
 
-**A `degraded_asset` event that carries a real stack trace means that one of the asset's four
-warning reports raised.** The four reports check the bundle's age, the history runs and the day's
-run, the Primaries without readings, and the expected-weather rows no run covers. Each report runs
+**A `degraded_asset` event that carries a real stack trace means that one of the asset's six
+warning reports raised.** The six reports check the bundle's age, the missing history runs, the
+incomplete history runs, the day's run, the Primaries without readings, and the expected-weather
+rows no run covers. Each report runs
 under a catch-all, so the forecast still ran, and the stack trace shows the bug.
 
 **A single missing lag is not reported, but a Primary with no readings at all is.** When a Primary

@@ -265,7 +265,7 @@ configured — so laptops and CI stay silent by default.
     tagged `degraded_asset`, for an *asset* that degrades rather than failing. Today that happens
     when `power_time_series_and_metadata` cannot upsert the metadata table or write the downloaded-files
     list, when `clean_nged_power_data` cannot vacuum the cleaned table, and when
-    `live_primary_substation_forecasts` meets any of the six degradation kinds that [Operating the
+    `live_primary_substation_forecasts` meets any of the seven degradation kinds that [Operating the
     live service](../live_service/operations.md#the-daily-primary-substation-forecast) lists, from a
     missing or incomplete ENS run to a stale bundle or a Primary with no recent readings. Since
     log capture is off, either handler's `ERROR` log alone would reach nobody.

@@ -2,6 +2,7 @@
 
 import math
 from datetime import UTC, datetime, timedelta
+from typing import Final
 
 import numpy as np
 import polars as pl
@@ -309,3 +310,56 @@ def test_a_primary_with_no_readings_keeps_its_lag_grid_indices(bundle: Bundle) -
     assert (x[:, columns.index("week_lag_missing")] == 1).all()
     assert (x[:, columns.index("day_lag_grid_index")] == day).all()
     assert (x[:, columns.index("week_lag_grid_index")] == week).all()
+
+
+# Research's `holiday_gaps()` in experiment 87's `e00087_common.py` (nged-ml-research), run with
+# `holidays` 0.107: (local date, `days_to_nearest_holiday`, `days_to_christmas`). The dates cover
+# the valid times of the forecasts from the 2026-12-24 and 2026-12-28 origins. No golden fixture
+# origin reaches Christmas, so these numbers are the only check of the Christmas columns against
+# research.
+_RESEARCH_CHRISTMAS_GAPS: Final[tuple[tuple[datetime, int, float], ...]] = (
+    (datetime(2026, 12, 24), 1, 1.0),
+    (datetime(2026, 12, 25), 0, 0.0),
+    (datetime(2026, 12, 26), 0, -1.0),
+    (datetime(2026, 12, 27), -1, -2.0),
+    (datetime(2026, 12, 28), 0, -3.0),
+    (datetime(2026, 12, 29), -1, -4.0),
+    (datetime(2026, 12, 30), -2, -5.0),
+    (datetime(2026, 12, 31), 1, -6.0),
+    (datetime(2027, 1, 1), 0, -7.0),
+    (datetime(2027, 1, 2), -1, -8.0),
+    (datetime(2027, 1, 3), -2, -9.0),
+    (datetime(2027, 1, 4), -3, -10.0),
+    (datetime(2027, 1, 5), -4, -11.0),
+    (datetime(2027, 1, 6), -5, -12.0),
+    (datetime(2027, 1, 7), -6, -13.0),
+    (datetime(2027, 1, 8), -7, -14.0),
+    (datetime(2027, 1, 9), -7, math.nan),
+    (datetime(2027, 1, 10), -7, math.nan),
+    (datetime(2027, 1, 11), -7, math.nan),
+    (datetime(2027, 1, 12), -7, math.nan),
+)
+
+
+def test_christmas_and_holiday_columns_match_research_over_christmas_2026(bundle: Bundle) -> None:
+    # Midday UTC is midday in Europe/London in December and January.
+    stamps = _us(
+        *((day + timedelta(hours=12)).replace(tzinfo=UTC) for day, _, _ in _RESEARCH_CHRISTMAS_GAPS)
+    )
+    columns = calendar_columns(valid_us=stamps, calendar=bundle.calendar)
+    nearest = np.array([gap for _, gap, _ in _RESEARCH_CHRISTMAS_GAPS], dtype=np.float64)
+    christmas = np.array([gap for _, _, gap in _RESEARCH_CHRISTMAS_GAPS])
+    inside = np.isfinite(christmas)
+    clip = bundle.calendar.christmas_clip_days
+    np.testing.assert_allclose(
+        columns[:, CALENDAR_COLUMNS.index("nearest_days")],
+        nearest / bundle.calendar.nearest_holiday_clip_days,
+        atol=1e-12,
+    )
+    assert columns[:, CALENDAR_COLUMNS.index("bank_holiday")].tolist() == (nearest == 0).tolist()
+    assert columns[:, CALENDAR_COLUMNS.index("christmas_inside")].tolist() == inside.tolist()
+    np.testing.assert_allclose(
+        columns[:, CALENDAR_COLUMNS.index("christmas_days")],
+        np.where(inside, christmas / clip, 0.0),
+        atol=1e-12,
+    )

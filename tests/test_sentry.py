@@ -71,7 +71,7 @@ def _hook_context_with(exception: BaseException | None) -> Any:
     return SimpleNamespace(op_exception=exception)
 
 
-def _build_one_event(send: Callable[[], None]) -> Event:
+def _build_one_event(send: Callable[[], None], environment: str | None = None) -> Event:
     """Run ``send`` against a real client and return the single event it built.
 
     The assertion this enables is on the *built event*, not on the arguments to
@@ -95,6 +95,7 @@ def _build_one_event(send: Callable[[], None]) -> Event:
         scope.set_client(
             sentry_sdk.Client(
                 dsn=_DSN,
+                environment=environment,
                 before_send=collect,
                 default_integrations=False,
                 auto_enabling_integrations=False,
@@ -424,13 +425,21 @@ def test_degradation_reporters_capture_the_exception_and_tag_the_name(
 def test_report_asset_retry_sends_a_warning_that_does_not_share_an_issue_with_a_failed_run() -> (
     None
 ):
-    """The early warning for a retrying asset is a warning-level event with its own tag."""
+    """The early warning for a retrying asset is a warning-level event with its own tag.
+
+    The fingerprint holds no part of the message, which names the day's run, so every day an asset
+    retries for the same reason adds to one Sentry issue per asset, exception type, and
+    environment.
+    """
     event = _build_one_event(
-        lambda: _sentry.report_asset_retry(asset_name="ecmwf_ens", exc=ValueError("boom"))
+        lambda: _sentry.report_asset_retry(
+            asset_name="ecmwf_ens", exc=ValueError("The 2026-04-17 run is not ready.")
+        ),
+        environment="jacks-laptop",
     )
     assert event["tags"] == {"retrying_asset": "ecmwf_ens"}
     assert event["level"] == "warning"
-    assert event["fingerprint"] == ["{{ default }}", "retrying_asset"]
+    assert event["fingerprint"] == ["retrying_asset", "ecmwf_ens", "ValueError", "jacks-laptop"]
     assert event["exception"]["values"][0]["type"] == "ValueError"
     _assert_no_tags_leaked()
 

@@ -108,9 +108,8 @@ _WEEK_LAG_MISSING: Final[int] = STEP5_COLUMNS.index("week_lag_missing")
 
 _ENS_MODEL_ID: Final[str] = NwpModelId.ECMWF_ENS_0_25_degree.name
 
-_RADIATION_COLUMNS: Final[tuple[str, ...]] = tuple(
-    column for column in SOURCE_COLUMNS.values() if column in Nwp.radiation_var_names
-)
+_WEATHER_COLUMNS: Final[tuple[str, ...]] = (*SOURCE_COLUMNS.values(), *WIND_COMPONENTS)
+"""Every `nwp` column the forecast reads."""
 
 
 class _DayRunMissing(Exception):
@@ -167,26 +166,25 @@ def _read_native_nwp(
     )
 
 
-def describe_day_run_faults(
-    *, native: pl.DataFrame, nwp_init_time: datetime, bundle: Bundle
-) -> list[str]:
-    """Return one sentence per way the day's run falls short of a whole run in the Primaries' cells.
+def describe_run_faults(*, native: pl.DataFrame, init_time: datetime, bundle: Bundle) -> list[str]:
+    """Return one sentence per way one run falls short of a whole run in the Primaries' cells.
 
     The forecast is still made from the members and values present. A value still missing goes
     through the standardiser as the training mean, so these faults degrade the forecast silently
     unless they are reported. The five cases, in the order they are returned, are a cell with no
     rows, a cell with fewer than 51 members at some lead, a lead missing inside the run, a run that
-    stops short of 360 hours, and radiation that is null after lead 0.
+    stops short of 360 hours, and a null value of a column the forecast reads. A de-accumulated
+    column is null at lead 0 in every whole run, so its nulls are counted after lead 0 only.
 
     Args:
-        native: `_read_native_nwp`'s rows; only the day's run is read.
-        nwp_init_time: The day's 00Z run.
+        native: `_read_native_nwp`'s rows; only the run initialised at `init_time` is read.
+        init_time: The run, the day's run or a history run.
         bundle: The bundle's Primaries and their H3 cells.
 
     Returns:
         One sentence per case that occurs; empty for a whole run.
     """
-    run = native.filter(pl.col("init_time") == nwp_init_time)
+    run = native.filter(pl.col("init_time") == init_time)
     faults = []
     cells = set(bundle.primaries["h3_index"].to_list())
     missing_cells = sorted(cells - set(run["h3_index"].unique().to_list()))
@@ -213,9 +211,7 @@ def describe_day_run_faults(
     for cell, valid_times in (
         run.group_by("h3_index").agg(pl.col("valid_time").unique()).sort("h3_index").iter_rows()
     ):
-        leads = {
-            int((valid_time - nwp_init_time) / timedelta(hours=1)) for valid_time in valid_times
-        }
+        leads = {int((valid_time - init_time) / timedelta(hours=1)) for valid_time in valid_times}
         last = max(leads)
         gaps = [lead for lead in ECMWF_ENS_LEAD_TIME_HOURS if lead < last and lead not in leads]
         if gaps:
@@ -228,11 +224,16 @@ def describe_day_run_faults(
         faults.append(
             f"the run stops short of {ECMWF_ENS_LEAD_TIME_HOURS[-1]} h, by H3 cell: {short}"
         )
-    after_lead_0 = run.filter(pl.col("valid_time") > nwp_init_time)
-    for column in _RADIATION_COLUMNS:
-        n_null = after_lead_0[column].null_count()
+    after_lead_0 = run.filter(pl.col("valid_time") > init_time)
+    for column in _WEATHER_COLUMNS:
+        if column in Nwp.deaccumulated_var_names:
+            n_null = after_lead_0[column].null_count()
+            where = " after lead 0"
+        else:
+            n_null = run[column].null_count()
+            where = ""
         if n_null:
-            faults.append(f"{n_null} null {column} value(s) after lead 0")
+            faults.append(f"{n_null} null {column} value(s){where}")
     return faults
 
 
@@ -357,39 +358,119 @@ def _guarded(*, context: AssetExecutionContext, what: str, report: Callable[[], 
         report_asset_degradation(asset_name=ASSET_NAME, exc=exc)
 
 
-def _report_input_faults(
+def missing_history_runs(*, native: pl.DataFrame, nwp_init_time: datetime) -> list[datetime]:
+    """Return the history runs of the day's run that have no rows in the Primaries' cells."""
+    present = set(native["init_time"].unique().to_list())
+    return [init for init in history_init_times(nwp_init_time) if init not in present]
+
+
+def _report_missing_history_runs(
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    missing: list[datetime],
+    nwp_init_time: datetime,
+) -> None:
+    if not missing:
+        return
+    names = ", ".join(init.date().isoformat() for init in missing)
+    message = (
+        f"{ASSET_NAME} for the {nwp_init_time.date().isoformat()} 00Z ENS run is missing"
+        f" {len(missing)} of the {HISTORY_DAYS} history run(s) ({names}). The thermal-lag and"
+        " solar-gain columns were computed from the history that remains, and the lags'"
+        " expected-weather rows fell back to the next-freshest run."
+    )
+    context.log.warning(message)
+    _report_degradation(kind="history_runs_missing", message=message, settings=settings)
+
+
+def describe_history_run_faults(
+    *, native: pl.DataFrame, nwp_init_time: datetime, bundle: Bundle
+) -> dict[datetime, list[str]]:
+    """Return the faults of each present history run that falls short of a whole run.
+
+    A history run feeds the thermal-lag and solar-gain columns and the lags' expected-weather rows,
+    so a missing lead or a null value there degrades the forecast as silently as in the day's run.
+
+    Args:
+        native: `_read_native_nwp`'s rows.
+        nwp_init_time: The day's 00Z run.
+        bundle: The bundle's Primaries and their H3 cells.
+
+    Returns:
+        `describe_run_faults`' sentences for each incomplete history run, oldest run first.
+    """
+    present = set(native["init_time"].unique().to_list())
+    faults = {
+        init: describe_run_faults(native=native, init_time=init, bundle=bundle)
+        for init in history_init_times(nwp_init_time)
+        if init in present
+    }
+    return {init: run_faults for init, run_faults in faults.items() if run_faults}
+
+
+def _report_incomplete_history_runs(
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    faults: dict[datetime, list[str]],
+    nwp_init_time: datetime,
+) -> None:
+    if not faults:
+        return
+    runs = " ".join(
+        f"{init.date().isoformat()}: {'; '.join(run_faults)}."
+        for init, run_faults in faults.items()
+    )
+    message = (
+        f"{ASSET_NAME} for the {nwp_init_time.date().isoformat()} 00Z ENS run read"
+        f" {len(faults)} incomplete history run(s). {runs} The thermal-lag and solar-gain columns"
+        " and the lags' expected-weather rows used what is present, and an input still missing"
+        " takes its training mean."
+    )
+    context.log.warning(message)
+    _report_degradation(kind="history_run_incomplete", message=message, settings=settings)
+
+
+def _check_history_runs(
     *,
     context: AssetExecutionContext,
     settings: Settings,
     native: pl.DataFrame,
     nwp_init_time: datetime,
     bundle: Bundle,
-) -> list[datetime]:
-    """Report the missing history runs and the day's run faults; return the missing runs."""
-    run = nwp_init_time.date().isoformat()
-    present = set(native["init_time"].unique().to_list())
-    missing = [init for init in history_init_times(nwp_init_time) if init not in present]
-    if missing:
-        names = ", ".join(init.date().isoformat() for init in missing)
-        message = (
-            f"{ASSET_NAME} for the {run} 00Z ENS run is missing {len(missing)} of the"
-            f" {HISTORY_DAYS} history run(s) ({names}). The thermal-lag and solar-gain columns"
-            " were computed from the history that remains, and the lags' expected-weather rows"
-            " fell back to the next-freshest run."
-        )
-        context.log.warning(message)
-        _report_degradation(kind="history_runs_missing", message=message, settings=settings)
-    faults = describe_day_run_faults(native=native, nwp_init_time=nwp_init_time, bundle=bundle)
-    if faults:
-        message = (
-            f"{ASSET_NAME} forecast from an incomplete {run} 00Z ENS run: {'; '.join(faults)}."
-            " The forecast used what is present: a missing lead is interpolated from its"
-            " neighbours, fewer members give the ensemble mean and spread of the members"
-            " present, and an input still missing takes its training mean."
-        )
-        context.log.warning(message)
-        _report_degradation(kind="day_run_incomplete", message=message, settings=settings)
-    return missing
+    faults: dict[datetime, list[str]],
+) -> None:
+    """Fill `faults` with the incomplete history runs' faults, then report them.
+
+    `faults` is filled before the report is sent, so the output metadata names the incomplete runs
+    even when the report raises.
+    """
+    faults.update(
+        describe_history_run_faults(native=native, nwp_init_time=nwp_init_time, bundle=bundle)
+    )
+    _report_incomplete_history_runs(
+        context=context, settings=settings, faults=faults, nwp_init_time=nwp_init_time
+    )
+
+
+def _report_incomplete_day_run(
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    faults: list[str],
+    nwp_init_time: datetime,
+) -> None:
+    if not faults:
+        return
+    message = (
+        f"{ASSET_NAME} forecast from an incomplete {nwp_init_time.date().isoformat()} 00Z ENS run:"
+        f" {'; '.join(faults)}. The forecast used what is present: a missing lead is interpolated"
+        " from its neighbours, fewer members give the ensemble mean and spread of the members"
+        " present, and an input still missing takes its training mean."
+    )
+    context.log.warning(message)
+    _report_degradation(kind="day_run_incomplete", message=message, settings=settings)
 
 
 def months_past_refit(*, bundle: Bundle, nwp_init_time: datetime) -> int:
@@ -570,9 +651,12 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     - A history run is missing: the thermal-lag and solar-gain columns are computed from the
       history that remains, as research computes them, the lags' expected-weather rows fall back
       to the next-freshest run, and the asset names the missing runs.
+    - A history run is incomplete, by the same five tests as the day's run below: the thermal-lag
+      and solar-gain columns and the expected-weather rows use the values present, and the asset
+      names the runs and their faults in one report.
     - The day's run is incomplete (fewer members, a missing lead, a short run, a missing cell, or
-      null radiation), judged cell by cell: the forecast uses the values present and the asset
-      names the faults.
+      a null weather value), judged cell by cell: the forecast uses the values present and the
+      asset names the faults.
     - No ENS run covers some of the lags' expected-weather rows: those rows read zeros, and the
       asset counts them.
     - The day's run falls two or more months after the bundle's refit month, or one month after
@@ -623,18 +707,35 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
         ),
     )
-    missing_runs: list[datetime] = []
+    missing_runs = missing_history_runs(native=native, nwp_init_time=nwp_init_time)
     _guarded(
         context=context,
-        what="check the ENS runs the forecast reads",
-        report=lambda: missing_runs.extend(
-            _report_input_faults(
-                context=context,
-                settings=settings,
-                native=native,
-                nwp_init_time=nwp_init_time,
-                bundle=bundle,
-            )
+        what="report the missing history runs",
+        report=lambda: _report_missing_history_runs(
+            context=context, settings=settings, missing=missing_runs, nwp_init_time=nwp_init_time
+        ),
+    )
+    history_faults: dict[datetime, list[str]] = {}
+    _guarded(
+        context=context,
+        what="report the incomplete history runs",
+        report=lambda: _check_history_runs(
+            context=context,
+            settings=settings,
+            native=native,
+            nwp_init_time=nwp_init_time,
+            bundle=bundle,
+            faults=history_faults,
+        ),
+    )
+    _guarded(
+        context=context,
+        what="report the incomplete day's run",
+        report=lambda: _report_incomplete_day_run(
+            context=context,
+            settings=settings,
+            faults=describe_run_faults(native=native, init_time=nwp_init_time, bundle=bundle),
+            nwp_init_time=nwp_init_time,
         ),
     )
     summary = summarise_runs(native.lazy(), bundle.primaries).collect()
@@ -702,6 +803,9 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             "research_commit": bundle.research_commit,
             "refit_month": bundle.refit_month,
             "missing_history_runs": ", ".join(init.date().isoformat() for init in missing_runs),
+            "incomplete_history_runs": ", ".join(
+                init.date().isoformat() for init in history_faults
+            ),
             "n_uncovered_expected_weather_rows": n_uncovered,
             "day_lag_missing_fraction": float(matrix.raw[:, _DAY_LAG_MISSING].mean()),
             "week_lag_missing_fraction": float(matrix.raw[:, _WEEK_LAG_MISSING].mean()),
