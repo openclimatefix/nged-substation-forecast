@@ -28,6 +28,13 @@ from dagster import (
     build_asset_context,
     materialize,
 )
+from deltalake import write_deltalake
+from deltalake.exceptions import (
+    CommitFailedError,
+    DeltaError,
+    SchemaMismatchError,
+    TableNotFoundError,
+)
 from substation_demand_forecaster.bundle import load_bundle
 from substation_demand_forecaster.features import (
     INPUT_STEPS,
@@ -54,6 +61,7 @@ _PARTITION = "2026-04-17"
 _INIT = _DAY + timedelta(hours=12)
 _CELLS = tuple(primary["h3_res_5"] for primary in PRIMARIES)
 _MEMBERS = (0, 1)
+_OTHER_MODEL = "ICON_EU"
 
 
 def _run_records(init_time: datetime, cells: tuple[int, ...] = _CELLS) -> list[dict]:
@@ -73,7 +81,11 @@ def _run_records(init_time: datetime, cells: tuple[int, ...] = _CELLS) -> list[d
 def _write_nwp(
     path: Path, *, days_back: list[int], day_run_cells: tuple[int, ...] = _CELLS
 ) -> None:
-    """Write the runs `days_back` days before `_DAY`; the day's own run covers `day_run_cells`."""
+    """Write the runs `days_back` days before `_DAY`; the day's own run covers `day_run_cells`.
+
+    Each run is written again under a second weather model, 50 °C warmer, which the forecast must
+    never read.
+    """
     records = [
         record
         for back in days_back
@@ -82,6 +94,17 @@ def _write_nwp(
         )
     ]
     write_test_nwp(str(path), records)
+    _write_other_model(path)
+
+
+def _write_other_model(path: Path) -> None:
+    """Append every run in the `nwp` table again under `_OTHER_MODEL`, 50 °C warmer."""
+    other = pl.read_delta(str(path)).with_columns(
+        nwp_model_id=pl.lit(_OTHER_MODEL), temperature_2m=pl.col("temperature_2m") + 50.0
+    )
+    write_deltalake(
+        str(path), other.to_arrow(), mode="append", partition_by=["nwp_model_id", "init_time"]
+    )
 
 
 def _write_power(nged_path: Path) -> None:
@@ -390,13 +413,15 @@ def test_contract_rows_scale_by_capacity_and_clamp_only_the_mva_primary(
     assert rows.height == 4
     assert (rows["valid_time"] > _INIT).all()
     mw = rows.filter(pl.col("time_series_id") == 102)
-    expected_p1 = [(-0.3 + 0.01 * j) * 6.0 for j in (6, 7)]
+    # The megawatts come from `capacity_mw`, never from `effective_capacity_mw`.
+    expected_p1 = [(-0.3 + 0.01 * j) * PRIMARIES[1]["capacity_mw"] for j in (6, 7)]
     assert mw["power_fcst_p1"].to_list() == pytest.approx(expected_p1, rel=1e-6)
     mva = rows.filter(pl.col("time_series_id") == 101)
     assert mva["power_fcst_p1"].to_list() == [0.0, 0.0]
     assert mva["power_fcst_p99"].to_list() == pytest.approx(
-        [(-0.3 + 0.05 * 12 + 0.01 * j) * 18.0 for j in (2, 3)], rel=1e-6
+        [(-0.3 + 0.05 * 12 + 0.01 * j) * PRIMARIES[0]["capacity_mw"] for j in (2, 3)], rel=1e-6
     )
+    assert bundle.model_release != 0
     assert (rows["power_fcst_model_version"] == bundle.model_release).all()
 
 
@@ -429,7 +454,7 @@ def test_describe_run_faults_names_each_shortfall(tmp_path: Path) -> None:
     assert "fewer than 51 members at some lead" in faults[1]
     assert faults[2] == f"missing lead time(s) in hours, by H3 cell: {{{_CELLS[0]}: [6]}}"
     assert faults[3] == f"the run stops short of 360 h, by H3 cell: {{{_CELLS[0]}: 300}}"
-    assert "null downward_short_wave_radiation_flux_surface" in faults[4]
+    assert "null or non-finite downward_short_wave_radiation_flux_surface" in faults[4]
 
 
 def test_describe_run_faults_finds_a_lead_missing_from_one_cell_only(tmp_path: Path) -> None:
@@ -809,4 +834,172 @@ def test_describe_run_faults_reports_a_null_temperature_at_one_lead(tmp_path: Pa
     )
     faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     n_null = faulty.filter(pl.col("valid_time") == lead_6).height
-    assert faults == [f"{n_null} null temperature_2m value(s)"]
+    assert faults == [f"{n_null} null or non-finite temperature_2m value(s)"]
+
+
+def test_describe_run_faults_reports_nan_and_infinite_values(tmp_path: Path) -> None:
+    bundle = load_bundle(write_bundle(tmp_path / "bundle"))
+    whole = pl.concat(
+        [_day_run().with_columns(ensemble_member=pl.lit(member)) for member in range(51)]
+    )
+    lead_6 = _DAY + timedelta(hours=6)
+    at_lead_6 = pl.col("valid_time") == lead_6
+    faulty = whole.with_columns(
+        temperature_2m=pl.when(at_lead_6).then(float("nan")).otherwise(pl.col("temperature_2m")),
+        wind_u_10m=pl.when(at_lead_6).then(float("inf")).otherwise(pl.col("wind_u_10m")),
+    )
+    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
+    n_rows = faulty.filter(at_lead_6).height
+    assert faults == [
+        f"{n_rows} null or non-finite temperature_2m value(s)",
+        f"{n_rows} null or non-finite wind_u_10m value(s)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "retried"),
+    [
+        (OSError("Generic S3 error: connection reset"), True),
+        (DeltaError("Failed to read delta log object"), True),
+        (TableNotFoundError("no log files"), True),
+        (SchemaMismatchError("Cannot cast schema"), False),
+        (ValueError("a bug of ours"), False),
+    ],
+    ids=["os", "delta", "table-not-found", "schema-mismatch", "value"],
+)
+def test_a_transient_read_error_requests_a_retry_and_warns_once(
+    monkeypatch: pytest.MonkeyPatch, today: datetime, error: Exception, retried: bool
+) -> None:
+    warnings: list[BaseException] = []
+    monkeypatch.setattr(module, "report_asset_retry", lambda **kw: warnings.append(kw["exc"]))
+
+    def read() -> None:
+        raise error
+
+    for retry_number in (0, 1):
+        with pytest.raises(RetryRequested if retried else type(error)):
+            module._retry_transient_io(
+                context=_fake_context(retry_number),
+                nwp_init_time=today,
+                what="read the nwp table",
+                retried=module.TRANSIENT_READ_ERRORS,
+                call=read,
+            )
+    assert warnings == ([error] if retried else [])
+
+
+def test_a_transient_read_error_on_the_last_attempt_fails_the_run(today: datetime) -> None:
+    def read() -> None:
+        raise OSError("Generic S3 error: connection reset")
+
+    with pytest.raises(OSError, match="connection reset"):
+        module._retry_transient_io(
+            context=_fake_context(MAX_RETRIES),
+            nwp_init_time=today,
+            what="read the nwp table",
+            retried=module.TRANSIENT_READ_ERRORS,
+            call=read,
+        )
+
+
+def test_a_transient_read_error_of_an_old_run_fails_at_once() -> None:
+    def read() -> None:
+        raise OSError("Generic S3 error: connection reset")
+
+    with pytest.raises(OSError, match="connection reset"):
+        module._retry_transient_io(
+            context=_fake_context(0),
+            nwp_init_time=_DAY,
+            what="read the nwp table",
+            retried=module.TRANSIENT_READ_ERRORS,
+            call=read,
+        )
+
+
+@pytest.mark.parametrize(
+    ("error", "retried"),
+    [
+        (OSError("Generic S3 error: connection reset"), True),
+        (CommitFailedError("a concurrent transaction"), True),
+        (DeltaError("Invalid data found: 1 rows failed validation check"), False),
+        (SchemaMismatchError("Cannot cast schema"), False),
+    ],
+    ids=["os", "commit-failed", "invalid-data", "schema-mismatch"],
+)
+def test_only_a_transient_write_error_is_retried(
+    today: datetime, error: Exception, retried: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "report_asset_retry", lambda **kw: None)
+
+    def write() -> None:
+        raise error
+
+    with pytest.raises(RetryRequested if retried else type(error)):
+        module._retry_transient_io(
+            context=_fake_context(0),
+            nwp_init_time=today,
+            what="write the forecast",
+            retried=module.TRANSIENT_WRITE_ERRORS,
+            call=write,
+        )
+
+
+@pytest.mark.parametrize(
+    "flaky", ["_read_native_nwp", "_read_cleaned_power", "write_power_forecasts"]
+)
+def test_a_flaky_read_or_write_is_retried_and_the_forecast_written(
+    env: dict[str, Path],
+    dagster_instance: DagsterInstance,
+    degradations: list[dict[str, Any]],
+    checkins: list[bool],
+    monkeypatch: pytest.MonkeyPatch,
+    flaky: str,
+) -> None:
+    monkeypatch.setattr(module, "datetime", _Noon)
+    monkeypatch.setattr(module, "RETRY_DELAY_SECONDS", 0)
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        module, "report_asset_retry", lambda **kw: warnings.append(kw["asset_name"])
+    )
+    real = getattr(module, flaky)
+    calls: list[int] = []
+
+    def once_failing(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("Generic S3 error: connection reset")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, flaky, once_failing)
+    _write_nwp(env["nwp"], days_back=list(range(14)))
+    assert _materialize(dagster_instance)["n_rows"] == 2 * 671
+    assert len(calls) == 2
+    assert warnings == ["live_primary_substation_forecasts"]
+    assert checkins == [True]
+
+
+def test_the_nwp_read_takes_only_the_ens_rows(env: dict[str, Path]) -> None:
+    _write_nwp(env["nwp"], days_back=[0, 1])
+    native = module._read_native_nwp(
+        settings=Settings(), bundle=load_bundle(env["bundle"]), nwp_init_time=_DAY
+    )
+    ens = pl.read_delta(str(env["nwp"])).filter(pl.col("nwp_model_id") == "ECMWF_ENS_0_25_degree")
+    assert native.height == ens.height
+    assert native["temperature_2m"].max() == ens["temperature_2m"].max()
+
+
+def test_a_bundle_trained_on_cams_values_is_refused(
+    env: dict[str, Path], dagster_instance: DagsterInstance
+) -> None:
+    write_bundle(env["bundle"], cams_columns_source="arm replay")
+    _write_nwp(env["nwp"], days_back=list(range(14)))
+    result = materialize(
+        [live_primary_substation_forecasts],
+        partition_key=_PARTITION,
+        instance=dagster_instance,
+        raise_on_error=False,
+    )
+    assert not result.success
+    (failure,) = result.get_step_failure_events()
+    assert "cams_columns_source" in str(failure.step_failure_data.error)
+    assert not env["forecasts"].exists()

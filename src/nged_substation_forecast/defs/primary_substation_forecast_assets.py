@@ -32,6 +32,12 @@ from dagster import (
     asset,
 )
 from delta_store.power_forecasts import write_power_forecasts
+from deltalake.exceptions import (
+    CommitFailedError,
+    DeltaError,
+    DeltaProtocolError,
+    SchemaMismatchError,
+)
 from nged_data.storage import scan_cleaned_power
 from substation_demand_forecaster import MODEL_NAME
 from substation_demand_forecaster.bundle import Bundle, load_bundle, require_servable_bundle
@@ -173,8 +179,9 @@ def describe_run_faults(*, native: pl.DataFrame, init_time: datetime, bundle: Bu
     through the standardiser as the training mean, so these faults degrade the forecast silently
     unless they are reported. The five cases, in the order they are returned, are a cell with no
     rows, a cell with fewer than 51 members at some lead, a lead missing inside the run, a run that
-    stops short of 360 hours, and a null value of a column the forecast reads. A de-accumulated
-    column is null at lead 0 in every whole run, so its nulls are counted after lead 0 only.
+    stops short of 360 hours, and a null, NaN, or infinite value of a column the forecast reads. A
+    de-accumulated column is null at lead 0 in every whole run, so its bad values are counted after
+    lead 0 only.
 
     Args:
         native: `_read_native_nwp`'s rows; only the run initialised at `init_time` is read.
@@ -227,13 +234,15 @@ def describe_run_faults(*, native: pl.DataFrame, init_time: datetime, bundle: Bu
     after_lead_0 = run.filter(pl.col("valid_time") > init_time)
     for column in _WEATHER_COLUMNS:
         if column in Nwp.deaccumulated_var_names:
-            n_null = after_lead_0[column].null_count()
-            where = " after lead 0"
+            values, where = after_lead_0[column], " after lead 0"
         else:
-            n_null = run[column].null_count()
-            where = ""
-        if n_null:
-            faults.append(f"{n_null} null {column} value(s){where}")
+            values, where = run[column], ""
+        bad = values.is_null()
+        if values.dtype.is_float():
+            bad = bad | ~values.is_finite().fill_null(value=True)
+        n_bad = int(bad.sum())
+        if n_bad:
+            faults.append(f"{n_bad} null or non-finite {column} value(s){where}")
     return faults
 
 
@@ -527,6 +536,67 @@ def _refuse_a_forecast_before_the_refit_time(*, bundle: Bundle, partition_key: s
         )
 
 
+TRANSIENT_READ_ERRORS: Final[tuple[type[Exception], ...]] = (OSError, DeltaError)
+"""Errors of a Delta read that the asset retries, within `MAX_RETRIES`, as a passing fault.
+
+delta-rs raises an object-store failure as `OSError` and a failure to read the Delta log as
+`DeltaError`. `SchemaMismatchError` and `DeltaProtocolError` subclass `DeltaError` but describe the
+table's structure, which waiting does not change, so `_retry_transient_io` never retries them."""
+
+TRANSIENT_WRITE_ERRORS: Final[tuple[type[Exception], ...]] = (OSError, CommitFailedError)
+"""Errors of the forecast's Delta write that the asset retries, within `MAX_RETRIES`.
+
+A generic `DeltaError` on the write is left out, because delta-rs raises it for rows that fail the
+replace predicate, which is our bug."""
+
+_NEVER_RETRIED: Final[tuple[type[Exception], ...]] = (SchemaMismatchError, DeltaProtocolError)
+
+
+def _retry_transient_io[T](
+    *,
+    context: AssetExecutionContext,
+    nwp_init_time: datetime,
+    what: str,
+    retried: tuple[type[Exception], ...],
+    call: Callable[[], T],
+) -> T:
+    """Return `call()`, or request a retry when it raises one of the `retried` errors.
+
+    The retry shares `MAX_RETRIES` and `RETRY_DELAY_SECONDS` with the wait for the day's run, and
+    the first attempt sends the run's one `retrying_asset` warning. A run more than 36 hours old,
+    or one on its last attempt, raises the error instead, so the failure hook reports it.
+
+    Args:
+        context: The asset's context, for its retry number and its log.
+        nwp_init_time: The day's 00Z run, which decides whether a retry is worth waiting for.
+        what: What `call` does, completing "Could not ...".
+        retried: The error types to retry.
+        call: The read or the write.
+
+    Returns:
+        What `call` returns.
+
+    Raises:
+        RetryRequested: When `call` raised a `retried` error and a retry is left.
+    """
+    try:
+        return call()
+    except _NEVER_RETRIED:
+        raise
+    except retried as error:
+        too_old = _is_too_old_to_retry(nwp_init_time=nwp_init_time, now=datetime.now(UTC))
+        if too_old or context.retry_number >= MAX_RETRIES:
+            raise
+        if context.retry_number == 0:
+            report_asset_retry(asset_name=ASSET_NAME, exc=error)
+        context.log.warning(
+            f"Could not {what}: {error!r}. Requesting a retry in {RETRY_DELAY_SECONDS} s."
+        )
+        raise RetryRequested(
+            max_retries=MAX_RETRIES, seconds_to_wait=RETRY_DELAY_SECONDS
+        ) from error
+
+
 def _wait_for_day_run(
     *, context: AssetExecutionContext, settings: Settings, nwp_init_time: datetime, problem: str
 ) -> None:
@@ -655,8 +725,8 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
       and solar-gain columns and the expected-weather rows use the values present, and the asset
       names the runs and their faults in one report.
     - The day's run is incomplete (fewer members, a missing lead, a short run, a missing cell, or
-      a null weather value), judged cell by cell: the forecast uses the values present and the
-      asset names the faults.
+      a null, NaN, or infinite weather value), judged cell by cell: the forecast uses the values
+      present and the asset names the faults.
     - No ENS run covers some of the lags' expected-weather rows: those rows read zeros, and the
       asset counts them.
     - The day's run falls two or more months after the bundle's refit month, or one month after
@@ -672,6 +742,10 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     ``power_data_is_fresh``; ``day_lag_missing_fraction`` and ``week_lag_missing_fraction`` in
     the output metadata give the share of input rows whose lag is missing.
 
+    A passing storage fault in a read of the ``nwp`` or ``cleaned_power_time_series`` table, or in
+    the write, is retried within the same ``MAX_RETRIES``; ``TRANSIENT_READ_ERRORS`` and
+    ``TRANSIENT_WRITE_ERRORS`` name the errors retried.
+
     A bundle that is missing, has an unknown format version, or was trained on CAMS values the
     service cannot reproduce raises, because that is a deployment fault of ours. So does a
     partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the
@@ -685,13 +759,28 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     require_servable_bundle(bundle)
     _refuse_a_forecast_before_the_refit_time(bundle=bundle, partition_key=context.partition_key)
     no_forecast = MaterializeResult(metadata={"nwp_init_time": str(nwp_init_time), "n_rows": 0})
-    if nwp_init_time not in set(_available_nwp_init_times(settings)):
+    available = _retry_transient_io(
+        context=context,
+        nwp_init_time=nwp_init_time,
+        what="list the runs in the nwp table",
+        retried=TRANSIENT_READ_ERRORS,
+        call=lambda: set(_available_nwp_init_times(settings)),
+    )
+    if nwp_init_time not in available:
         problem = "is not in the nwp table"
         _wait_for_day_run(
             context=context, settings=settings, nwp_init_time=nwp_init_time, problem=problem
         )
         return no_forecast
-    native = _read_native_nwp(settings=settings, bundle=bundle, nwp_init_time=nwp_init_time)
+    native = _retry_transient_io(
+        context=context,
+        nwp_init_time=nwp_init_time,
+        what="read the nwp table",
+        retried=TRANSIENT_READ_ERRORS,
+        call=lambda: _read_native_nwp(
+            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
+        ),
+    )
     # A run with none of the Primaries' cells would be forecast from training means alone.
     if native.filter(pl.col("init_time") == nwp_init_time).is_empty():
         problem = "has no rows in any of the Primaries' H3 cells"
@@ -699,6 +788,16 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             context=context, settings=settings, nwp_init_time=nwp_init_time, problem=problem
         )
         return no_forecast
+    # Read before any report, so a retried read does not send the reports twice.
+    cleaned_power = _retry_transient_io(
+        context=context,
+        nwp_init_time=nwp_init_time,
+        what="read the cleaned_power_time_series table",
+        retried=TRANSIENT_READ_ERRORS,
+        call=lambda: _read_cleaned_power(
+            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
+        ),
+    )
     # After the wait, so a run that retried reports the stale bundle once, not on every attempt.
     _guarded(
         context=context,
@@ -742,9 +841,7 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     matrix = build_input_matrix(
         bundle=bundle,
         summary=summary,
-        cleaned_power=_read_cleaned_power(
-            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
-        ),
+        cleaned_power=cleaned_power,
         nwp_init_time=nwp_init_time,
     )
     silent = primaries_without_readings(bundle=bundle, matrix=matrix)
@@ -782,12 +879,20 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
 
     power_fcst_init_time = rows["power_fcst_init_time"][0]
     if_local_path_then_make_parent_dir(settings.power_forecasts_data_path)
-    write_power_forecasts(
-        rows,
-        settings.power_forecasts_data_path,
-        replace_partition=(EXPERIMENT_NAME, "live"),
-        replace_predicate_extra=f"power_fcst_init_time = '{power_fcst_init_time.isoformat()}'",
-        storage_options=settings.storage_options,
+    # The write replaces this `power_fcst_init_time`'s rows in one commit, so a retried write
+    # leaves the same rows as one write.
+    _retry_transient_io(
+        context=context,
+        nwp_init_time=nwp_init_time,
+        what="write the forecast to power_forecasts",
+        retried=TRANSIENT_WRITE_ERRORS,
+        call=lambda: write_power_forecasts(
+            rows,
+            settings.power_forecasts_data_path,
+            replace_partition=(EXPERIMENT_NAME, "live"),
+            replace_predicate_extra=f"power_fcst_init_time = '{power_fcst_init_time.isoformat()}'",
+            storage_options=settings.storage_options,
+        ),
     )
     # The check-in says "the live service is alive today", so a backfill of a past day sends none.
     if nwp_init_time.date() == datetime.now(UTC).date():

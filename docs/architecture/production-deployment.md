@@ -275,6 +275,8 @@ configured — so laptops and CI stay silent by default.
     `report_asset_retry` is the early warning for an asset that is about to retry. `ecmwf_ens` sends
     the warning on the first failed attempt, tagged `retrying_asset`, so an ECMWF run that upstream
     never repairs does not stay silent until the last retry fails about 4 hours later.
+    `live_primary_substation_forecasts` sends the warning on the first attempt that waits for the
+    day's run or retries a passing storage fault.
 
     Those tags are what an alert rule routes on, and the failure hook is the one sender that would
     otherwise arrive with nothing to route on — so it tags `fault_category:run_failed`. That tag is

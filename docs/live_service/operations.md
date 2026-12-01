@@ -406,13 +406,24 @@ still be made:
 | `day_run_missing` | By the last retry, at about 16:00 UTC, the day's 00Z run was not in the `nwp` table, or had no rows in any of the Primaries' H3 cells | Wrote nothing and sent no check-in, so the day has no forecast | Recover the `ecmwf_ens` partition, then materialise the same day's `live_primary_substation_forecasts` partition |
 | `history_runs_missing` | One or more of the 13 history runs is absent | Computed the thermal-lag and solar-gain columns from the history that remains, and took the lags' expected-weather rows from the next-freshest run | Materialise the missing `ecmwf_ens` partitions if Dynamical.org still serves them |
 | `history_run_incomplete` | One or more of the 13 history runs falls short in one of the ways `day_run_incomplete` lists; the message names each run and its faults, in one report per forecast | Computed the thermal-lag and solar-gain columns and the lags' expected-weather rows from the values present, with an input still missing taking its training mean; `incomplete_history_runs` in the run metadata lists the runs | As for `history_runs_missing` |
-| `day_run_incomplete` | The day's run has, in some but not all of the Primaries' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null value in a weather column the forecast reads (counted after lead 0 for radiation and precipitation, which are null at lead 0 in every run) | Forecast from the values present: a missing lead is interpolated from its neighbours, fewer members give the mean and spread of the members present, and an input still missing takes its training mean | Chase Dynamical.org, then re-materialise both partitions once the complete run is republished |
+| `day_run_incomplete` | The day's run has, in some but not all of the Primaries' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads (counted after lead 0 for radiation and precipitation, which are null at lead 0 in every run) | Forecast from the values present: a missing lead is interpolated from its neighbours, fewer members give the mean and spread of the members present, and an input still missing takes its training mean | Chase Dynamical.org, then re-materialise both partitions once the complete run is republished |
 | `expected_weather_uncovered` | No ENS run covers some of the half-hours the day and week lags read their expected weather from, which happens when several history runs are missing | Read zeros for those expected-weather rows; `n_uncovered_expected_weather_rows` in the run metadata counts them | As for `history_runs_missing` |
 | `bundle_stale` | The day's run falls 2 or more months after the deployed bundle's refit month, or 1 month after the refit month and after the 7th of the month. The neural network's level offset is fitted at one point per month, called a knot, up to the refit month, so the forecast's valid times then sit past the last knot, where the offset is held at the last knot's value. The first 7 days of a month are exempt, because the month's refit trains on ECMWF's ERA5 reanalysis, which publishes about 5 days late | Forecast with the old bundle | [Install the current month's bundle](#installing-a-new-monthly-bundle) |
 | `primaries_without_readings` | One or more of the bundle's Primaries has no cleaned reading in the 7 days the lags read, which end 1 day before the native origin; the message names their time series | Forecast those Primaries with the day and week lags read as missing, so their forecasts carry no recent level | Check `power_data_is_fresh` and the NGED feed for those time series (see [Degraded input data](#degraded-input-data-nwp-feed-down-or-telemetry-stalled)) |
 
 **While the day's run is absent or has none of the Primaries' cells, the asset retries every 30
 minutes, 8 times.** The asset sends one `retrying_asset` warning, on the first failed attempt.
+
+**A read or write that fails on a passing storage fault is retried within the same 8 retries.** The
+asset retries an `OSError` or a `deltalake` `DeltaError` from reading the `nwp` or
+`cleaned_power_time_series` table, and an `OSError` or a `CommitFailedError` from writing to
+`power_forecasts`. A `SchemaMismatchError`, a `DeltaProtocolError`, and every other error fail the
+run at once, because waiting does not change a table's structure or a bug. The run's one
+`retrying_asset` warning covers these retries too. On the last attempt, or for a run more than 36
+hours old, the error fails the run and reaches Sentry as `run_failed`. A retried write leaves the
+same rows as one write, because the write replaces the partition's `power_fcst_init_time` rows in
+one Delta commit. A retry after a failed write repeats the run's degradation reports, which Sentry
+adds to the same issues.
 
 **A `degraded_asset` event that carries a real stack trace means that one of the asset's six
 warning reports raised.** The six reports check the bundle's age, the missing history runs, the

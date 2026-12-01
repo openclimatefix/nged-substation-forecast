@@ -39,7 +39,7 @@ PRIMARIES: Final[list[PrimaryEntry]] = [
         "latitude": 53.14,
         "longitude": 0.31,
         "effective_capacity_mw": 18.0,
-        "capacity_mw": 18.0,
+        "capacity_mw": 20.0,
     },
     {
         "primary_index": 1,
@@ -49,7 +49,7 @@ PRIMARIES: Final[list[PrimaryEntry]] = [
         "latitude": 52.98,
         "longitude": -0.03,
         "effective_capacity_mw": 6.0,
-        "capacity_mw": 6.0,
+        "capacity_mw": 7.5,
     },
 ]
 
@@ -70,7 +70,7 @@ SHARED = {
     },
 }
 
-STEP5 = {
+STEP5: Final[dict[str, Any]] = {
     "input_clip_sd": 5.0,
     "lead_scale_hours": 336.0,
     "lags": {
@@ -142,8 +142,14 @@ def _write_json(path: Path, obj: object) -> None:
     path.write_text(json.dumps(obj))
 
 
-def write_bundle(root: Path, *, manifest_overrides: dict | None = None) -> Path:
-    """Write a synthetic two-Primary step-5 bundle with random weights under `root`."""
+def write_bundle(
+    root: Path, *, manifest_overrides: dict | None = None, cams_columns_source: str = "arm drop"
+) -> Path:
+    """Write a synthetic two-Primary step-5 bundle with random weights under `root`.
+
+    Each Primary's `capacity_mw` differs from its `effective_capacity_mw`, and `model_release` is
+    not 0, so a test can tell which of each pair the code read.
+    """
     step5 = root / "components" / "step5"
     weights = []
     rng = np.random.default_rng(0)
@@ -161,7 +167,7 @@ def write_bundle(root: Path, *, manifest_overrides: dict | None = None) -> Path:
         "bundle_format_version": "2",
         "refit_month": "2026-04",
         "refit_time_utc": "2026-04-01T00:00:00+00:00",
-        "model_release": 0,
+        "model_release": 3,
         "research_git": {"commit": "0" * 40},
         "components": {
             "step5": {
@@ -178,7 +184,9 @@ def write_bundle(root: Path, *, manifest_overrides: dict | None = None) -> Path:
         "shared_files": {"config": "config.json", "primaries": "primaries.json"},
     } | (manifest_overrides or {})
     _write_json(root / "manifest.json", manifest)
-    _write_json(root / "config.json", {"shared": SHARED, "components": {"step5": STEP5}})
+    b1 = STEP5["b1_constants"] | {"cams_columns_source": cams_columns_source}
+    step5_config = STEP5 | {"b1_constants": b1}
+    _write_json(root / "config.json", {"shared": SHARED, "components": {"step5": step5_config}})
     _write_json(root / "primaries.json", {"primaries": PRIMARIES})
     _write_json(
         step5 / "columns.json", [{"index": i, "name": n} for i, n in enumerate(STEP5_COLUMNS)]

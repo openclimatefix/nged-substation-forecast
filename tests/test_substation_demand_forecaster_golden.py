@@ -9,6 +9,7 @@ tests read the weather and the cleaned power from production's own `nwp` and
 path. The fixtures are the expected values only.
 """
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -52,6 +53,7 @@ class Run:
     bundle: Bundle
     nwp_init_time: datetime
     summary: pl.DataFrame
+    power: pl.DataFrame
     matrix: InputMatrix
     expected_rows: ExpectedRows
     quantiles: QuantileForecast
@@ -90,6 +92,34 @@ def _build(*, fixture: Path, bundle: Bundle) -> Run:
         )
         .collect()
     )
+    matrix = _input_matrix(fixture=fixture, bundle=bundle, summary=summary, power=power, day=day)
+    expected_rows = build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=day)
+    outputs = pl.read_parquet(fixture / "outputs_native.parquet")
+    levels = _levels(_level_columns(outputs, suffix="_mean"), suffix="_mean")
+    quantiles = forecast(
+        bundle=bundle,
+        matrix=matrix.standardised,
+        primary_index=matrix.keys["primary_index"].to_numpy(),
+        expected_rows=expected_rows,
+        levels=levels,
+    )
+    return Run(
+        fixture=fixture,
+        bundle=bundle,
+        nwp_init_time=day,
+        summary=summary,
+        power=power,
+        matrix=matrix,
+        expected_rows=expected_rows,
+        quantiles=quantiles,
+        levels=levels,
+    )
+
+
+def _input_matrix(
+    *, fixture: Path, bundle: Bundle, summary: pl.DataFrame, power: pl.DataFrame, day: datetime
+) -> InputMatrix:
+    """Return the input matrix, with the fixture's CAMS columns for a bundle trained on them."""
     matrix = build_input_matrix(
         bundle=bundle, summary=summary, cleaned_power=power, nwp_init_time=day
     )
@@ -116,26 +146,7 @@ def _build(*, fixture: Path, bundle: Bundle) -> Run:
                 raw=raw, target_index=matrix.keys["target_grid_index"].to_numpy(), bundle=bundle
             ),
         )
-    expected_rows = build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=day)
-    outputs = pl.read_parquet(fixture / "outputs_native.parquet")
-    levels = _levels(_level_columns(outputs, suffix="_mean"), suffix="_mean")
-    quantiles = forecast(
-        bundle=bundle,
-        matrix=matrix.standardised,
-        primary_index=matrix.keys["primary_index"].to_numpy(),
-        expected_rows=expected_rows,
-        levels=levels,
-    )
-    return Run(
-        fixture=fixture,
-        bundle=bundle,
-        nwp_init_time=day,
-        summary=summary,
-        matrix=matrix,
-        expected_rows=expected_rows,
-        quantiles=quantiles,
-        levels=levels,
-    )
+    return matrix
 
 
 _RUNS: dict[Path, Run] = {}
@@ -278,4 +289,46 @@ def test_outputs_contract(run: Run) -> None:
     want = joined.select(_level_columns(joined, suffix="_mw")).to_numpy()
     worst = float((np.abs(mine - want) / capacity).max())
     print("outputs_contract max abs diff over capacity", worst)
+    assert worst <= 2e-5
+
+
+def test_outputs_with_every_lag_missing(bundle: Bundle) -> None:
+    """With no cleaned power at all, every lag reads the missing encoding the neural network knows.
+
+    The bundle's `outputs_lags_removed.parquet` holds research's per-seed quantiles at the
+    `variant_origin` with both lags set to the missing encoding.
+    """
+    with (BUNDLE_PATH / "config.json").open() as file:
+        variant = json.load(file)["components"]["step5"]["variant_origin"]
+    fixture = BUNDLE_PATH / "fixtures" / "step5" / f"origin={variant}"
+    if fixture not in _RUNS:
+        _RUNS[fixture] = _build(fixture=fixture, bundle=bundle)
+    run = _RUNS[fixture]
+    matrix = _input_matrix(
+        fixture=fixture,
+        bundle=bundle,
+        summary=run.summary,
+        power=run.power.clear(),
+        day=run.nwp_init_time,
+    )
+    quantiles = forecast(
+        bundle=bundle,
+        matrix=matrix.standardised,
+        primary_index=matrix.keys["primary_index"].to_numpy(),
+        expected_rows=run.expected_rows,
+        levels=run.levels,
+    )
+    stored = pl.read_parquet(fixture / "outputs_lags_removed.parquet").with_columns(
+        pl.col("primary_index").cast(pl.Int64)
+    )
+    order = matrix.keys.with_row_index("row").join(
+        stored.with_row_index("stored"), on=["primary_index", "valid_time"], how="inner"
+    )
+    assert order.height == stored.height
+    mine, theirs = order["row"].to_numpy(), order["stored"].to_numpy()
+    worst = 0.0
+    for s, seed in enumerate(bundle.seeds):
+        want = stored.select(_level_columns(stored, suffix=f"_s{seed}")).to_numpy()[theirs]
+        worst = max(worst, float(np.abs(quantiles.per_seed[s][mine] - want).max()))
+    print("outputs_lags_removed max abs diff per seed", worst)
     assert worst <= 2e-5

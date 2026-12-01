@@ -11,12 +11,14 @@ from pvlib import spa
 from substation_demand_forecaster.bundle import PUBLICATION_DELAY, Bundle
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, WEATHER_VARIABLES
 from substation_demand_forecaster.features import (
+    ANALYSIS_PROXY_LEADS,
     B1_COLUMNS,
     CALENDAR_COLUMNS,
     STEP5_COLUMNS,
     STEPS_PER_DAY,
     SUMMARY_STEPS,
     ExpectedRows,
+    analysis_proxy,
     b1_columns,
     build_expected_rows,
     build_input_matrix,
@@ -363,3 +365,34 @@ def test_christmas_and_holiday_columns_match_research_over_christmas_2026(bundle
         np.where(inside, christmas / clip, 0.0),
         atol=1e-12,
     )
+
+
+def test_the_analysis_proxy_leaves_a_missing_runs_window_empty() -> None:
+    # Runs 3 and 2 days before D and run D, with the run 1 day before D missing. Each run's mean
+    # temperature is its own day offset, so each proxy value names the run it came from.
+    day = datetime(2026, 4, 17, tzinfo=UTC)
+    rows = [
+        {
+            "nwp_init_time": day - timedelta(days=back),
+            "time_series_id": 101,
+            "valid_time": day - timedelta(days=back) + timedelta(minutes=30 * step),
+            "mean_temperature_2m": float(back),
+            "mean_shortwave": 0.0,
+        }
+        for back in (3, 2, 0)
+        for step in range(1, 72 * 2 + 1)
+    ]
+    summary = pl.DataFrame(rows).with_columns(
+        pl.col("nwp_init_time", "valid_time").cast(pl.Datetime("us", "UTC")),
+        pl.col("time_series_id").cast(pl.Int32),
+    )
+    proxy = analysis_proxy(summary.lazy()).collect()
+    missing_window = pl.col("valid_time").is_between(
+        day - timedelta(days=1) + ANALYSIS_PROXY_LEADS[0],
+        day - timedelta(days=1) + ANALYSIS_PROXY_LEADS[1],
+        closed="none",
+    )
+    # No older run's later leads fill the missing run's first day.
+    assert proxy.filter(missing_window).is_empty()
+    # Each present run fills its own first day, 48 half-hours, and nothing more.
+    assert proxy.height == 3 * STEPS_PER_DAY
