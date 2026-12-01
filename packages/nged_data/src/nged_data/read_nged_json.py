@@ -6,6 +6,7 @@ field holds an array of time series data points.
 
 import logging
 import re
+from collections.abc import Mapping
 from typing import Final, NamedTuple
 
 import patito as pt
@@ -44,7 +45,7 @@ class ExtractedPowerTimeSeries(NamedTuple):
     n_dropped: int
 
 
-NGED_JSON_KEY_TO_METADATA_COLUMN: Final[dict[str, str]] = {
+NGED_JSON_KEY_TO_METADATA_COLUMN: Final[Mapping[str, str]] = {
     "id": "time_series_id",
     "name": "time_series_name",
     "type": "time_series_type",
@@ -67,18 +68,22 @@ def _extract_time_series_metadata(df: pl.DataFrame) -> pt.DataFrame[TimeSeriesMe
     The parser assumes every column other than `data` is metadata. NGED's `Location` object holds
     the series' geometry as well-known text (a point or a polygon) and the centre of that geometry.
     The centre becomes both `latitude`/`longitude` and `area_center_lat`/`area_center_lon`, because
-    NGED's JSON no longer carries a separate latitude and longitude. NGED's `Archived` flag has no
-    `TimeSeriesMetadata` column, so the contract's `drop()` discards it, along with the other
-    `Location` fields that have no column.
+    NGED's JSON holds one centre and no separate latitude and longitude. NGED's `Archived` flag has
+    no `TimeSeriesMetadata` column, so the contract's `drop()` discards it, along with the other
+    `Location` fields that have no column. A key that `NGED_JSON_KEY_TO_METADATA_COLUMN` lists but
+    the file lacks is skipped, so a file without `Notes` leaves `information` null and a file
+    without a `Location` centre fails `validate`.
     """
     metadata_df = df.drop("data")
 
     metadata_df = metadata_df.unnest("Location", separator="_")
     metadata_df = metadata_df.rename({col: _camel_to_snake(col) for col in metadata_df.columns})
-    metadata_df = metadata_df.rename(NGED_JSON_KEY_TO_METADATA_COLUMN)
+    metadata_df = metadata_df.rename(NGED_JSON_KEY_TO_METADATA_COLUMN, strict=False)
+    # The cast gives a centre that is null in every row the Float64 dtype `polars_h3` requires, so
+    # the fault reaches `validate` as a null `latitude` instead of a `polars_h3` error.
     metadata_df = metadata_df.with_columns(
-        area_center_lat=pl.col("latitude"), area_center_lon=pl.col("longitude")
-    )
+        latitude=pl.col("latitude").cast(pl.Float64), longitude=pl.col("longitude").cast(pl.Float64)
+    ).with_columns(area_center_lat=pl.col("latitude"), area_center_lon=pl.col("longitude"))
 
     # Compute H3 index
     metadata_df = metadata_df.with_columns(

@@ -95,7 +95,8 @@ def test_a_point_location_gives_the_latitude_and_longitude():
 
     assert metadata_df["time_series_id"].item() == 33
     assert metadata_df["time_series_type"].item() == "Other (Generation)"
-    assert metadata_df["information"].item() is None
+    assert "information" not in metadata_df.columns
+    assert metadata_df["time_series_id"].item() == 33
     assert metadata_df["area_wkt"].item() == "POINT (-0.01 52.9)"
     assert metadata_df["latitude"].item() == pytest.approx(52.9)
     assert metadata_df["longitude"].item() == pytest.approx(-0.01)
@@ -230,3 +231,30 @@ def test_extract_power_time_series_does_not_treat_a_malformed_data_field_as_no_r
 
     with pytest.raises(pl.exceptions.PolarsError):
         _extract_power_time_series(df=df, time_series_id=3)
+
+
+def test_a_file_without_notes_is_not_a_fault():
+    """`Notes` is optional, as `information` is `allow_missing`, so its absence is not a fault."""
+    df = pl.read_json((Path(__file__).parent / "data" / "TimeSeries_33_no_data.json").read_bytes())
+
+    metadata_df = _extract_time_series_metadata(df.drop("Notes"))
+
+    assert "information" not in metadata_df.columns
+    assert metadata_df["time_series_id"].item() == 33
+
+
+def test_a_null_location_centre_fails_the_contract_not_the_h3_plugin():
+    """A series with no geometry raises a validation error that names `latitude`."""
+    df = pl.read_json((Path(__file__).parent / "data" / "TimeSeries_33_no_data.json").read_bytes())
+    no_centre = df.with_columns(
+        Location=pl.struct(
+            WKT=pl.lit(None, dtype=pl.String),
+            SRID=pl.lit(None, dtype=pl.Int64),
+            GeometryType=pl.lit(None, dtype=pl.String),
+            CenterLat=pl.lit(None, dtype=pl.Float64),
+            CenterLon=pl.lit(None, dtype=pl.Float64),
+        )
+    )
+
+    with pytest.raises(pt.exceptions.DataFrameValidationError, match="latitude"):
+        _extract_time_series_metadata(no_centre)

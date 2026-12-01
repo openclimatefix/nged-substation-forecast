@@ -345,8 +345,9 @@ class TimeSeriesMetadata(pt.Model):
         le=61,  # UK latitude range
         description=(
             "Latitude in decimal degrees of the centre of the series' location, which is NGED's"
-            " `Location.CenterLat`. The centre of a point is the point itself, and the centre of a"
-            " polygon is its centroid. The same value as `area_center_lat`."
+            " `Location.CenterLat`. The centre of a point is the point itself. For a polygon, NGED"
+            " supplies the centre point and does not document how it is computed. The same value as"
+            " `area_center_lat`."
         ),
     )
 
@@ -356,8 +357,9 @@ class TimeSeriesMetadata(pt.Model):
         le=2,  # UK longitude range
         description=(
             "Longitude in decimal degrees of the centre of the series' location, which is NGED's"
-            " `Location.CenterLon`. The centre of a point is the point itself, and the centre of a"
-            " polygon is its centroid. The same value as `area_center_lon`."
+            " `Location.CenterLon`. The centre of a point is the point itself. For a polygon, NGED"
+            " supplies the centre point and does not document how it is computed. The same value as"
+            " `area_center_lon`."
         ),
     )
 
