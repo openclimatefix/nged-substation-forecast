@@ -95,8 +95,7 @@ def test_a_point_location_gives_the_latitude_and_longitude():
 
     assert metadata_df["time_series_id"].item() == 33
     assert metadata_df["time_series_type"].item() == "Other (Generation)"
-    assert "information" not in metadata_df.columns
-    assert metadata_df["time_series_id"].item() == 33
+    assert metadata_df["information"].item() is None
     assert metadata_df["area_wkt"].item() == "POINT (-0.01 52.9)"
     assert metadata_df["latitude"].item() == pytest.approx(52.9)
     assert metadata_df["longitude"].item() == pytest.approx(-0.01)
