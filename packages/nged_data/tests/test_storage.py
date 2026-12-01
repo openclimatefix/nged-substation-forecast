@@ -520,7 +520,7 @@ def _file_without_readings(*, time_series_id: int, data_field: str) -> bytes:
     """A real NGED file's metadata fields, with the given `data` field instead of readings."""
     fixture = Path(__file__).parent / "data" / "TimeSeries_10.json"
     file_contents = json.loads(fixture.read_text())
-    file_contents.update(TimeSeriesID=time_series_id, data=json.loads(data_field))
+    file_contents.update(ID=time_series_id, data=json.loads(data_field))
     return json.dumps(file_contents).encode()
 
 
@@ -709,7 +709,7 @@ def _file_with_readings(
         }
         for i, value in enumerate(values)
     ]
-    file_contents.update(TimeSeriesID=time_series_id, Information=information, data=readings)
+    file_contents.update(ID=time_series_id, Notes=information, data=readings)
     return json.dumps(file_contents).encode()
 
 

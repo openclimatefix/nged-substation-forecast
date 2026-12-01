@@ -20,8 +20,8 @@ from nged_data.read_nged_json import (
         "expected_name",
         "expected_units",
         "expected_h3",
-        "expected_area_center_lat",
-        "expected_area_center_lon",
+        "expected_centre_lat",
+        "expected_centre_lon",
     ),
     [
         (
@@ -50,8 +50,8 @@ def test_nged_json_to_metadata_df_and_time_series_df(
     expected_name: str,
     expected_units: str,
     expected_h3: int,
-    expected_area_center_lat: float,
-    expected_area_center_lon: float,
+    expected_centre_lat: float,
+    expected_centre_lon: float,
 ):
     file_path = Path(__file__).parent / "data" / filename
 
@@ -80,18 +80,45 @@ def test_nged_json_to_metadata_df_and_time_series_df(
     assert metadata_df["h3_res_5"].item() == expected_h3
     # The field is pl.Float32, so the cast value differs from the raw JSON float above this
     # precision; compare against the raw value with pytest.approx rather than the cast one.
-    assert metadata_df["area_center_lat"].item() == pytest.approx(expected_area_center_lat)
-    assert metadata_df["area_center_lon"].item() == pytest.approx(expected_area_center_lon)
+    assert metadata_df["latitude"].item() == pytest.approx(expected_centre_lat)
+    assert metadata_df["longitude"].item() == pytest.approx(expected_centre_lon)
+    assert metadata_df["area_center_lat"].item() == pytest.approx(expected_centre_lat)
+    assert metadata_df["area_center_lon"].item() == pytest.approx(expected_centre_lon)
+
+
+def test_a_point_location_gives_the_latitude_and_longitude():
+    """A `Location` that is a point carries the series' coordinates in its centre, and `Notes` and
+    `Type` reach the `information` and `time_series_type` columns."""
+    metadata_df = _extract_time_series_metadata(
+        pl.read_json((Path(__file__).parent / "data" / "TimeSeries_33_no_data.json").read_bytes())
+    )
+
+    assert metadata_df["time_series_id"].item() == 33
+    assert metadata_df["time_series_type"].item() == "Other (Generation)"
+    assert metadata_df["information"].item() is None
+    assert metadata_df["area_wkt"].item() == "POINT (-0.01 52.9)"
+    assert metadata_df["latitude"].item() == pytest.approx(52.9)
+    assert metadata_df["longitude"].item() == pytest.approx(-0.01)
+
+
+def test_a_file_with_the_old_keys_is_rejected():
+    """A file that still has `Area`, `Latitude` and `TimeSeriesID` fails instead of loading gaps."""
+    old_json = (
+        b'{"TimeSeriesID": 1, "Latitude": 50, "Longitude": 0, "Area": {"CenterLat": null},'
+        b' "data": []}'
+    )
+    with pytest.raises(pl.exceptions.ColumnNotFoundError):
+        _extract_time_series_metadata(pl.read_json(old_json))
 
 
 @pytest.mark.parametrize(
     ("camel_str", "expected_snake_str"),
     [
-        ("Area_WKT", "area_wkt"),
-        ("Area_CenterLat", "area_center_lat"),
-        ("Area_CenterLon", "area_center_lon"),
-        ("Area_GeometryType", "area_geometry_type"),
-        ("TimeSeriesId", "time_series_id"),
+        ("Location_WKT", "location_wkt"),
+        ("Location_CenterLat", "location_center_lat"),
+        ("Location_CenterLon", "location_center_lon"),
+        ("Location_GeometryType", "location_geometry_type"),
+        ("SubstationType", "substation_type"),
         ("SubstationNumber", "substation_number"),
         ("foo__bar", "foo__bar"),
     ],
@@ -101,8 +128,8 @@ def test_camel_to_snake_does_not_duplicate_an_existing_separator(
 ):
     """An underscore already in the input is not duplicated by the CamelCase substitution.
 
-    `Area_CenterLat` etc. already have an underscore before the CamelCase substitution runs
-    (produced by `unnest("Area", separator="_")`); it must survive unchanged.
+    `Location_CenterLat` etc. already have an underscore before the CamelCase substitution runs
+    (produced by `unnest("Location", separator="_")`); it must survive unchanged.
     """
     assert _camel_to_snake(camel_str) == expected_snake_str
 
@@ -144,7 +171,7 @@ def test_extract_power_time_series_rejects_non_numeric_value():
     whole payload is not the shape we think it is.
     """
     invalid_json = (
-        b'{"time_series_id": 1, "Area": {"latitude": 50, "longitude": 0},'
+        b'{"ID": 1, "Location": {"CenterLat": 50, "CenterLon": 0},'
         b' "data": [{"endTime": "2026-01-01T00:00:00Z", "value": "not_a_float"}]}'
     )
     df = pl.read_json(invalid_json)
@@ -199,7 +226,7 @@ def test_extract_power_time_series_drops_a_reading_the_correction_pushes_out_of_
 def test_extract_power_time_series_does_not_treat_a_malformed_data_field_as_no_readings(
     data_field: str,
 ):
-    df = pl.read_json(f'{{"TimeSeriesID": 3, "data": {data_field}}}'.encode())
+    df = pl.read_json(f'{{"ID": 3, "data": {data_field}}}'.encode())
 
     with pytest.raises(pl.exceptions.PolarsError):
         _extract_power_time_series(df=df, time_series_id=3)

@@ -6,7 +6,7 @@ field holds an array of time series data points.
 
 import logging
 import re
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 import patito as pt
 import polars as pl
@@ -44,15 +44,41 @@ class ExtractedPowerTimeSeries(NamedTuple):
     n_dropped: int
 
 
+NGED_JSON_KEY_TO_METADATA_COLUMN: Final[dict[str, str]] = {
+    "id": "time_series_id",
+    "name": "time_series_name",
+    "type": "time_series_type",
+    "notes": "information",
+    "location_wkt": "area_wkt",
+    "location_center_lat": "latitude",
+    "location_center_lon": "longitude",
+}
+"""Where NGED's JSON keys differ from the `TimeSeriesMetadata` column of the same meaning.
+
+Each key is the snake_case form of a top-level key in NGED's JSON, or, for a field of the nested
+`Location` object, of `Location_` followed by the field's name. Every key not listed here, such as
+`units` or `substation_number`, already names its `TimeSeriesMetadata` column.
+"""
+
+
 def _extract_time_series_metadata(df: pl.DataFrame) -> pt.DataFrame[TimeSeriesMetadata]:
     """Extract TimeSeriesMetadata from NGED's JSON data converted to DataFrame.
 
-    The parser assumes every column other than `data` is metadata.
+    The parser assumes every column other than `data` is metadata. NGED's `Location` object holds
+    the series' geometry as well-known text (a point or a polygon) and the centre of that geometry.
+    The centre becomes both `latitude`/`longitude` and `area_center_lat`/`area_center_lon`, because
+    NGED's JSON no longer carries a separate latitude and longitude. NGED's `Archived` flag has no
+    `TimeSeriesMetadata` column, so the contract's `drop()` discards it, along with the other
+    `Location` fields that have no column.
     """
     metadata_df = df.drop("data")
 
-    metadata_df = metadata_df.unnest("Area", separator="_")
+    metadata_df = metadata_df.unnest("Location", separator="_")
     metadata_df = metadata_df.rename({col: _camel_to_snake(col) for col in metadata_df.columns})
+    metadata_df = metadata_df.rename(NGED_JSON_KEY_TO_METADATA_COLUMN)
+    metadata_df = metadata_df.with_columns(
+        area_center_lat=pl.col("latitude"), area_center_lon=pl.col("longitude")
+    )
 
     # Compute H3 index
     metadata_df = metadata_df.with_columns(

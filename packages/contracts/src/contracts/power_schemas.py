@@ -271,8 +271,8 @@ Notes:
 
 - BESS: Battery energy storage system.
 - Disaggregated Demand: In the trial area, exclusively associated with "Primary" substations. All
-  "Primary" substations in the trial area have their TimeSeriesType set to "Disaggregated Demand".
-  Indicates that NGED have already removed metered generation connected to that primary.
+  "Primary" substations in the trial area have their `Type` in NGED's JSON set to "Disaggregated
+  Demand". Indicates that NGED have already removed metered generation connected to that primary.
 - PV: Photovoltaic (solar).
 - Raw Flow: Used for bulk supply point (BSP) and grid supply point (GSP) substations.
 """
@@ -344,8 +344,9 @@ class TimeSeriesMetadata(pt.Model):
         ge=49,
         le=61,  # UK latitude range
         description=(
-            "Latitude in decimal degrees. For customer time series, gives the location of the "
-            "substation, not the customer's site."
+            "Latitude in decimal degrees of the centre of the series' location, which is NGED's"
+            " `Location.CenterLat`. The centre of a point is the point itself, and the centre of a"
+            " polygon is its centroid. The same value as `area_center_lat`."
         ),
     )
 
@@ -354,8 +355,9 @@ class TimeSeriesMetadata(pt.Model):
         ge=-9,
         le=2,  # UK longitude range
         description=(
-            "Longitude in decimal degrees. For customer time series, gives the location of the "
-            "substation, not the customer's site."
+            "Longitude in decimal degrees of the centre of the series' location, which is NGED's"
+            " `Location.CenterLon`. The centre of a point is the point itself, and the centre of a"
+            " polygon is its centroid. The same value as `area_center_lon`."
         ),
     )
 
@@ -371,12 +373,11 @@ class TimeSeriesMetadata(pt.Model):
     area_wkt: str | None = pt.Field(
         dtype=pl.String,
         allow_missing=True,
-        # Maps to the nested Area.WKT field in NGED's source JSON.
+        # Maps to the nested Location.WKT field in NGED's source JSON.
         description=(
-            "Well-known text (WKT) polygon for the asset’s area. In the trial, only Primary"
-            " substations have this. No customer site has a polygon yet. Where a customer site"
-            " does have a polygon, the polygon refers to the area covered by the generator"
-            " itself."
+            "Well-known text (WKT) geometry of the series' location: a POINT, a POLYGON, or a"
+            " MULTIPOLYGON. Where a customer site has a polygon, the polygon refers to the area"
+            " covered by the generator itself."
         ),
     )
 
@@ -384,8 +385,8 @@ class TimeSeriesMetadata(pt.Model):
         dtype=pl.Float32,
         allow_missing=True,
         description=(
-            "Centroid latitude of the area polygon. For customer sites, the area, where present, "
-            "refers to the area covered by the generator itself."
+            "Centre latitude of the location's geometry (NGED's `Location.CenterLat`). The same"
+            " value as `latitude`."
         ),
     )
 
@@ -393,8 +394,8 @@ class TimeSeriesMetadata(pt.Model):
         dtype=pl.Float32,
         allow_missing=True,
         description=(
-            "Centroid longitude of the area polygon. For customer sites, the area, where present, "
-            "refers to the area covered by the generator itself."
+            "Centre longitude of the location's geometry (NGED's `Location.CenterLon`). The same"
+            " value as `longitude`."
         ),
     )
 
