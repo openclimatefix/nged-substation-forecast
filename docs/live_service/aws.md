@@ -1261,14 +1261,13 @@ daemons with green heartbeats.
    and `live_primary_substation_forecasts_schedule`, and the sensor
    `rerun_live_primary_substation_forecasts_on_the_day_run`, which reruns today's forecast when the
    day's ENS run lands after the forecast was written. Schedule and sensor state live in Postgres,
-   so this is a one-time action — it survives restarts and reboots. From then on each asset is kept
-   fresh by its own schedule.
+   so switching them on is a one-time action — it survives restarts and reboots. From then on each
+   asset is kept fresh by its own schedule.
 5. **Run the first forecast by hand.** Once the first hourly power ingest, which runs at 55 minutes
    past each hour, has landed, materialise the latest `live_primary_substation_forecasts`
    partition. The run's metadata should show `n_rows` 10736, which is 16 Primaries times 671
    half-hours, an `nwp_init_time` at 00:00 UTC on the partition's day, and an empty
-   `missing_history_runs`. The rows land in
-   `s3://nged-forecast-delivery/data/power_forecasts`.
+   `missing_history_runs`. The rows land in `s3://nged-forecast-delivery/data/power_forecasts`.
 6. **Check the asset checks**: in the UI's Checks view, `power_data_is_fresh`,
    `cleaned_power_keeps_up_with_raw`, and the three `ecmwf_ens` checks should be green or carry a
    warning that [Operating the live

@@ -85,9 +85,9 @@ FORECAST_HORIZON: Final[timedelta] = timedelta(days=14)
 later."""
 
 HISTORY_DAYS: Final[int] = 13
-"""How many daily 00Z runs before the day's run feed the analysis proxy and the expected-weather
-rows: 13, enough to reach back 12 days before the 09:00 UTC native origin, which is how far the
-cold-snap column looks back."""
+"""How many daily 00Z runs before the day's run the forecast checks and reports on as history runs
+(`history_runs_missing`, `history_run_incomplete`): 13, enough to reach back 12 days before the
+09:00 UTC native origin, which is how far the cold-snap column looks back."""
 
 OLDEST_WEATHER_RUN_DAYS: Final[int] = (
     math.ceil(
@@ -618,9 +618,10 @@ def _report_day_run_missing(
 ) -> None:
     """Report a forecast whose weather did not come from the day's run, as `day_run_missing`.
 
-    The message names the weather run and its age in missed runs, which is its age in days because
-    `ecmwf_ens` ingests one run a day, or says the forecast took the training mean for want of any
-    usable run. Sends nothing when the weather came from the day's run.
+    When an older run was used, the message names that run and its age in missed runs, which
+    equals its age in days because `ecmwf_ens` ingests one run a day. When no run was usable, the
+    message says that every weather input took the training mean. Sends nothing when the weather
+    came from the day's run.
 
     Args:
         context: The asset's context, for its log.
@@ -727,14 +728,14 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
 
     The weather comes from the freshest usable run initialised at or before the day's run. A run
     is usable when it has at least one row in the Primaries' H3 cells after its own 09:00 UTC
-    native origin, which is normally the day's own run.
+    native origin. The usable run is normally the day's own run.
 
     **When it runs.** ``live_primary_substation_forecasts_schedule`` fires it at 12:00 UTC, after
     ``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The asset never waits
     for the day's run: it forecasts from whatever the ``nwp`` table holds. The sensor
     ``rerun_live_primary_substation_forecasts_on_the_day_run`` reruns today's partition once
-    ``ecmwf_ens`` has materialised today's partition after a forecast was written without the
-    day's run. On success for today's partition, the asset sends a check-in to the Sentry cron
+    ``ecmwf_ens`` has materialised today's partition and the latest forecast was written without
+    the day's run. On success for today's partition, the asset sends a check-in to the Sentry cron
     monitor ``live-primary-substation-forecasts``, which alarms if no check-in arrives by 17:00
     UTC.
 
@@ -747,7 +748,7 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
       older run's last lead, and any input the older run lacks, take the training mean. With no
       usable run in the 15 runs read, the forecast is made from average weather: every weather
       input takes its training mean, the rows' ``nwp_init_time`` is null, and ``day_run_missing``
-      says so. Both forecasts are written and checked in.
+      says so. Either way the forecast is written, and today's partition checks in.
     - A history run is missing: the thermal-lag and solar-gain columns are computed from the
       history that remains, as research computes them, the lags' expected-weather rows fall back
       to the next-freshest run, and the asset names the missing runs.
@@ -756,8 +757,9 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
       names the runs and their faults in one report.
     - The day's run is incomplete (fewer members, a missing lead, a short run, a missing cell, or
       a null, NaN, or infinite weather value), judged cell by cell: the forecast uses the values
-      present and the asset names the faults. An older run used in place of the day's run is a
-      history run, so its faults are reported as a history run's.
+      present and the asset names the faults. An older run used in place of the day's run is
+      reported as a history run's faults when it is one of the 13 history runs; a run 14 days old
+      is not checked.
     - No ENS run covers some of the lags' expected-weather rows: those rows read zeros, and the
       asset counts them.
     - The day's run falls two or more months after the bundle's refit month, or one month after
@@ -776,14 +778,16 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     A passing storage fault in a read of the ``nwp`` or ``cleaned_power_time_series`` table, or in
     the write, is retried every 30 minutes, up to ``MAX_RETRIES`` (8) times in all, with a Sentry
     warning on the first retry; ``TRANSIENT_READ_ERRORS`` and ``TRANSIENT_WRITE_ERRORS`` name the
-    errors retried. A backfill of a run more than 36 hours old does not retry.
+    errors retried. A backfill of a partition whose 00Z run is more than 36 hours old does not
+    retry.
 
     A bundle that is missing, has an unknown format version, or was trained on CAMS values the
-    service cannot reproduce raises, because that is a deployment fault of ours. So does a
-    partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the
-    bundle was trained on the readings that forecast would cover. A backfill reads the runs
-    initialised up to its own day, so it forecasts from the run the live run would have used. The
-    backfill's lags can differ from the live run's lags, because late telemetry is now on disk.
+    service cannot reproduce raises, because that is a deployment fault of ours. So does a partition
+    whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the bundle was trained
+    on the readings that forecast would cover. A backfill reads the ENS runs initialised up to its
+    own day, so it sees the weather the live forecast saw, unless a run that was missing on the day
+    has landed since. The backfill's lags can differ from the live run's lags, because late
+    telemetry is now on disk.
     """
     settings = Settings()
     nwp_init_time = partition_nwp_init_time(context.partition_key)
@@ -855,8 +859,8 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             faults=history_faults,
         ),
     )
-    # Only the day's run is described here: a fallback run is a history run, whose faults
-    # `history_run_incomplete` already names.
+    # Only the day's run is described here: a fallback run 1 to 13 days old is a history run,
+    # whose faults `history_run_incomplete` already names; a run 14 days old goes unchecked.
     if weather_init_time == nwp_init_time:
         _guarded(
             context=context,

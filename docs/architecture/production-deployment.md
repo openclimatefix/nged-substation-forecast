@@ -175,27 +175,33 @@ forecast.
 `ecmwf_ens_schedule` fires at 10:30 UTC and has normally written the 00Z run by 12:00 UTC. The two
 schedules are coupled only through the `nwp` table on disk, as [design principle
 14](../design-philosophy/design-principles.md#14-production-jobs-are-coupled-through-data-at-rest-never-through-run-status)
-requires. The asset never waits for the day's run. When the run is not on disk, or has no rows
-after its 09:00 UTC native origin in the Primaries' H3 cells, the asset forecasts at once from the
-freshest usable run of the 14 days before. The asset places that run's values by valid time and
-reports `day_run_missing`, naming the run and its age in missed runs. The input rows after that
+requires.
+
+**When the day's run is missing, the asset forecasts at once from the freshest usable older run, or
+from average weather.** The asset never waits for the day's run. When the day's run is not on disk,
+or has no rows after its 09:00 UTC native origin in the Primaries' H3 cells, the asset forecasts
+from the freshest usable run of the 14 days before. The asset places that run's values by valid time
+and reports `day_run_missing`, naming the run and its age in missed runs. The input rows after that
 run's last lead take the training mean. With no usable run, the forecast is made from average
 weather and the rows carry a null `nwp_init_time`. The neural network was never trained on a stale
-run, so a forecast from one is worse than a forecast from the day's run, and only the ensemble
-spread of the stale run's longer leads widens its bands.
+run, so a forecast from a stale run is expected to be less accurate than a forecast from the day's
+run; nothing has yet measured by how much. Only the ensemble spread of the stale run's longer leads
+widens the forecast's bands.
 
 **A sensor reruns today's forecast when the day's run lands late.**
 `rerun_live_primary_substation_forecasts_on_the_day_run` reads Dagster's own event log every 10
-minutes. When today's forecast was written without the day's run and `ecmwf_ens` has since
-materialised today's partition, the sensor requests one rerun of today's partition. Reading
+minutes. When today's forecast was written without the day's run and `ecmwf_ens` has
+materialised today's partition, at any time (the sensor does not compare the two records' times),
+the sensor requests one rerun of today's partition. Reading
 whether `ecmwf_ens` succeeded is a read of run status, which design principle 14 forbids as a
-precondition. The sensor bends the principle only to add a run: it never gates or delays the
-scheduled forecast, so a failed or missing `ecmwf_ens` run cannot suppress a forecast. In return
-the sensor has no storage reads and no storage failures.
+precondition. The sensor departs from the principle only to add a run: it never gates or delays
+the scheduled forecast, so a failed or missing `ecmwf_ens` run cannot suppress a forecast. What the
+departure gains is that the sensor reads no storage, so a storage fault cannot fail it.
 
 **The asset degrades rather than fails on input faults outside our control, and fails on our own
-faults.** A missing history run, an incomplete day's run, or a missing lag each still gives a
-forecast, from the values present. The asset raises on three faults, each a deployment fault or a
+faults.** A missing day's run still gives a forecast, from an older run or from average weather.
+A missing history run, an incomplete day's run, or a missing lag each still gives a forecast, from
+the values present. The asset raises on three faults, each a deployment fault or a
 bug of ours: a missing or unservable bundle, a partition whose origin is before the bundle's refit
 time, and an output that breaks the `PowerForecast` contract.
 
@@ -341,17 +347,17 @@ none, because a check-in is not an event and no alert rule routes on it.
   `live_primary_substation_forecasts` has written today's forecast. Sentry raises a missed check-in
   when no check-in arrives by 17:00 UTC: the schedule's 12:00 UTC plus a 300-minute margin, which
   clears the asset's last retry of a passing storage fault at about 16:00 UTC. A rerun of the day's
-  forecast by the rerun sensor sends a second `OK` check-in for the same day, and Sentry raises an
-  issue only for a missed or failed check-in. The evaluation sits in Sentry, outside the
-  deployment, so the check-in catches what no sender inside the deployment can report: a dead
-  daemon, a stopped box, or a schedule that stopped firing. The check-in is a success-only signal,
-  so a failed run shows up twice, as a `run_failed` event and then as the missed check-in.
-  `send_primary_substation_forecast_checkin` returns at once unless
+  forecast by the rerun sensor sends a second `OK` check-in for the same day. Sentry raises an issue
+  only for a missed or failed check-in, so the second check-in raises nothing. The evaluation sits
+  in Sentry, outside the deployment, so the check-in catches what no sender inside the deployment
+  can report: a dead daemon, a stopped box, or a schedule that stopped firing. The check-in is a
+  success-only signal, so a failed run shows up twice, as a `run_failed` event and then as the
+  missed check-in. `send_primary_substation_forecast_checkin` returns at once unless
   `Settings.sentry_monitor_forecasts` is true. Without a DSN the Sentry SDK is inactive, so the
   check-in also sends nothing. `Settings.sentry_monitor_forecasts` is true only in production, for
   the reason [below](#separating-laptop-telemetry-from-production). A backfill of a past day sends
-  no check-in, because the check-in says that the service is alive today. The check-in never
-  raises, because it runs after the forecast's Delta write has committed.
+  no check-in, because the check-in says that the service is alive today. The check-in never raises,
+  because it runs after the forecast's Delta write has committed.
 
 Freshness is a *two-way* state (stale ↔ recovered) modelled with a *one-way* primitive: a warning
 event has no "resolved" counterpart. So **recovery is signalled by the events stopping** — the

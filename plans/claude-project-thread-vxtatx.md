@@ -1002,3 +1002,25 @@ survivors are equivalent mutants:
   the forecast from its native origin onwards;
 - dropping `finite[:, :, :start] = False`, because `start` is never later than `at[0]`;
 - the no-finite default of -1 written as 0, because every position in `at` is at least 1.
+
+### Prose review of the diff
+
+The prose review of the implementation raised 43 findings: 41 were accepted, one of them in part,
+and 2 were rejected.
+
+- **Accepted:** the factual fixes come first. A fallback run 14 days old is not one of the 13
+  history runs, so the asset docstring and comment now say that its faults go unchecked. The
+  `HISTORY_DAYS` docstring now says the constant sets only which runs are checked and reported as
+  history runs. The sensor is described as not comparing the two records' times. A backfill sees
+  the live forecast's weather unless a missing ENS run has landed since. Only today's partition
+  checks in. A forecast from a stale run is expected, not measured, to be less accurate. The
+  remaining accepted findings split paragraphs and sentences, name nouns in place of pronouns,
+  reorder clauses, rewrap lines, and add a missing day's run to the faults
+  `production-deployment.md` lists as still giving a forecast.
+- **Accepted in part:** the common-incident-classes paragraph is split and defines a usable run,
+  but keeps the fallback's description rather than condensing it to a link.
+- **Rejected:**
+    - mentioning Sentry's timed-out check-ins, because the service sends no `in_progress`
+      check-in, so a timeout cannot occur and the aside adds nothing an operator needs;
+    - shortening row 1 of the inherent-stability failure-modes table to point at row 2, because
+      each row of that table is read on its own.

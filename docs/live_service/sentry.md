@@ -195,11 +195,13 @@ NGED](../roadmap/handover.md#2-alert-on-absence-not-just-failure).
 UTC.** Each successful run of today's `live_primary_substation_forecasts` partition sends one `OK`
 check-in to the monitor with the slug `live-primary-substation-forecasts`. Sentry evaluates the
 monitor itself, so a dead daemon, a stopped box, and a failed run all show up as the same missed
-check-in. No process inside the deployment could report a dead daemon or a stopped box. A day
-whose ECMWF ensemble (ENS) run lands after the forecast can send a second `OK` check-in, when the
-sensor `rerun_live_primary_substation_forecasts_on_the_day_run` reruns the forecast with the day's
-run. Sentry's [Crons documentation](https://docs.sentry.io/product/crons/job-monitoring/) creates
-an issue only for a missed or failed check-in, so the second `OK` check-in raises nothing.
+check-in. No process inside the deployment could report a dead daemon or a stopped box. When the
+day's ECMWF ensemble (ENS) run lands after the forecast, the sensor
+`rerun_live_primary_substation_forecasts_on_the_day_run` reruns the forecast with the day's run,
+and the rerun sends a second `OK` check-in. Sentry creates an issue only for a missed or failed
+check-in, according to [Sentry's Crons
+documentation](https://docs.sentry.io/product/crons/job-monitoring/), so the second `OK` check-in
+raises nothing.
 
 **The monitor's settings come from the code, and the first check-in creates the monitor.** Each
 check-in carries `PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG` from
@@ -209,10 +211,10 @@ the existing monitor to match:
 - **Schedule**: crontab `0 12 * * *`, timezone UTC, the cadence of
   `live_primary_substation_forecasts_schedule`. The test
   `test_monitor_config_schedule_matches_the_schedule` fails if the two drift apart.
-- **Check-in margin**: 300 minutes. The asset retries a passing storage fault every 30 minutes
-  until about 16:00 UTC. A forecast run then takes a few minutes, so a day whose reads kept failing
-  can still check in as late as about 16:10 UTC. The margin puts the alarm at 17:00 UTC, after the
-  last retry.
+- **Check-in margin**: 300 minutes. The asset retries a passing storage fault every 30 minutes until
+  about 16:00 UTC. A forecast run then takes a few minutes, so a day whose reads or write kept
+  failing can still check in as late as about 16:10 UTC. The margin puts the alarm at 17:00 UTC,
+  after the last retry.
 - **Maximum runtime**: not set. Only success check-ins are sent, never `in_progress`, so Sentry has
   no start time to time a run against.
 

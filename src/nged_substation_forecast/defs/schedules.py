@@ -148,7 +148,8 @@ def _forecast_used_the_day_run(*, forecast: EventLogRecord, partition_key: str) 
         " ecmwf_ens has materialised today's partition, request one rerun of today's forecast."
         " The run key carries the ecmwf_ens record's storage id, so each ecmwf_ens"
         " materialisation triggers at most one rerun. The rerun replaces only today's rows and"
-        " sends a second Sentry check-in. Reads only Dagster's event log. Starts stopped."
+        " sends a second Sentry check-in. The sensor reads only Dagster's event log, and starts"
+        " stopped."
     ),
 )
 def rerun_live_primary_substation_forecasts_on_the_day_run(
@@ -160,7 +161,8 @@ def rerun_live_primary_substation_forecasts_on_the_day_run(
     forecast run never materialises ``ecmwf_ens``, so a rerun that again finds the day's run
     unusable creates no new ``ecmwf_ens`` record and repeats the used run key. A later repair of
     the download is a new ``ecmwf_ens`` materialisation, so it can trigger one more rerun. The
-    sensor never reruns a past partition: an operator materialises one by hand. A failed tick
+    sensor never reruns a past partition: an operator materialises a past partition by hand. A
+    failed tick
     shows on the sensor's page, and the next tick tries again.
     """
     today = datetime.now(UTC).strftime("%Y-%m-%d")

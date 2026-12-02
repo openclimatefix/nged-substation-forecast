@@ -6,6 +6,13 @@ half-hour stamps on research's grid (`GRID_START`, 30-minute steps). The native 
 initialisation time of the 00Z run of the ECMWF ensemble (ENS) plus 9 hours, and one forecast holds
 the valid times from O + 30 minutes to O + 339 hours.
 
+The weather run is the ENS run whose forecast fills the weather and B1 columns. On a normal day the
+weather run is the day's 00Z run. When the day's run is missing, the weather run is an older run.
+The input rows after that run's last valid time then take the training mean in every weather and
+B1 column. With no usable run at all, the weather run is `None` and every weather and B1 column
+takes the training mean. The lead, calendar, sun, and lag columns are always keyed on the day's
+run.
+
 The input matrix has five groups of columns:
 
 - the 14 ENS means and standard deviations of the weather run at the valid time, precipitation as
@@ -18,12 +25,6 @@ The input matrix has five groups of columns:
 - 14 thermal-lag and solar-gain ("B1") columns (`b1_columns`), trailing aggregates over a series
   that holds the analysis proxy (`analysis_proxy`) up to the weather run's native origin and the
   weather run after it.
-
-The weather run is the ENS run whose forecast fills the weather and B1 columns. On a normal day it
-is the day's 00Z run. When the day's run is missing, it is an older run, and the input rows after
-that run's last valid time take the training mean in every weather and B1 column. With no usable
-run at all, the weather run is `None` and every weather and B1 column takes the training mean. The
-lead, calendar, sun, and lag columns are always keyed on the day's run.
 """
 
 from dataclasses import dataclass
@@ -585,18 +586,18 @@ def _run_b1(
     """Return the B1 columns of every Primary at the day's 702 summary valid times.
 
     The trailing series holds the analysis proxy of the runs initialised before the weather run,
-    then the weather run's own forecast from the weather run's native origin onwards. An older
+    then the weather run's own forecast after the weather run's native origin. An older
     weather run starts at its own, earlier native origin, because the history runs'
     analysis-proxy windows stop there.
 
     For each Primary, the B1 columns computed from temperature are NaN, which standardises to the
     training mean, at the valid times after that Primary's last finite temperature in the weather
     run. The columns computed from shortwave follow the Primary's last finite shortwave in the same
-    way, and the two CAMS columns are NaN past either. A Primary with no finite value of a
-    variable in the weather run therefore gets NaN in that variable's columns at every valid time,
-    and every B1 column is NaN when there is no weather run. A trailing mean over a window with no
-    finite value is 0, so without this rule an uncovered valid time would read as a 0 degrees C
-    trailing temperature, and the cold-snap count would keep rising there.
+    way, and the two CAMS columns are NaN past either last finite value. A Primary with no finite
+    value of a variable in the weather run therefore gets NaN in that variable's columns at every
+    valid time, and every B1 column is NaN when there is no weather run. A trailing mean over a
+    window with no finite value is 0, so without this rule an uncovered valid time would read as a
+    0 °C trailing temperature, and the cold-snap count would keep rising there.
 
     Args:
         summary: `summarise_runs`' output for the weather run and the runs before it.
@@ -676,8 +677,8 @@ def _beyond_last_finite(*, forecast: np.ndarray, start: int, at: np.ndarray) -> 
         at: Window positions to test.
 
     Returns:
-        Bool (variables, primaries, len(at)). Every position is past the last finite value of a
-        variable that has no finite value from `start` onwards.
+        Bool (variables, primaries, len(at)). A variable with no finite value from `start`
+        onwards counts as past its last finite value at every position.
     """
     finite = np.isfinite(forecast)
     finite[:, :, :start] = False
@@ -822,8 +823,8 @@ def raw_input_matrix(
             It must hold no run initialised after `nwp_init_time`.
         cleaned_power: `time_series_id`, `time`, and `power` of the Primaries' cleaned readings
             over the lag window, the 7 days ending 1 day before the native origin.
-        nwp_init_time: The day's 00Z run, which keys the native origin, the lead, calendar, sun,
-            and lag columns, and the grid indices.
+        nwp_init_time: The day's 00Z run, which keys the native origin, the grid indices, and the
+            lead, calendar, sun, and lag columns.
         weather_init_time: The ENS run whose forecast fills the weather and B1 columns: the day's
             run, an older run, or `None` for the training mean.
 
