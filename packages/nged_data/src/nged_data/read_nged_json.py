@@ -2,6 +2,18 @@
 
 The parser expects two properties of each JSON file. Metadata fields sit at the top level. A `data`
 field holds an array of time series data points.
+
+**The parser reads two JSON formats, because NGED's bucket holds both.** On 2026-12-01 NGED changed
+the SQL query behind their pipeline, which renamed the JSON keys (see `OLD_KEY_TO_NEW_KEY`) and
+replaced the separate `Latitude` and `Longitude` with the centre of `Location`. NGED did not
+rewrite the roughly 32,000 files uploaded before the change, so they keep the old keys. Files
+last modified up to 2026-11-25 12:01 UTC use the old keys, and files uploaded from 2026-12-01
+18:23 UTC use the new keys. A full download of the bucket reads both. `_to_new_format` converts an
+old-format file to the new keys, and everything after it reads the new keys only.
+
+NGED plans a new pipeline, probably with a separate bucket. When the ingest reads from that bucket
+instead, the old-format conversion can be deleted. The work is tracked in
+<https://github.com/openclimatefix/nged-substation-forecast/issues/1729>.
 """
 
 import logging
@@ -45,6 +57,14 @@ class ExtractedPowerTimeSeries(NamedTuple):
     n_dropped: int
 
 
+OLD_KEY_TO_NEW_KEY: Final[Mapping[str, str]] = {
+    "TimeSeriesID": "ID",
+    "TimeSeriesName": "Name",
+    "TimeSeriesType": "Type",
+    "Information": "Notes",
+}
+"""The top-level keys that NGED renamed on 2026-12-01, from the old name to the new name."""
+
 NGED_JSON_KEY_TO_METADATA_COLUMN: Final[Mapping[str, str]] = {
     "id": "time_series_id",
     "name": "time_series_name",
@@ -62,19 +82,62 @@ Each key is the snake_case form of a top-level key in NGED's JSON, or, for a fie
 """
 
 
+def _to_new_format(df: pl.DataFrame) -> pl.DataFrame:
+    """Convert a file in NGED's old JSON format to the new format; return a new-format file as is.
+
+    A file is in the old format if it has a `TimeSeriesID` key. The conversion renames the four keys
+    in `OLD_KEY_TO_NEW_KEY`, and renames `Area` to `Location`. It then fills `Location.CenterLat`
+    and `Location.CenterLon` from the top-level `Latitude` and `Longitude` wherever `Area` has no
+    centre, and drops `Latitude` and `Longitude`. NGED's new `Location` centre is SQL Server's
+    `EnvelopeCenter()` of the geometry, and the old `Area.CenterLat` and `Area.CenterLon` hold the
+    same value, so a series gets the same coordinates from either format. That holds for polygons.
+    A series that is a single point has no `Area` centre in the old format, and its `Latitude` and
+    `Longitude` are the point itself, which is what the new format's centre is for a point. The old
+    format has no `WKT` for a point, so `area_wkt` is null for it.
+
+    Args:
+        df: One NGED JSON file, read by `pl.read_json`.
+
+    Returns:
+        The same file with the new format's keys.
+    """
+    if "TimeSeriesID" not in df.columns:
+        return df
+    area = pl.col("Area")
+    return (
+        df.with_columns(
+            Location=pl.struct(
+                WKT=area.struct.field("WKT"),
+                SRID=area.struct.field("SRID"),
+                GeometryType=area.struct.field("GeometryType"),
+                CenterLat=pl.coalesce(
+                    area.struct.field("CenterLat").cast(pl.Float64), pl.col("Latitude")
+                ),
+                CenterLon=pl.coalesce(
+                    area.struct.field("CenterLon").cast(pl.Float64), pl.col("Longitude")
+                ),
+            )
+        )
+        .drop("Area", "Latitude", "Longitude")
+        .rename(OLD_KEY_TO_NEW_KEY)
+    )
+
+
 def _extract_time_series_metadata(df: pl.DataFrame) -> pt.DataFrame[TimeSeriesMetadata]:
     """Extract TimeSeriesMetadata from NGED's JSON data converted to DataFrame.
 
-    The parser assumes every column other than `data` is metadata. NGED's `Location` object holds
-    the series' geometry as well-known text (a point or a polygon) and the centre of that geometry.
-    The centre becomes both `latitude`/`longitude` and `area_center_lat`/`area_center_lon`, because
-    NGED's JSON holds one centre and no separate latitude and longitude. NGED's `Archived` flag has
-    no `TimeSeriesMetadata` column, so the contract's `drop()` discards it, along with the other
+    The parser assumes every column other than `data` is metadata. A file in the old format is
+    first converted by `_to_new_format`. NGED's `Location` object holds the series' geometry as
+    well-known text (a point or a polygon) and the centre of that geometry. The centre becomes both
+    `latitude`/`longitude` and `area_center_lat`/`area_center_lon`, because NGED's JSON holds one
+    centre and no separate latitude and longitude. NGED's `Archived` flag, which NGED uses
+    internally to decide whether to upload a series and which is always 0 in uploaded files, has no
+    `TimeSeriesMetadata` column, so the contract's `drop()` discards it, along with the other
     `Location` fields that have no column. A key that `NGED_JSON_KEY_TO_METADATA_COLUMN` lists but
     the file lacks is skipped, so a file without `Notes` leaves `information` null and a file
     without a `Location` centre fails `validate`.
     """
-    metadata_df = df.drop("data")
+    metadata_df = _to_new_format(df).drop("data")
 
     metadata_df = metadata_df.unnest("Location", separator="_")
     metadata_df = metadata_df.rename({col: _camel_to_snake(col) for col in metadata_df.columns})

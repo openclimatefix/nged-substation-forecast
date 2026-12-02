@@ -101,14 +101,61 @@ def test_a_point_location_gives_the_latitude_and_longitude():
     assert metadata_df["longitude"].item() == pytest.approx(-0.01)
 
 
-def test_a_file_with_the_old_keys_is_rejected():
-    """A file that still has `Area`, `Latitude` and `TimeSeriesID` fails instead of loading gaps."""
-    old_json = (
-        b'{"TimeSeriesID": 1, "Latitude": 50, "Longitude": 0, "Area": {"CenterLat": null},'
-        b' "data": []}'
+_DATA_DIR = Path(__file__).parent / "data"
+
+
+@pytest.mark.parametrize(
+    ("old_format_file", "new_format_file", "columns_that_differ"),
+    [
+        # A polygon series gives the same metadata from either format.
+        ("TimeSeries_10_old_format.json", "TimeSeries_10.json", []),
+        # A single point has no WKT in the old format, but its coordinates are the same.
+        ("TimeSeries_33_no_data_old_format.json", "TimeSeries_33_no_data.json", ["area_wkt"]),
+    ],
+)
+def test_an_old_format_file_gives_the_same_metadata_as_the_new_format(
+    old_format_file: str, new_format_file: str, columns_that_differ: list[str]
+):
+    """The old and new formats give the same `TimeSeriesMetadata`, including the coordinates.
+
+    Each pair of sample files holds the same series, in the old and the new format. A polygon's
+    coordinates come from `Area.CenterLat` and `Area.CenterLon` in the old format, and a single
+    point's from the top-level `Latitude` and `Longitude`.
+    """
+    old = _extract_time_series_metadata(pl.read_json((_DATA_DIR / old_format_file).read_bytes()))
+    new = _extract_time_series_metadata(pl.read_json((_DATA_DIR / new_format_file).read_bytes()))
+
+    TimeSeriesMetadata.validate(old)
+    assert [c for c in old.columns if old[c].to_list() != new[c].to_list()] == columns_that_differ
+    assert old["latitude"].item() == old["area_center_lat"].item()
+
+
+def test_an_old_format_point_takes_its_coordinates_from_latitude_and_longitude():
+    """In the old format a single point has a null `Area` centre, so `Latitude` and `Longitude`
+    supply the coordinates, and the series has no WKT."""
+    old = _extract_time_series_metadata(
+        pl.read_json((_DATA_DIR / "TimeSeries_33_no_data_old_format.json").read_bytes())
     )
+
+    assert old["latitude"].item() == pytest.approx(52.9)
+    assert old["longitude"].item() == pytest.approx(-0.01)
+    assert old["area_wkt"].item() is None
+
+
+def test_an_old_format_file_still_gives_power_readings():
+    """The readings sit under `data` in both formats, so `_to_new_format` leaves them alone."""
+    df = pl.read_json((_DATA_DIR / "TimeSeries_10_old_format.json").read_bytes())
+
+    extracted = _extract_power_time_series(df, time_series_id=10)
+
+    assert extracted.dataframe.height == 48
+    assert extracted.n_dropped == 0
+
+
+def test_a_file_in_neither_format_is_rejected():
+    """A file with the keys of neither format fails with an error naming the missing column."""
     with pytest.raises(pl.exceptions.ColumnNotFoundError):
-        _extract_time_series_metadata(pl.read_json(old_json))
+        _extract_time_series_metadata(pl.read_json(b'{"Name": "x", "data": []}'))
 
 
 @pytest.mark.parametrize(
@@ -234,7 +281,7 @@ def test_extract_power_time_series_does_not_treat_a_malformed_data_field_as_no_r
 
 def test_a_file_without_notes_is_not_a_fault():
     """`Notes` is optional, as `information` is `allow_missing`, so its absence is not a fault."""
-    df = pl.read_json((Path(__file__).parent / "data" / "TimeSeries_33_no_data.json").read_bytes())
+    df = pl.read_json((_DATA_DIR / "TimeSeries_33_no_data.json").read_bytes())
 
     metadata_df = _extract_time_series_metadata(df.drop("Notes"))
 
@@ -244,7 +291,7 @@ def test_a_file_without_notes_is_not_a_fault():
 
 def test_a_null_location_centre_fails_the_contract_not_the_h3_plugin():
     """A series with no geometry raises a validation error that names `latitude`."""
-    df = pl.read_json((Path(__file__).parent / "data" / "TimeSeries_33_no_data.json").read_bytes())
+    df = pl.read_json((_DATA_DIR / "TimeSeries_33_no_data.json").read_bytes())
     no_centre = df.with_columns(
         Location=pl.struct(
             WKT=pl.lit(None, dtype=pl.String),

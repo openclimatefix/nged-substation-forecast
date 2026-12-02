@@ -289,11 +289,14 @@ estimate the run. Expect a few minutes, because the ingest keeps at most 32 requ
 The first run also parses every historical file that has no readings, so a malformed old file fails
 the run (see the last paragraph of this section).
 
-**A run that downloads the whole bucket fails on files written before 2026-12-01.** NGED renamed the
-JSON keys in files uploaded from that date: `Area` became `Location`, `TimeSeriesID` became `ID`,
-and the top-level `Latitude` and `Longitude` were removed. The parser reads only the new keys, so
-the first old-format file raises `NgedFileParseError` and the run writes no list. Every full
-download below, whether for a new deployment or for a rebuild by deletion, stops at that file.
+**The bucket holds two JSON formats, and the parser reads both.** NGED renamed the JSON keys in files
+uploaded from 2026-12-01 18:23 UTC (`TimeSeriesID` became `ID`, `Area` became `Location`, and the
+top-level `Latitude` and `Longitude` were removed), and did not rewrite the roughly 32,000 earlier
+files. A full download therefore reads files in both formats, and a series gets the same
+coordinates from either. The reader for the old format is temporary.
+Issue [#1729](https://github.com/openclimatefix/nged-substation-forecast/issues/1729) tracks
+removing it when the ingest moves to NGED's new bucket. `nged_data.read_nged_json` documents both
+formats.
 
 **Set the `NGED_INGEST` pool's limit to 1 before the first run.** Run `dagster instance concurrency
 set NGED_INGEST 1`, because Dagster's YAML takes no per-pool limits and its `default_limit` would
