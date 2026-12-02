@@ -1,7 +1,6 @@
 """Dagster schedules and sensors for the NGED Substation Forecast project."""
 
 from datetime import UTC, datetime
-from typing import Final
 
 from dagster import (
     AssetKey,
@@ -114,16 +113,9 @@ def live_primary_substation_forecasts_schedule(context: ScheduleEvaluationContex
     """Materialise today's ``live_primary_substation_forecasts`` partition daily at 12:00 UTC.
 
     The forecast's origin is 12:00 UTC, and by then ``ecmwf_ens_schedule`` (10:30 UTC) has normally
-    written the day's 00Z run. The forecast does not wait for the day's run: without it, the
-    forecast is made at once from the freshest usable older run, or from average weather, and
-    ``rerun_live_primary_substation_forecasts_on_the_day_run`` reruns the partition once
-    ``ecmwf_ens`` has materialised today's partition.
+    written the day's 00Z run.
     """
     return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
-
-
-RERUN_SENSOR_INTERVAL_SECONDS: Final[int] = 600
-"""How often the rerun sensor evaluates: every 10 minutes."""
 
 
 def _latest_materialization(
@@ -146,7 +138,7 @@ def _forecast_used_the_day_run(*, forecast: EventLogRecord, partition_key: str) 
 
 @sensor(
     job=live_primary_substation_forecasts_job,
-    minimum_interval_seconds=RERUN_SENSOR_INTERVAL_SECONDS,
+    minimum_interval_seconds=600,
     # `@sensor` does not render the docstring in the Dagster UI, so the operator's summary is here.
     description=(
         "Every 10 minutes, for today's partition only: when the latest"
@@ -163,28 +155,12 @@ def rerun_live_primary_substation_forecasts_on_the_day_run(
 ) -> RunRequest | SkipReason:
     """Rerun today's forecast once the day's ECMWF ENS run lands after the forecast was written.
 
-    ``live_primary_substation_forecasts`` never waits for the day's 00Z run. Without it, the
-    forecast is written from the freshest usable older run, or from average weather, and records
-    the run it used in its ``nwp_init_time`` metadata (``"none"`` for average weather). Every 10
-    minutes this sensor reads two records from Dagster's own event log, for today's partition
-    only:
-
-    1. the latest materialisation of ``live_primary_substation_forecasts``. None yet, or one whose
-       ``nwp_init_time`` is the day's run, means there is nothing to rerun;
-    2. the latest materialisation of ``ecmwf_ens``. None means the day's run has not landed yet.
-
-    Otherwise the sensor requests a run of ``live_primary_substation_forecasts_job`` for today's
-    partition, with the run key ``rerun-<day>-<storage_id>`` of that ``ecmwf_ens`` record. Dagster
-    launches a run key only once, so each ``ecmwf_ens`` materialisation triggers at most one rerun.
-    A forecast run never materialises ``ecmwf_ens``, so the rerun cannot loop, even when the day's
-    run is unusable and the rerun again forecasts from an older run. A later repair of the
-    download is a new ``ecmwf_ens`` materialisation and can trigger one more rerun. The rerun
-    replaces only today's rows and sends a second Sentry check-in for the day.
-
-    The sensor reads only the Dagster instance's own database, never the ``nwp`` or
-    ``power_forecasts`` tables. A failed tick shows on the sensor's page, and the next tick tries
-    again. It never reruns a past partition: an operator materialises one by hand. Like the
-    schedules, it starts stopped, and the deployment runbook switches it on.
+    ``description=`` above says what the sensor checks and requests. The rerun cannot loop: a
+    forecast run never materialises ``ecmwf_ens``, so a rerun that again finds the day's run
+    unusable creates no new ``ecmwf_ens`` record and repeats the used run key. A later repair of
+    the download is a new ``ecmwf_ens`` materialisation, so it can trigger one more rerun. The
+    sensor never reruns a past partition: an operator materialises one by hand. A failed tick
+    shows on the sensor's page, and the next tick tries again.
     """
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     forecast = _latest_materialization(

@@ -92,9 +92,7 @@ PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: 
 
 The asset retries a passing storage fault every 30 minutes until about 16:00 UTC. A run then takes
 a few minutes, so a day whose reads kept failing can still check in as late as about 16:10 UTC.
-The 5-hour margin moves the alarm to 17:00 UTC, past that last retry. A rerun of the day's
-forecast, which the rerun sensor requests once the day's ECMWF ENS run lands after the forecast
-was written without it, sends a second check-in for the same day. Only *success* check-ins are
+The 5-hour margin moves the alarm to 17:00 UTC, past that last retry. Only *success* check-ins are
 sent, so the alarm keys off missed check-ins alone; ``max_runtime`` is omitted because it needs an
 ``in_progress`` check-in to time against."""
 

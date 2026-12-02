@@ -934,3 +934,24 @@ plan, and one stays an implementer check.
       yesterday's partition; the plan accepts that a fallback run 14 days back has no fault report.
 - **Confirmed, no change:** findings 4, 6, 9, and 10.
 - **Kept as an implementer check:** that a second `OK` check-in in a day raises nothing in Sentry.
+
+### Simplicity review of the diff
+
+The cut-it-down review of the implementation raised 22 findings: 17 were accepted and 5 rejected.
+
+- **Accepted:** the unreachable empty-run branch in `_run_b1`; the one-use sensor-interval
+  constant; one `contract_rows` test that the end-to-end tests cover; the today's-partition test
+  merged into the absent-day-run test; the 3-day case of the run-age parametrisation; the
+  sensor's no-forecast test folded into the today-only test; and the remaining accepted findings,
+  which cut prose that repeated another passage or rewrapped it, in `operations.md`, the sensor
+  and schedule docstrings, `_sentry.py`, `features.py`, and the asset docstring.
+- **Rejected:**
+    - writing `OLDEST_WEATHER_RUN_DAYS` as the literal 14, because the derivation documents why the
+      value is 14 and follows the ENS lead schedule;
+    - writing `str(None)` into the metadata, because the explicit `"none"` matches the docs and
+      reads better in the Dagster UI;
+    - deleting the sensor test's second tick, because the second tick pins the stability of the
+      run key, which is what prevents a loop;
+    - reverting `list(range(...))` to `range(...)` in the tests, because the helper's parameter
+      type changed to `Iterable[int]`;
+    - deleting the plan's review-change sections, because the `plan-issue` skill requires them.

@@ -299,24 +299,6 @@ def test_a_past_partition_sends_no_checkin(
     assert checkins == []
 
 
-def test_a_missing_day_run_on_todays_partition_writes_and_checks_in_at_once(
-    env: dict[str, Path],
-    dagster_instance: DagsterInstance,
-    degradations: list[dict[str, Any]],
-    checkins: list[bool],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(module, "datetime", _Noon)
-    retries: list[Any] = []
-    monkeypatch.setattr(module, "report_asset_retry", lambda **kw: retries.append(kw))
-    _write_nwp(env["nwp"], days_back=range(1, 14))
-    metadata = _materialize(dagster_instance)
-    assert metadata["n_rows"] == 2 * 671
-    assert checkins == [True]
-    assert retries == []
-    assert "day_run_missing" in [call["fingerprint"][1] for call in degradations]
-
-
 def test_a_bundle_past_its_refit_month_is_reported_once(
     env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
 ) -> None:
@@ -358,11 +340,22 @@ def _day_run_missing(degradations: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def test_an_absent_day_run_is_forecast_from_the_run_one_day_back(
-    env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
+def test_an_absent_day_run_is_forecast_from_the_run_one_day_back_at_once(
+    env: dict[str, Path],
+    dagster_instance: DagsterInstance,
+    degradations: list[dict[str, Any]],
+    checkins: list[bool],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(module, "datetime", _Noon)
+    retries: list[Any] = []
+    monkeypatch.setattr(module, "report_asset_retry", lambda **kw: retries.append(kw))
     _write_nwp(env["nwp"], days_back=range(1, 14))
     metadata = _materialize(dagster_instance)
+
+    # Today's partition is written and checked in on the first attempt, with no retry.
+    assert checkins == [True]
+    assert retries == []
 
     rows = pl.read_delta(str(env["forecasts"]))
     assert rows.height == 2 * 671
@@ -373,7 +366,7 @@ def test_an_absent_day_run_is_forecast_from_the_run_one_day_back(
     assert "from the 2026-04-16 00Z ENS run, 1 missed run old" in message
 
 
-@pytest.mark.parametrize("k", [2, 3, OLDEST_WEATHER_RUN_DAYS])
+@pytest.mark.parametrize("k", [2, OLDEST_WEATHER_RUN_DAYS])
 def test_the_freshest_usable_run_is_used_however_old(
     env: dict[str, Path],
     dagster_instance: DagsterInstance,
@@ -1034,25 +1027,6 @@ def test_a_bundle_trained_on_cams_values_is_refused(
     assert not env["forecasts"].exists()
 
 
-def test_contract_rows_write_the_weather_run_and_keep_the_days_origin(tmp_path: Path) -> None:
-    bundle = load_bundle(write_bundle(tmp_path / "bundle"))
-    valid = [_INIT + timedelta(minutes=30 * k) for k in (1, 2)]
-    keys = pl.DataFrame(
-        {"primary_index": [0, 0], "time_series_id": [101, 101], "valid_time": valid}
-    ).cast({"time_series_id": pl.Int32, "valid_time": pl.Datetime("us", "UTC")})
-    quantiles = _fractions(lambda k: 0.05 * k, rows=2)
-    for weather_init_time in (None, _DAY - timedelta(days=3)):
-        rows = contract_rows(
-            keys=keys,
-            quantiles=quantiles,
-            bundle=bundle,
-            nwp_init_time=_DAY,
-            weather_init_time=weather_init_time,
-        )
-        assert rows["nwp_init_time"].to_list() == [weather_init_time] * 2
-        assert (rows["power_fcst_init_time"] == _INIT).all()
-
-
 # --- the rerun sensor -----------------------------------------------------------------------
 
 _SENSOR = schedules.rerun_live_primary_substation_forecasts_on_the_day_run
@@ -1121,19 +1095,6 @@ def test_the_sensor_skips_a_forecast_made_from_the_day_run(
     assert isinstance(_evaluate(dagster_instance), SkipReason)
 
 
-def test_the_sensor_skips_without_a_forecast_or_without_the_download(
-    env: dict[str, Path],
-    dagster_instance: DagsterInstance,
-    degradations: list[dict[str, Any]],
-    checkins: list[bool],
-    noon: None,
-) -> None:
-    assert isinstance(_evaluate(dagster_instance), SkipReason)
-    _write_nwp(env["nwp"], days_back=range(1, 14))
-    _materialize(dagster_instance)
-    assert isinstance(_evaluate(dagster_instance), SkipReason)
-
-
 def test_the_sensor_looks_only_at_todays_partition(
     env: dict[str, Path],
     dagster_instance: DagsterInstance,
@@ -1141,6 +1102,8 @@ def test_the_sensor_looks_only_at_todays_partition(
     checkins: list[bool],
     noon: None,
 ) -> None:
+    # No forecast at all.
+    assert isinstance(_evaluate(dagster_instance), SkipReason)
     yesterday = (_DAY - timedelta(days=1)).date().isoformat()
     _write_nwp(env["nwp"], days_back=range(2, 15))
     # Yesterday's forecast, written without yesterday's run, and yesterday's download.

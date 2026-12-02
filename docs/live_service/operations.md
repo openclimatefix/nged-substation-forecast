@@ -397,11 +397,9 @@ the day's ENS run lands late.** Every 10 minutes the sensor reads two records fr
 event log, for today's partition only: the latest materialisation of
 `live_primary_substation_forecasts`, and the latest materialisation of `ecmwf_ens`. When the
 forecast's `nwp_init_time` is not the day's run and `ecmwf_ens` has materialised today's partition,
-the sensor requests one run of `live_primary_substation_forecasts_job` for today. The run key
-carries the `ecmwf_ens` record's storage id, so each `ecmwf_ens` materialisation triggers at most
-one rerun. A repaired download later the same day is a new materialisation and can trigger one
-more. A forecast run never materialises `ecmwf_ens`, so a rerun that again finds the day's run
-unusable does not loop. The rerun replaces only today's rows and sends a second check-in for the
+the sensor requests one run of `live_primary_substation_forecasts_job` for today. A repaired
+download later the same day is a new materialisation and can trigger one more rerun. The rerun
+replaces only today's rows and sends a second check-in for the
 day. The sensor never reruns a past partition. A failed tick shows on the sensor's page in the
 Dagster UI, and the next tick tries again. The sensor starts stopped, and [Step 16 of the AWS
 runbook](aws.md#step-16-turn-on-the-schedules-and-verify-end-to-end) switches it on with the
@@ -430,9 +428,6 @@ still be made:
 | `expected_weather_uncovered` | No ENS run covers some of the half-hours the day and week lags read their expected weather from, which happens when several history runs are missing | Read zeros for those expected-weather rows; `n_uncovered_expected_weather_rows` in the run metadata counts them | As for `history_runs_missing` |
 | `bundle_stale` | The day's run falls 2 or more months after the deployed bundle's refit month, or 1 month after the refit month and after the 7th of the month. The neural network's level offset is fitted at one point per month, called a knot, up to the refit month, so the forecast's valid times then sit past the last knot, where the offset is held at the last knot's value. The first 7 days of a month are exempt, because the month's refit trains on ECMWF's ERA5 reanalysis, which publishes about 5 days late | Forecast with the old bundle | [Install the current month's bundle](#installing-a-new-monthly-bundle) |
 | `primaries_without_readings` | One or more of the bundle's Primaries has no cleaned reading in the 7 days the lags read, which end 1 day before the native origin; the message names their time series | Forecast those Primaries with the day and week lags read as missing, so their forecasts carry no recent level | Check `power_data_is_fresh` and the NGED feed for those time series (see [Degraded input data](#degraded-input-data-nwp-feed-down-or-telemetry-stalled)) |
-
-**The asset never waits for the day's run.** Retrying the download is the job of `ecmwf_ens`, and
-the rerun sensor brings a late run into today's forecast.
 
 **A read or write that fails on a passing storage fault is retried every 30 minutes, 8 times.** The
 asset retries an `OSError` or a `deltalake` `DeltaError` from reading the `nwp` or

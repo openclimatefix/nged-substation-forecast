@@ -577,9 +577,8 @@ def _run_b1(
     """Return the B1 columns of every Primary at the day's 702 summary valid times.
 
     The trailing series holds the analysis proxy of the runs initialised before the weather run,
-    then the weather run's own forecast from the weather run's native origin onwards. On a normal
-    day the weather run is the day's run, so the forecast starts at the day's native origin. An
-    older weather run starts at its own, earlier native origin, because the history runs'
+    then the weather run's own forecast from the weather run's native origin onwards. An older
+    weather run starts at its own, earlier native origin, because the history runs'
     analysis-proxy windows stop there.
 
     Every B1 column is NaN, which standardises to the training mean, at the valid times after the
@@ -600,7 +599,7 @@ def _run_b1(
     """
     shape = (bundle.primaries.height, SUMMARY_STEPS, len(B1_COLUMNS))
     run = _weather_run(summary=summary, weather_init_time=weather_init_time)
-    if weather_init_time is None or run.is_empty():
+    if weather_init_time is None:
         return np.full(shape, np.nan)
     lookback = bundle.b1.lookback_steps
     first = origin_index - lookback
@@ -768,9 +767,7 @@ def raw_input_matrix(
     """Return the keys and the raw (unstandardised) 60 input columns of one forecast.
 
     The 14 weather columns come from the weather run's summary rows, placed by valid time, so an
-    older weather run's values land on the right input rows. An input row after the weather run's
-    last valid time stays NaN, as does every row when there is no weather run, and the
-    standardiser turns NaN into the training mean.
+    older weather run's values land on the right input rows.
 
     Args:
         bundle: The bundle.

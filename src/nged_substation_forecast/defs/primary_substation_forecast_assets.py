@@ -783,8 +783,7 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the
     bundle was trained on the readings that forecast would cover. A backfill reads the runs
     initialised up to its own day, so it forecasts from the run the live run would have used. The
-    backfill's lags
-    can differ from the live run's lags, because late telemetry is now on disk.
+    backfill's lags can differ from the live run's lags, because late telemetry is now on disk.
     """
     settings = Settings()
     nwp_init_time = partition_nwp_init_time(context.partition_key)
