@@ -288,10 +288,13 @@ class TimeSeriesMetadata(pt.Model):
     generator it is the extent of the generation site. `area_wkt` holds that geometry, and
     `latitude` and `longitude` hold its centre. NGED computes the centre with SQL Server's
     `Location.EnvelopeCenter()`, which is the centre of the geometry's bounding box. For a polygon
-    that is only an approximation, and is not the polygon's centroid. For a single point it is the
-    point itself. NGED's JSON files in the old format, uploaded before 2026-12-01, carry the same
-    centre for a polygon, and the point itself in `Latitude` and `Longitude` for a single point.
-    `nged_data.read_nged_json` explains why the bucket holds both formats.
+    the centre is only an approximation, and is not the polygon's centroid. For a single point the
+    centre is the point itself.
+
+    In NGED's JSON files in the old format, uploaded before 2026-12-01 18:23 UTC, a polygon's centre
+    is `Area.CenterLat` and `Area.CenterLon`. A single point has no `Area` centre, and the point is
+    in the top-level `Latitude` and `Longitude`. `nged_data.read_nged_json` explains why the bucket
+    holds both formats.
     """
 
     time_series_id: int = _get_time_series_id_dtype(unique=True)
@@ -354,9 +357,9 @@ class TimeSeriesMetadata(pt.Model):
         ge=49,
         le=61,  # UK latitude range
         description=(
-            "Latitude in decimal degrees of the centre of the bounding box of the series' location,"
-            " which is NGED's `Location.CenterLat`. See the class docstring. The same value as"
-            " `area_center_lat`."
+            "Latitude in decimal degrees of the centre of the bounding box of the series' location."
+            " This centre is NGED's `Location.CenterLat`. See the class docstring. `latitude` holds"
+            " the same value as `area_center_lat`."
         ),
     )
 
@@ -366,8 +369,8 @@ class TimeSeriesMetadata(pt.Model):
         le=2,  # UK longitude range
         description=(
             "Longitude in decimal degrees of the centre of the bounding box of the series'"
-            " location, which is NGED's `Location.CenterLon`. See the class docstring. The same"
-            " value as `area_center_lon`."
+            " location. This centre is NGED's `Location.CenterLon`. See the class docstring."
+            " `longitude` holds the same value as `area_center_lon`."
         ),
     )
 
@@ -387,7 +390,7 @@ class TimeSeriesMetadata(pt.Model):
         description=(
             "Well-known text (WKT) geometry of the series' location: a POINT, a POLYGON, or a"
             " MULTIPOLYGON. See the class docstring. Null for a single point in a file that NGED"
-            " uploaded before 2026-12-01, because those files carry no WKT for a point."
+            " uploaded before 2026-12-01 18:23 UTC, because those files carry no WKT for a point."
         ),
     )
 
@@ -395,8 +398,8 @@ class TimeSeriesMetadata(pt.Model):
         dtype=pl.Float32,
         allow_missing=True,
         description=(
-            "Centre latitude of the bounding box of the location's geometry. The same value as"
-            " `latitude`."
+            "Centre latitude of the bounding box of the location's geometry. `area_center_lat`"
+            " holds the same value as `latitude`."
         ),
     )
 
@@ -404,8 +407,8 @@ class TimeSeriesMetadata(pt.Model):
         dtype=pl.Float32,
         allow_missing=True,
         description=(
-            "Centre longitude of the bounding box of the location's geometry. The same value as"
-            " `longitude`."
+            "Centre longitude of the bounding box of the location's geometry. `area_center_lon`"
+            " holds the same value as `longitude`."
         ),
     )
 

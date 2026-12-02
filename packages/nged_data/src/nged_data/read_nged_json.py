@@ -4,16 +4,16 @@ The parser expects two properties of each JSON file. Metadata fields sit at the 
 field holds an array of time series data points.
 
 **The parser reads two JSON formats, because NGED's bucket holds both.** NGED changed the SQL query
-behind their pipeline, which renamed four top-level JSON keys (`OLD_KEY_TO_NEW_KEY`), renamed
+behind their pipeline. The change renamed four top-level JSON keys (`OLD_KEY_TO_NEW_KEY`), renamed
 `Area` to `Location`, and replaced the separate `Latitude` and `Longitude` with the centre of
 `Location`. NGED did not rewrite the roughly 32,000 files uploaded before the change, so they keep
-the old keys. The old files were last modified between 2026-03-25 and 2026-11-25 12:01 UTC. NGED
+the old keys. The old files were last modified between 2026-04-27 and 2026-11-25 12:01 UTC. NGED
 uploaded no files from then until 2026-12-01 18:23 UTC, and every file uploaded since uses the new
 keys. A full download of the bucket reads both formats. `_to_new_format` converts an old-format
 file to the new keys, and everything after it reads the new keys only.
 
 NGED has said that it hopes to build a new pipeline, writing to a separate bucket. When the ingest
-reads from that bucket instead, the old-format conversion can be deleted. The work is tracked in
+reads from that bucket instead, the old-format conversion can be deleted. Deleting it is tracked in
 <https://github.com/openclimatefix/nged-substation-forecast/issues/1729>.
 """
 
@@ -77,8 +77,8 @@ NGED_JSON_KEY_TO_METADATA_COLUMN: Final[Mapping[str, str]] = {
 }
 """Where NGED's JSON keys differ from the `TimeSeriesMetadata` column of the same meaning.
 
-Each key is the snake_case form of a top-level key in NGED's JSON, or, for a field of the nested
-`Location` object, of `Location_` followed by the field's name. Every key not listed here, such as
+Each key is the snake_case form of either a top-level key in NGED's JSON or `Location_` followed by
+the name of a field of the nested `Location` object. Every key not listed here, such as
 `units` or `substation_number`, already names its `TimeSeriesMetadata` column.
 """
 
@@ -87,14 +87,16 @@ def _to_new_format(df: pl.DataFrame) -> pl.DataFrame:
     """Convert a file in NGED's old JSON format to the new format; return a new-format file as is.
 
     A file is in the old format if it has a `TimeSeriesID` key. The conversion renames the four keys
-    in `OLD_KEY_TO_NEW_KEY`, and renames `Area` to `Location`. It then fills `Location.CenterLat`
-    and `Location.CenterLon` from the top-level `Latitude` and `Longitude` wherever `Area` has no
-    centre, and drops `Latitude` and `Longitude`. NGED's new `Location` centre is SQL Server's
-    `EnvelopeCenter()` of the geometry, and the old `Area.CenterLat` and `Area.CenterLon` hold the
-    same value, so a polygon gets the same coordinates from either format. A series that is a single
-    point has no `Area` centre in the old format, and its `Latitude` and `Longitude` are the point
-    itself, which is what the new format's centre is for a point. The old format has no `WKT` for a
-    point, so `area_wkt` is null for it.
+    in `OLD_KEY_TO_NEW_KEY`, and renames `Area` to `Location`. The conversion then fills
+    `Location.CenterLat` and `Location.CenterLon` from the top-level `Latitude` and `Longitude`
+    wherever `Area` has no centre, and drops `Latitude` and `Longitude`.
+
+    NGED's new `Location` centre is SQL Server's `EnvelopeCenter()` of the geometry. The old
+    `Area.CenterLat` and `Area.CenterLon` hold the same value, so a polygon gets the same
+    coordinates from either format. A series that is a single point has no `Area` centre in the old
+    format, and its `Latitude` and `Longitude` are the point itself. In the new format, the centre
+    of a point is the point itself. The old format has no `WKT` for a point, so `area_wkt` is null
+    for it.
 
     Args:
         df: One NGED JSON file, read by `pl.read_json`.
@@ -111,12 +113,8 @@ def _to_new_format(df: pl.DataFrame) -> pl.DataFrame:
                 WKT=area.struct.field("WKT"),
                 SRID=area.struct.field("SRID"),
                 GeometryType=area.struct.field("GeometryType"),
-                CenterLat=pl.coalesce(
-                    area.struct.field("CenterLat").cast(pl.Float64), pl.col("Latitude")
-                ),
-                CenterLon=pl.coalesce(
-                    area.struct.field("CenterLon").cast(pl.Float64), pl.col("Longitude")
-                ),
+                CenterLat=pl.coalesce(area.struct.field("CenterLat"), pl.col("Latitude")),
+                CenterLon=pl.coalesce(area.struct.field("CenterLon"), pl.col("Longitude")),
             )
         )
         .drop("Area", "Latitude", "Longitude")
@@ -131,20 +129,25 @@ def _extract_time_series_metadata(df: pl.DataFrame) -> pt.DataFrame[TimeSeriesMe
     first converted by `_to_new_format`. NGED's `Location` object holds the series' geometry as
     well-known text (a point or a polygon) and the centre of that geometry. The centre becomes both
     `latitude`/`longitude` and `area_center_lat`/`area_center_lon`, because NGED's JSON holds one
-    centre and no separate latitude and longitude. NGED's `Archived` flag, which NGED uses
-    internally to decide whether to upload a series and which is always false in uploaded files,
-    has no `TimeSeriesMetadata` column, so the contract's `drop()` discards it, along with the other
-    `Location` fields that have no column. A key that `NGED_JSON_KEY_TO_METADATA_COLUMN` lists but
-    the file lacks is skipped, so a file without `Notes` leaves `information` null and a file
-    without a `Location` centre fails `validate`.
+    centre and no separate latitude and longitude.
+
+    NGED's `Archived` flag has no `TimeSeriesMetadata` column. NGED uses the flag internally to
+    decide whether to upload a series, and the flag is always false in uploaded files. The
+    contract's `drop()` discards it, along with the other `Location` fields that have no column.
+
+    A key that `NGED_JSON_KEY_TO_METADATA_COLUMN` lists but the file lacks is skipped. A file
+    without `Notes` therefore has no `information` column, which the contract allows. A file whose
+    `Location` centre is null fails `validate`, and a file with no `Location` raises a Polars
+    `ColumnNotFoundError`.
     """
     metadata_df = _to_new_format(df).drop("data")
 
     metadata_df = metadata_df.unnest("Location", separator="_")
     metadata_df = metadata_df.rename({col: _camel_to_snake(col) for col in metadata_df.columns})
     metadata_df = metadata_df.rename(NGED_JSON_KEY_TO_METADATA_COLUMN, strict=False)
-    # The cast gives a centre that is null in every row the Float64 dtype `polars_h3` requires, so
-    # the fault reaches `validate` as a null `latitude` instead of a `polars_h3` error.
+    # A centre that is null in every row is read from JSON with dtype Null. Casting it to Float64,
+    # the dtype `polars_h3` requires, lets the fault reach `validate` as a null `latitude` instead
+    # of a `polars_h3` error.
     metadata_df = metadata_df.with_columns(
         latitude=pl.col("latitude").cast(pl.Float64), longitude=pl.col("longitude").cast(pl.Float64)
     ).with_columns(area_center_lat=pl.col("latitude"), area_center_lon=pl.col("longitude"))

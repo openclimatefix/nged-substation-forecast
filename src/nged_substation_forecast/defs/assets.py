@@ -146,7 +146,7 @@ def power_time_series_and_metadata(context: AssetExecutionContext) -> None:
     external S3 bucket once, appends the new readings to the local ``PowerTimeSeries`` Delta table,
     and upserts the latest substation metadata parquet. The metadata of a series comes from its
     newest file, including a series that has stopped reporting, so the metadata parquet holds
-    NGED's current ``Notes`` note for it. Nothing cleans this data further:
+    the text of NGED's current ``Notes`` field for it. Nothing cleans this data further:
     ``eligible_time_series``, ``effective_capacity``, ``trained_cv_model``, and
     ``cv_power_forecasts`` in ``defs/cv_assets.py`` all read the Delta table this asset writes
     directly.
@@ -253,7 +253,7 @@ def power_time_series_and_metadata(context: AssetExecutionContext) -> None:
     # A series' metadata comes only from its newest file in the whole listing, and only on a run
     # that selected that file. A late or back-filled file has an old `end_time`.
     # `upsert_metadata` replaces a series wholesale, so without this filter the old file's metadata
-    # would overwrite the series' current `Notes` note. The newest file of a series may have
+    # would overwrite the series' current `Notes` field. The newest file of a series may have
     # been downloaded in an earlier hour, so it is found in the whole listing, not the selection.
     newest_file_of_each_series = (
         list_of_all_json_files.sort("end_time", "path").group_by("time_series_id").last()

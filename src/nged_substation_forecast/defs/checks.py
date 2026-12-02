@@ -424,7 +424,7 @@ def _check_power_data_freshness() -> AssetCheckResult:
     description=(
         "Warn if any watched time series has no fresh power data within the staleness threshold "
         "(stale) or has never reported at all (never), or if a silenced series has started "
-        "reporting again. The description also names the `Notes` note in NGED's JSON file "
+        "reporting again. The description also quotes the `Notes` field of NGED's JSON file "
         "for each series that has one."
     ),
 )

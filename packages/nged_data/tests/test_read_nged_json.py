@@ -89,8 +89,8 @@ def test_nged_json_to_metadata_df_and_time_series_df(
 
 
 def test_a_point_location_gives_the_latitude_and_longitude():
-    """A `Location` that is a point carries the series' coordinates in its centre, and `Notes` and
-    `Type` reach the `information` and `time_series_type` columns."""
+    """A `Location` that is a point carries the series' coordinates in its centre, and `Type`
+    reaches the `time_series_type` column."""
     metadata_df = _extract_time_series_metadata(
         pl.read_json((Path(__file__).parent / "data" / "TimeSeries_33_no_data.json").read_bytes())
     )
@@ -125,8 +125,8 @@ def test_an_old_format_file_gives_the_same_metadata_as_the_new_format(
     new = _extract_time_series_metadata(pl.read_json((_DATA_DIR / new_format_file).read_bytes()))
 
     TimeSeriesMetadata.validate(old)
+    assert set(old.columns) == set(new.columns)
     assert [c for c in old.columns if old[c].to_list() != new[c].to_list()] == columns_that_differ
-    assert old["latitude"].item() == old["area_center_lat"].item()
 
 
 def test_an_old_format_point_takes_its_coordinates_from_latitude_and_longitude():
@@ -289,17 +289,16 @@ def test_a_file_without_notes_is_not_a_fault():
 
 
 def test_a_null_location_centre_fails_the_contract_not_the_h3_plugin():
-    """A series with no geometry raises a validation error that names `latitude`."""
-    df = pl.read_json((_DATA_DIR / "TimeSeries_33_no_data.json").read_bytes())
-    no_centre = df.with_columns(
-        Location=pl.struct(
-            WKT=pl.lit(None, dtype=pl.String),
-            SRID=pl.lit(None, dtype=pl.Int64),
-            GeometryType=pl.lit(None, dtype=pl.String),
-            CenterLat=pl.lit(None, dtype=pl.Float64),
-            CenterLon=pl.lit(None, dtype=pl.Float64),
-        )
+    """A series with no geometry raises a validation error that names `latitude`.
+
+    The JSON `null` is read with dtype Null, which `polars_h3` rejects unless it is cast first.
+    """
+    no_centre = (
+        b'{"ID": 33, "Name": "x", "Type": "PV", "Units": "MW", "LicenceArea": "EMids",'
+        b' "SubstationNumber": 900033, "SubstationType": "HV Customer", "Notes": null,'
+        b' "Location": {"WKT": null, "SRID": null, "GeometryType": null,'
+        b' "CenterLat": null, "CenterLon": null}, "data": []}'
     )
 
     with pytest.raises(pt.exceptions.DataFrameValidationError, match="latitude"):
-        _extract_time_series_metadata(no_centre)
+        _extract_time_series_metadata(pl.read_json(no_centre))

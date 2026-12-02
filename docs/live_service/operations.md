@@ -290,10 +290,10 @@ The first run also parses every historical file that has no readings, so a malfo
 the run (see the last paragraph of this section).
 
 **The bucket holds two JSON formats, and the parser reads both.** NGED renamed the JSON keys in files
-uploaded from 2026-12-01 18:23 UTC (`TimeSeriesID` became `ID`, `Area` became `Location`, and the
-top-level `Latitude` and `Longitude` were removed), and did not rewrite the roughly 32,000 earlier
-files. A full download therefore reads files in both formats, and a series gets the same
-coordinates from either. The reader for the old format is temporary.
+uploaded from 2026-12-01 18:23 UTC. Four top-level keys were renamed (including `TimeSeriesID` to
+`ID`), `Area` became `Location`, and the top-level `Latitude` and `Longitude` were removed. NGED did
+not rewrite the roughly 32,000 earlier files. A full download therefore reads files in both
+formats. A series gets the same coordinates from either format. The reader for the old format is temporary.
 Issue [#1729](https://github.com/openclimatefix/nged-substation-forecast/issues/1729) tracks
 removing it when the ingest moves to NGED's new bucket. `nged_data.read_nged_json` documents both
 formats.
