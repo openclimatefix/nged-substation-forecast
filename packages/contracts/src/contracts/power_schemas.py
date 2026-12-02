@@ -57,12 +57,14 @@ POWER_SIGN_CORRECTED_BEFORE: Final[Mapping[int, datetime]] = {
 }
 """Per `time_series_id`, the instant before which NGED's power values have the wrong sign.
 
-Series 28 is a bulk supply point. NGED confirmed that the series has the correct sign from 08:30
-UTC on 25 November 2026, the reading stamped `2026-11-25 08:30:00 UTC`, and that every earlier value
-has the wrong sign. The stored values change
-sign between the readings stamped 08:00 and 08:30 that day, so the instant comes from NGED's report
-and agrees with the readings. NGED's archive still carries the wrong sign: the earlier readings have
-not been republished.
+Series 28 is a grid supply point (Bicker Fen 132kV). NGED confirmed that the series has the correct
+sign from 08:30 UTC on 25 November 2026, the reading stamped `2026-11-25 08:30:00 UTC`, and that
+every earlier value has the wrong sign. The stored values change sign between the readings stamped
+08:00 and 08:30 that day, so the instant comes from NGED's report and agrees with the readings. The
+instant is also where NGED's old query ends and its new query begins, and NGED's archive still
+carries the wrong sign: the earlier readings have not been republished. Should NGED republish them
+with the correct sign, the entry for series 28 has to be removed before the next rebuild, or the
+ingest will negate readings NGED has already corrected.
 """
 
 
@@ -90,7 +92,8 @@ class PowerTimeSeries(pt.Model):
         le=1000,
         description=(
             "Average power (MW or MVA) over the preceding 30-minute period. Unit defined in "
-            "TimeSeriesMetadata."
+            "TimeSeriesMetadata. A value of a series in `POWER_SIGN_CORRECTED_BEFORE` stamped"
+            " before that series' instant is NGED's value negated by `correct_wrong_signs`."
             " This is what the meter recorded, so an hour in which the network operator capped"
             " a generator's export reads as the capped value rather than as the power that was"
             " available. The `PowerForecast` quantile columns are defined the other way round."
