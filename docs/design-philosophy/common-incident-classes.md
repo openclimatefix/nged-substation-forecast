@@ -22,11 +22,16 @@ This kind of outage is the shape [Inherent Stability](inherent-stability.md) is 
 [degradation ladder](inherent-stability.md#the-degradation-ladder) states what the forecast should
 still produce at each stage of loss, from one missed weather-model run through to no fresh data at
 all. The ingest already degrades this way: a stalled meter or a missed weather run from the European
-Centre for Medium-Range Weather Forecasts (ECMWF) stops no other job. The forecast's own degradation
-is designed but not built. Weather data is the sharper case, because no forecaster in the repository
-yet falls back to a weather-blind forecast when numerical weather prediction (NWP) data is absent.
-That fallback is deliberately sequenced behind training a model against realistic outages, so that a
-degraded forecast is measured rather than merely produced. The [failure-modes
+Centre for Medium-Range Weather Forecasts (ECMWF) stops no other job. The daily Primary substation
+forecast degrades the same way. When the day's numerical weather prediction (NWP) run is missing, the
+forecast is made at once from the freshest usable run of the 14 days before, and the input rows
+after that run's last lead take the training mean. With no usable run, the forecast is made from
+average weather, with every weather input at its training mean and a null `nwp_init_time` on every
+row. Either way the forecast is written, a `day_run_missing` warning names the run used and its age
+in missed runs, and a sensor reruns the day's forecast once the day's run lands. The degraded
+forecast's bands do not yet widen beyond the older run's own ensemble spread, because no neural
+network has yet been trained against realistic outages to measure how much they should widen. The
+[failure-modes
 table](inherent-stability.md#failure-modes) keeps one deliberate hard failure: a duplicated forecast
 primary key means one of our own joins has fanned out, which `PowerForecast.validate` rejects at the
 contract boundary rather than delivering.

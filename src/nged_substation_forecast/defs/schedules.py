@@ -100,8 +100,9 @@ live_primary_substation_forecasts_job = define_asset_job(
     selection=AssetSelection.assets("live_primary_substation_forecasts"),
     hooks={sentry_capture_failure},
     description=(
-        "Forecast the 16 Primaries for 14 days from the day's 00Z ECMWF ENS run with the step-5"
-        " neural network, and write the 13 quantiles to power_forecasts at the 12:00 UTC origin."
+        "Forecast the 16 Primaries for 14 days with the step-5 neural network, from the freshest"
+        " usable 00Z ECMWF ENS run (normally the day's own run), or from average weather when no"
+        " run is usable, and write the 13 quantiles to power_forecasts at the 12:00 UTC origin."
     ),
 )
 

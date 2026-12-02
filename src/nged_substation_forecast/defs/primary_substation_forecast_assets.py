@@ -644,7 +644,7 @@ def _report_day_run_missing(
             f" {weather_init_time.date().isoformat()} 00Z ENS run, {missed} missed"
             f" run{'' if missed == 1 else 's'} old, because the day's run has no rows after its"
             " 09:00 UTC native origin in the Primaries' H3 cells. The input rows after that run's"
-            " last lead took the training mean."
+            " last lead, and any input that run lacks, took the training mean."
         )
     context.log.warning(message)
     _report_degradation(kind="day_run_missing", message=message, settings=settings)
@@ -744,10 +744,10 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     - The day's run is absent, or has no rows after its native origin in the Primaries' H3 cells:
       the asset forecasts at once from the freshest usable older run and reports
       ``day_run_missing``, naming that run and its age in missed runs. The input rows after the
-      older run's last lead take the training mean. With no usable run in the 15 runs read, the
-      forecast is made from average weather: every weather input takes its training mean, the
-      rows' ``nwp_init_time`` is null, and ``day_run_missing`` says so. Both forecasts are written
-      and checked in.
+      older run's last lead, and any input the older run lacks, take the training mean. With no
+      usable run in the 15 runs read, the forecast is made from average weather: every weather
+      input takes its training mean, the rows' ``nwp_init_time`` is null, and ``day_run_missing``
+      says so. Both forecasts are written and checked in.
     - A history run is missing: the thermal-lag and solar-gain columns are computed from the
       history that remains, as research computes them, the lags' expected-weather rows fall back
       to the next-freshest run, and the asset names the missing runs.

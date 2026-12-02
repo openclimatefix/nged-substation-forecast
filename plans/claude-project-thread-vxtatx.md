@@ -955,3 +955,29 @@ The cut-it-down review of the implementation raised 22 findings: 17 were accepte
     - reverting `list(range(...))` to `range(...)` in the tests, because the helper's parameter
       type changed to `Iterable[int]`;
     - deleting the plan's review-change sections, because the `plan-issue` skill requires them.
+
+### Correctness review of the diff
+
+The correctness review of the implementation raised 13 findings: 7 were accepted and 6 rejected.
+The reviewer upheld all five rejections of the simplicity review.
+
+- **Accepted:**
+    - the B1 mask in `_run_b1` is now per Primary and per variable, set by each Primary's last
+      finite temperature and shortwave in the weather run, so a Primary missing from a fallback
+      run gets the training mean in its B1 columns rather than a 0 degrees C trailing mean;
+    - `_run_b1` raises `ValueError` when `weather_init_time` is not a run in the summary, and
+      `build_input_matrix` documents the raise;
+    - the job description in `schedules.py` names the fallback run and average weather;
+    - `common-incident-classes.md` describes the fallback that now exists;
+    - a test pins `OLDEST_WEATHER_RUN_DAYS` to the literal 14;
+    - the B1 mask test also asserts that the last covered row is finite.
+- **Rejected:**
+    - the wasted rerun for an unusable day's run, a failed rerun consuming its run key, and a
+      concurrent rerun on a second download (three findings), because each is bounded and
+      documented, and a commit conflict is already retried;
+    - a persistently failing sensor tick reaching only the Dagster UI, because routing sensor
+      errors to Sentry is a wider question, noted for #1720;
+    - `summarise_runs` now running before the reports, because the function was unguarded before
+      and a bug there is our own bug, which should raise;
+    - no test that a raising `_report_day_run_missing` still writes, because `_guarded` already
+      has its own tests.

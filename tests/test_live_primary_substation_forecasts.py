@@ -366,6 +366,12 @@ def test_an_absent_day_run_is_forecast_from_the_run_one_day_back_at_once(
     assert "from the 2026-04-16 00Z ENS run, 1 missed run old" in message
 
 
+def test_the_oldest_weather_run_is_14_days_back() -> None:
+    # The ENS run 14 days back is the oldest whose last lead (360 h) passes the day's native
+    # origin (9 h after the day's run).
+    assert OLDEST_WEATHER_RUN_DAYS == 14
+
+
 @pytest.mark.parametrize("k", [2, OLDEST_WEATHER_RUN_DAYS])
 def test_the_freshest_usable_run_is_used_however_old(
     env: dict[str, Path],

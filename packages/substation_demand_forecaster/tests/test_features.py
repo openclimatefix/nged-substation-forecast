@@ -471,6 +471,63 @@ def test_b1_columns_take_the_training_mean_past_the_weather_runs_last_valid_time
     assert uncovered.any()
     b1 = [_column(name) for name in B1_COLUMNS]
     assert (matrix.standardised[np.ix_(uncovered, b1)] == 0.0).all()
+    last_covered = _valid_times(matrix) == np.datetime64(
+        (_DAY + timedelta(days=13)).replace(tzinfo=None)
+    )
+    assert last_covered.sum() == bundle.primaries.height
+    assert np.isfinite(matrix.raw[np.ix_(last_covered, b1)]).all()
+
+
+_B1_TEMPERATURE: Final[list[int]] = [
+    STEP5_COLUMNS.index(name) for name in B1_COLUMNS if name.startswith("t_")
+]
+_B1_SHORTWAVE: Final[list[int]] = [
+    STEP5_COLUMNS.index(name) for name in ("sw_mean_3h", "sw_mean_6h", "sw_mean_24h")
+]
+
+
+def test_a_primary_missing_from_the_weather_run_gets_the_training_mean_in_every_b1_column(
+    bundle: Bundle,
+) -> None:
+    summary = _summary(bundle, run_days_back=[2]).filter(pl.col("time_series_id") != 101)
+    matrix = _matrix(bundle, summary=summary, weather_days_back=2)
+    missing = (matrix.keys["time_series_id"] == 101).to_numpy()
+    covered = _valid_times(matrix) <= np.datetime64(
+        (_DAY + timedelta(days=13)).replace(tzinfo=None)
+    )
+    b1 = [_column(name) for name in B1_COLUMNS]
+    assert (matrix.standardised[np.ix_(missing, b1)] == 0.0).all()
+    assert np.isfinite(matrix.raw[np.ix_(~missing & covered, b1)]).all()
+
+
+def test_a_null_temperature_tail_masks_only_that_primarys_temperature_columns(
+    bundle: Bundle,
+) -> None:
+    end = _DAY + timedelta(days=5)
+    summary = _summary(bundle, run_days_back=[2]).with_columns(
+        mean_temperature_2m=pl.when(
+            (pl.col("time_series_id") == 101) & (pl.col("valid_time") > end)
+        )
+        .then(None)
+        .otherwise(pl.col("mean_temperature_2m"))
+    )
+    matrix = _matrix(bundle, summary=summary, weather_days_back=2)
+    valid = _valid_times(matrix)
+    primary_101 = (matrix.keys["time_series_id"] == 101).to_numpy()
+    after = primary_101 & (valid > np.datetime64(end.replace(tzinfo=None)))
+    at_end = primary_101 & (valid == np.datetime64(end.replace(tzinfo=None)))
+    assert (matrix.standardised[np.ix_(after, _B1_TEMPERATURE)] == 0.0).all()
+    assert np.isfinite(matrix.raw[np.ix_(at_end, _B1_TEMPERATURE)]).all()
+    covered = valid <= np.datetime64((_DAY + timedelta(days=13)).replace(tzinfo=None))
+    assert np.isfinite(matrix.raw[np.ix_(after & covered, _B1_SHORTWAVE)]).all()
+    # The other Primary keeps its temperature columns.
+    other = ~primary_101 & (valid > np.datetime64(end.replace(tzinfo=None))) & covered
+    assert np.isfinite(matrix.raw[np.ix_(other, _B1_TEMPERATURE)]).all()
+
+
+def test_a_weather_run_absent_from_the_summary_raises(bundle: Bundle) -> None:
+    with pytest.raises(ValueError, match="not a run in the summary"):
+        _matrix(bundle, summary=_summary(bundle, run_days_back=[3]), weather_days_back=2)
 
 
 def test_a_weather_run_14_days_old_fills_the_b1_series_from_the_window_start(

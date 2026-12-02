@@ -112,6 +112,14 @@ STEP5_COLUMNS: Final[tuple[str, ...]] = (
 N_LAG_FREE: Final[int] = 37
 """The first 37 columns, which share one float32 standardiser."""
 _B1_START: Final[int] = STEP5_COLUMNS.index(B1_COLUMNS[0])
+_B1_FROM_TEMPERATURE: Final[tuple[int, ...]] = tuple(
+    k for k, name in enumerate(B1_COLUMNS) if name.startswith("t_")
+)
+"""Positions in `B1_COLUMNS` of the columns computed from the temperature series."""
+_B1_FROM_SHORTWAVE: Final[tuple[int, ...]] = tuple(
+    k for k, name in enumerate(B1_COLUMNS) if name.startswith(("sw_", "csi_"))
+)
+"""Positions in `B1_COLUMNS` of the columns computed from the shortwave series."""
 
 
 @dataclass(frozen=True)
@@ -581,11 +589,14 @@ def _run_b1(
     weather run starts at its own, earlier native origin, because the history runs'
     analysis-proxy windows stop there.
 
-    Every B1 column is NaN, which standardises to the training mean, at the valid times after the
-    weather run's last valid time, and at every valid time when there is no weather run. A
-    trailing mean over a window with no finite value is 0, so without this rule an uncovered
-    valid time would read as a 0 degrees C trailing temperature, and the cold-snap count would
-    keep rising there.
+    For each Primary, the B1 columns computed from temperature are NaN, which standardises to the
+    training mean, at the valid times after that Primary's last finite temperature in the weather
+    run. The columns computed from shortwave follow the Primary's last finite shortwave in the same
+    way, and the two CAMS columns are NaN past either. A Primary with no finite value of a
+    variable in the weather run therefore gets NaN in that variable's columns at every valid time,
+    and every B1 column is NaN when there is no weather run. A trailing mean over a window with no
+    finite value is 0, so without this rule an uncovered valid time would read as a 0 degrees C
+    trailing temperature, and the cold-snap count would keep rising there.
 
     Args:
         summary: `summarise_runs`' output for the weather run and the runs before it.
@@ -596,11 +607,18 @@ def _run_b1(
 
     Returns:
         Float64 (primaries, SUMMARY_STEPS, 14).
+
+    Raises:
+        ValueError: If `weather_init_time` is not `None` and is not a run in `summary`.
     """
     shape = (bundle.primaries.height, SUMMARY_STEPS, len(B1_COLUMNS))
     run = _weather_run(summary=summary, weather_init_time=weather_init_time)
     if weather_init_time is None:
         return np.full(shape, np.nan)
+    if run.is_empty():
+        # Reusable-package input validation: the asset takes the weather run from the summary.
+        msg = f"weather_init_time {weather_init_time} is not a run in the summary"
+        raise ValueError(msg)
     lookback = bundle.b1.lookback_steps
     first = origin_index - lookback
     length = lookback + 1 + SUMMARY_STEPS
@@ -634,9 +652,38 @@ def _run_b1(
             at=at,
             bundle=bundle,
         )
-    last_valid_us = run["valid_time"].dt.epoch("us").to_numpy().max()
-    out[:, window_us[at] > last_valid_us] = np.nan
+    beyond_temperature, beyond_shortwave = _beyond_last_finite(
+        forecast=forecast, start=start, at=at
+    )
+    beyond_either = beyond_temperature | beyond_shortwave
+    for k in range(len(B1_COLUMNS)):
+        if k in _B1_FROM_TEMPERATURE:
+            beyond = beyond_temperature
+        elif k in _B1_FROM_SHORTWAVE:
+            beyond = beyond_shortwave
+        else:
+            beyond = beyond_either
+        out[:, :, k] = np.where(beyond, np.nan, out[:, :, k])
     return out
+
+
+def _beyond_last_finite(*, forecast: np.ndarray, start: int, at: np.ndarray) -> np.ndarray:
+    """Mark the positions in `at` past each variable's last finite value, per Primary.
+
+    Args:
+        forecast: Float64 (variables, primaries, window): the weather run's values on the window.
+        start: The first window position the weather run fills.
+        at: Window positions to test.
+
+    Returns:
+        Bool (variables, primaries, len(at)). Every position is past the last finite value of a
+        variable that has no finite value from `start` onwards.
+    """
+    finite = np.isfinite(forecast)
+    finite[:, :, :start] = False
+    reversed_first = np.argmax(finite[:, :, ::-1], axis=2)
+    last = np.where(finite.any(axis=2), forecast.shape[2] - 1 - reversed_first, -1)
+    return at[None, None, :] > last[:, :, None]
 
 
 # --- expected-weather rows ------------------------------------------------------------------
@@ -914,7 +961,8 @@ def build_input_matrix(
         The keys, the raw columns, and the standardised columns.
 
     Raises:
-        ValueError: If the bundle's column order differs from the step-5 recipe's.
+        ValueError: If the bundle's column order differs from the step-5 recipe's, or if
+            `weather_init_time` is not `None` and is not a run in `summary`.
     """
     keys, raw = raw_input_matrix(
         bundle=bundle,
