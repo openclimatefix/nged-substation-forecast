@@ -156,9 +156,7 @@ def _extract_time_series_metadata(df: pl.DataFrame) -> pt.DataFrame[TimeSeriesMe
     # A centre that is null in every row is read from JSON with dtype Null. Casting it to Float64,
     # the dtype `polars_h3` requires, lets the fault reach `validate` as a null `latitude` instead
     # of a `polars_h3` error.
-    metadata_df = metadata_df.with_columns(
-        latitude=pl.col("latitude").cast(pl.Float64), longitude=pl.col("longitude").cast(pl.Float64)
-    )
+    metadata_df = metadata_df.cast({"latitude": pl.Float64, "longitude": pl.Float64})
 
     # Compute H3 index
     metadata_df = metadata_df.with_columns(
