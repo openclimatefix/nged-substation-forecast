@@ -477,13 +477,13 @@ duplicates the retry ladder that `ecmwf_ens` already runs for the same download.
 
 **The planned solution.** The forecast stops waiting. Each run reads whatever the `nwp` table holds
 and forecasts from the freshest usable 00Z run initialised at or before the day's run. A usable run
-has at least one row in the Primaries' H3 cells after its own 09:00 UTC native origin. An older run
-than the day's is reported as `day_run_stale`, with its age in missed runs. With no usable run, the
-forecast is written from average weather: every weather input takes its training mean, and
-`no_usable_weather_run` is reported. The rows' `nwp_init_time` names the run used, or is null. A
-new Dagster sensor reruns today's forecast partition once the day's run lands in the `nwp` table
-after a forecast was written without the day's run. Retrying the download stays the job of
-`ecmwf_ens`.
+has at least one row in the Primaries' H3 cells after its own 09:00 UTC native origin. With no
+usable run, the forecast is written from average weather: every weather input takes its training
+mean. Both cases are reported under the existing kind `day_run_missing`, whose message says which
+case occurred and gives a fallback run's age in missed runs. The rows' `nwp_init_time` names the
+run used, or is null. A new Dagster sensor reruns today's forecast partition once `ecmwf_ens` has
+materialised the day's partition after a forecast was written without the day's run. Retrying the
+download stays the job of `ecmwf_ens`.
 
 ### Solution
 
@@ -493,30 +493,36 @@ after a forecast was written without the day's run. Retrying the download stays 
 
 1. **The 12:00 UTC schedule fires `live_primary_substation_forecasts` for today's partition.** The
    asset loads the bundle and runs the refit-time check as now. It no longer lists the `nwp`
-   table's runs with `_available_nwp_init_times` first, because the read in step 2 says everything
-   the run choice needs.
+   table's runs with `_available_nwp_init_times` first, because the summary in step 3 says
+   everything the run choice needs.
 2. **`_read_native_nwp` reads the runs initialised from `OLDEST_WEATHER_RUN_DAYS` (14) days before
-   the day's run up to the day's run.** The read reaches one day further back than today's 13,
-   because 14 days is the oldest a run can be and still have a lead after the day's native origin.
-   A 00Z run reaches 360 hours, which is 351 hours after its own native origin. The run 14 days back
-   therefore reaches 00:00 UTC on the day after the partition's day, and covers the input rows
-   up to then. The run 15 days back stops at 00:00 UTC on the partition's day itself, 9 hours
-   before the native origin, so no older run can put weather into any input row. The constant is
-   derived from `ECMWF_ENS_LEAD_TIME_HOURS[-1]` and `PUBLICATION_DELAY`, not written as 14. The
-   read keeps its upper bound at the day's run, so a backfill still never reads a newer run, and it
-   keeps its `_retry_transient_io` wrapper.
-3. **The new `latest_usable_run(native=..., nwp_init_time=...)` picks the weather run.** The
-   function returns the greatest `init_time` among the rows whose `valid_time` is after that row's
-   `init_time + PUBLICATION_DELAY`, or `None` when no row qualifies. The read is already filtered to
-   the Primaries' H3 cells, to ECMWF ENS, and to runs no newer than the day's run, so the filter on
-   `valid_time` is the whole of the usability rule. On a normal day the function returns the day's
-   run, and every later step behaves exactly as now.
-4. **The asset reads the cleaned power, then sends its reports under `_guarded`, as now.** The reads
-   still come before any report, so that a read retried for a passing storage fault does not send
-   the reports twice. `_report_weather_run` is the one new report, and sends nothing on a normal
-   day.
-5. **`summarise_runs` builds the ENS summary of every run read, unchanged.**
-6. **`build_input_matrix` takes the new keyword argument `weather_init_time`,** and passes it to
+   the day's run up to the day's run, then the asset reads the cleaned power, as now.** The `nwp`
+   read reaches one day further back than today's 13, because 14 days is the oldest a run can be
+   and still have a lead after the day's native origin. A 00Z run reaches 360 hours, which is 351
+   hours after its own native origin. The run 14 days back therefore reaches 00:00 UTC on the day
+   after the partition's day, and covers the input rows up to then. The run 15 days back stops at
+   00:00 UTC on the partition's day itself, 9 hours before the native origin, so no older run can
+   put weather into any input row. The constant is derived from `ECMWF_ENS_LEAD_TIME_HOURS[-1]`
+   and `PUBLICATION_DELAY`, not written as 14. The read keeps its upper bound at the day's run, so
+   a backfill still never reads a newer run, and both reads keep their `_retry_transient_io`
+   wrappers.
+3. **`summarise_runs` builds the ENS summary of every run read, unchanged, and the asset takes
+   `weather_init_time = summary["nwp_init_time"].max()`, which is `None` for an empty summary.**
+   The summary holds a run exactly when that run is usable, so no separate usability function is
+   needed. `summarise_runs` keeps only the rows whose `valid_time` is after the run's
+   `init_time + PUBLICATION_DELAY` and at most `SUMMARY_HORIZON` (351 hours) after it
+   (`ens_summary.py:94`), and inner-joins the Primaries' cells. The upper bound drops nothing,
+   because an ENS run's last lead is 360 hours, which is exactly 351 hours after its native origin.
+   The read is already filtered to ECMWF ENS, to the Primaries' cells, and to runs no newer than the
+   day's run. The summary is built before any report, rather than after the reports as now, because
+   the reports need the weather run; the summary is computation only, so it cannot make a retried
+   read repeat a report.
+4. **The asset sends its reports under `_guarded`, as now.** `_report_day_run_missing` is the one
+   new report function, and sends nothing on a normal day. The incomplete-run check
+   (`describe_run_faults` and `_report_incomplete_day_run`) runs only when `weather_init_time` is
+   the day's run, so it never describes a fallback run under the day's name. The four history
+   functions are unchanged.
+5. **`build_input_matrix` takes the new keyword argument `weather_init_time`,** and passes it to
    `raw_input_matrix`, which passes it to `_run_b1`. The existing `nwp_init_time` argument keeps
    its meaning, the day's 00Z run, because the native origin, the grid indices, the `lead` input,
    the calendar and sun columns, and the lags are all keyed on the day. On a normal day the asset
@@ -535,79 +541,74 @@ after a forecast was written without the day's run. Retrying the download stays 
       between the fallback run's first day and the day's native origin empty, because the history
       runs' analysis-proxy windows stop at the fallback run's native origin. The clamp at 0 covers
       a fallback run 13 or 14 days old, whose native origin is before the 12-day window starts.
-7. **`build_expected_rows` is unchanged.** For each half-hour g in (O − 8 days, O − 1 day], the
+6. **`build_expected_rows` is unchanged.** For each half-hour g in (O − 8 days, O − 1 day], the
    function already takes the freshest run whose native origin is strictly before g. A run newer
    than the fallback run is unusable, so the function never finds a row in one. The day's run and
    the run 1 day back are never strictly before any g, so the choice of weather run cannot change
    an expected-weather row. The wider read can change a row only when every run from 13 days back
    to 2 days back is missing, and then the row comes from the run 14 days back instead of reading
    zeros, which is what research's own table would hold.
-8. **`contract_rows` takes the new keyword argument `weather_init_time`** and writes it into the
+7. **`contract_rows` takes the new keyword argument `weather_init_time`** and writes it into the
    rows' `nwp_init_time` (line 324). `power_fcst_init_time` stays the partition's day at 12:00 UTC,
    so the write still replaces exactly that day's rows.
-9. **The asset writes, checks in to Sentry for today's partition, and returns its metadata, as
-   now.** The metadata's `nwp_init_time` now holds the run the forecast used, matching the rows,
-   and the new `weather_run_age_in_missed_runs` holds that run's age: 0 on a normal day.
+8. **The asset writes, checks in to Sentry for today's partition, and returns its metadata, as
+   now.** The metadata's `nwp_init_time` now holds the run the forecast used, as `str(run)` like
+   today, matching the rows. Together with the partition key, that run gives the age in missed
+   runs, so no separate age field is added.
 
 ##### The main branches off the happy path
 
 - **The day's run is missing or unusable, and an older run is usable.** The forecast is written at
-  once from the freshest usable run. `_report_weather_run` reports `day_run_stale`: "forecast the
-  2026-04-17 partition from the 2026-04-16 00Z ENS run, 1 missed run old, because the day's run has
-  no rows after its 09:00 UTC native origin in the Primaries' H3 cells. The input rows after
-  2026-05-01 00:00 UTC, past that run's last lead, take each weather input's training mean." The
-  age in missed runs is the number of days between the two runs, because we ingest one run a day.
-  The message gives no age in hours, as rule 5 of the inherent-stability rules requires. One
-  sentence covers both an absent day's run and a day's run with no usable lead, because the
-  cell-filtered read cannot tell the two apart and the operator's response is the same. The
-  metadata's `weather_run_age_in_missed_runs` holds the same number.
+  once from the freshest usable run. `_report_day_run_missing` reports `day_run_missing`, with a
+  message that names the run, its age, and the reason: "forecast the 2026-04-17 partition from the
+  2026-04-16 00Z ENS run, 1 missed run old, because the day's run has no rows after its 09:00 UTC
+  native origin in the Primaries' H3 cells." The age in missed runs is the number of days between
+  the two runs, because we ingest one run a day, and the message gives no age in hours, as rule 5
+  of the inherent-stability rules requires. One reason covers both an absent day's run and a day's
+  run with no usable lead, because the cell-filtered read cannot tell the two apart and the
+  operator's response is the same.
 - **No run in the 15 runs read is usable.** The forecast is still written. The asset passes
   `weather_init_time=None`: `raw_input_matrix` then reads no weather run, so every weather column is
   NaN and standardises to the training mean. `_run_b1` returns NaN for every B1 column, which
   standardises to 0, the training mean, without calling `b1_columns`. The early return matters:
   `b1_columns` on an all-NaN series gives a cold-snap count of 10 days, the cap, because it counts
   from the last warm half-hour and finds none, and the neural network would read that as a 10-day
-  cold spell. `build_expected_rows` finds no covering run, so `expected_weather_uncovered` is reported
-  too. The rows carry a null `nwp_init_time`, which `PowerForecast` already allows. The asset
-  reports `no_usable_weather_run`, naming the day and saying that the forecast used average
-  weather. The metadata's `nwp_init_time` is `"none"` and `weather_run_age_in_missed_runs` is null,
-  which Dagster stores as a null metadata value. The check-in is sent, because a forecast was
-  written; the missed check-in keeps its single meaning, "no forecast landed today".
+  cold spell. `build_expected_rows` finds no covering run, so `expected_weather_uncovered` is
+  reported too. The rows carry a null `nwp_init_time`, which `PowerForecast` already allows. The
+  asset reports `day_run_missing` with the message "forecast the 2026-04-17 partition from average
+  weather: no usable run in the runs read, from 2026-04-03 to 2026-04-17." The metadata's
+  `nwp_init_time` is the string `"none"`, so the key always holds a string. The check-in is sent,
+  because a forecast was written; the missed check-in keeps its single meaning, "no forecast landed
+  today".
+- **History runs between the fallback run and the day's run are reported as missing history runs
+  too.** During a multi-day outage, `history_runs_missing` names the runs that `day_run_missing`
+  already implies. The duplication is accepted, because it keeps the four history functions
+  unchanged.
 - **The day's run lands after today's forecast was written without it.** The new sensor
   `rerun_live_primary_substation_forecasts_on_the_day_run`, in `defs/schedules.py` beside the
   forecast's job, evaluates every 10 minutes. On each tick the sensor looks only at today's
-  partition and reads two tables at rest:
-    1. the `nwp_init_time` of today's rows in `power_forecasts` (partition `experiment_name` =
-       `primary_substation_demand_forecaster`, `fold_id` = `"live"`, filtered on today's 12:00 UTC
-       `power_fcst_init_time`). No rows, or rows from the day's run, give a `SkipReason`;
-    2. whether the `nwp` table holds the ENS partition of today's run, from Delta partition
-       metadata alone, as `_available_nwp_init_times` reads it but filtered to ECMWF ENS. An absent
-       run gives a `SkipReason`.
+  partition and reads two records from Dagster's event log, through `context.instance`:
+    1. the latest materialisation of today's partition of `live_primary_substation_forecasts`
+       (`fetch_materializations` with an `AssetRecordsFilter` naming the asset and the partition,
+       `limit=1`). No materialisation, or one whose `nwp_init_time` metadata equals the day's run,
+       gives a `SkipReason`;
+    2. whether `ecmwf_ens` has a materialisation of today's partition, by the same call. None gives
+       a `SkipReason`.
 
   Otherwise the sensor returns `RunRequest(partition_key=today, run_key=f"rerun-{today}")`. Dagster
   launches a sensor's run key only once, so each day gets at most one rerun. The rerun cannot loop:
   even when the day's run exists but is unusable, and the rerun again writes from an older run, the
-  next tick's request repeats the used run key and is skipped. The sensor reads data at rest, never
-  the run status of `ecmwf_ens`, so it keeps design principle 14; reading the forecast's own rows
-  also makes it race-free. A forecast run in flight when the day's run lands writes its stale rows,
-  and the next tick sees those rows and requests the rerun. The rerun replaces only today's rows,
-  because the write's predicate names its `power_fcst_init_time`. A successful rerun sends a second
-  `OK` check-in for the day. The first check-in has already marked the day as healthy, so the
-  second can only add a success; the implementer confirms against Sentry's cron documentation that
-  an extra `OK` check-in raises nothing. The sensor starts
-  stopped, like the three schedules, and Step 16 of the AWS runbook switches it on.
+  next tick's request repeats the used run key and is skipped. The sensor is race-free because it
+  reads the forecast's own record rather than the moment of the download. A forecast run in flight
+  when `ecmwf_ens` materialises writes its stale rows and records a stale `nwp_init_time`, and the
+  next tick sees that record and requests the rerun. The rerun replaces only today's rows, because
+  the write's predicate names its `power_fcst_init_time`. A successful rerun sends a second `OK`
+  check-in for the day. The first check-in has already marked the day as healthy, so the second can
+  only add a success; the implementer confirms against Sentry's cron documentation that an extra
+  `OK` check-in raises nothing. The sensor starts stopped, like the three schedules, and Step 16 of
+  the AWS runbook switches it on.
 - **A backfill of a past partition** uses the freshest usable run up to its own day, as the live run
-  would have, and reports `day_run_stale` the same way. The sensor never reruns a past partition.
-- **The history checks look only at runs older than the weather run.** `history_init_times` takes
-  the weather run as a second argument and returns the runs from 13 days before the day's run up
-  to, but not including, the weather run. A run between the weather run and the day's run feeds
-  neither the B1 columns nor the expected-weather rows, so naming that run again as a missing
-  history run would say twice what `day_run_stale` already says. With no usable run, the history
-  checks are skipped, because `no_usable_weather_run` already says that every run is missing or
-  unusable.
-- **The incomplete-run check moves to the weather run.** `describe_run_faults` runs on the weather
-  run instead of the day's run, and `_report_incomplete_day_run` names that run, still under the
-  kind `day_run_incomplete`. With no usable run, the check is skipped.
+  would have, and reports `day_run_missing` the same way. The sensor never reruns a past partition.
 
 ##### The main error-handling paths
 
@@ -621,10 +622,10 @@ after a forecast was written without the day's run. Retrying the download stays 
 - **A missing `nwp` table** raises `TableNotFoundError`, which is a `DeltaError`, so the read
   retries and then fails the run, as now. A missing table means a deployment step was skipped, not
   that the weather feed degraded.
-- **A bug in `_report_weather_run`** is caught by `_guarded`, so the forecast is still written.
-- **A storage fault on a sensor tick** (`TRANSIENT_READ_ERRORS`, including a missing
-  `power_forecasts` table) gives a `SkipReason` naming the error, and the next tick tries again.
-  Any other error fails the tick, which Dagster shows on the sensor's page.
+- **A bug in `_report_day_run_missing`** is caught by `_guarded`, so the forecast is still written.
+- **An error on a sensor tick** fails the tick, which Dagster shows on the sensor's page, and the
+  next tick tries again. The sensor reads only the Dagster instance's own database, so it has no
+  storage path to retry.
 
 ### Verdict, size, and departures
 
@@ -636,13 +637,12 @@ after a forecast was written without the day's run. Retrying the download stays 
 - **What gets stored:** fires. The rows' `nwp_init_time` can now name an older run or be null.
 - **The production serving path:** fires. The change rewrites how the live asset chooses its
   weather and adds a sensor that launches production runs.
-- **A degradation rule:** fires. A missing day's run degrades instead of writing nothing, one kind
-  is replaced, and one is added.
+- **A degradation rule:** fires. A missing day's run degrades instead of writing nothing.
 - **More than one defensible design:** fires. The trigger for the rerun, the search window, and the
-  history reports each have alternatives; "Risks and open questions" names them.
+  reporting of the no-run case each have alternatives; "Risks and open questions" names them.
 - **Callers I could not name without searching:** does not fire. `build_input_matrix`,
-  `raw_input_matrix`, `_run_b1`, `contract_rows`, and `history_init_times` are called from the
-  asset, the golden tests, and the two test modules, and the plan names each call.
+  `raw_input_matrix`, `_run_b1`, and `contract_rows` are called from the asset, the golden tests,
+  and the two test modules, and the plan names each call.
 
 **Reviews:** both plan reviews (simplicity, then correctness), then the diff reviews.
 
@@ -654,12 +654,11 @@ after a forecast was written without the day's run. Retrying the download stays 
 - **No limit of 3 missed runs.** The search is bounded only by what a run can contribute: a run
   more than 14 days old has no lead inside the input rows, so the read widens from 13 to 14 days
   back and goes no further.
-- **No usable run gives an average-weather forecast instead of no forecast.** `day_run_missing` is
-  renamed `no_usable_weather_run`, because "day run missing" now describes `day_run_stale` just as
-  well. The kinds go from seven to eight.
+- **No usable run gives an average-weather forecast instead of no forecast**, and both fallbacks
+  stay under the one kind `day_run_missing` instead of a new kind `day_run_stale`. The seven kinds
+  stay seven.
 - **A rerun sensor is added**, which the hand-over did not have.
-- **History checks stop at the weather run**, and the incomplete-run check moves to the weather run.
-  The hand-over did not consider either.
+- **The incomplete-run check runs only on the day's run.** The hand-over did not consider it.
 
 ### What changes, file by file
 
@@ -672,40 +671,48 @@ after a forecast was written without the day's run. Retrying the download stays 
 - **`src/nged_substation_forecast/defs/primary_substation_forecast_assets.py`**:
     - delete `_DayRunMissing`, `_wait_for_day_run`, the two calls to `_wait_for_day_run`,
       `no_forecast`, and the `_available_nwp_init_times` call and import;
-    - add `OLDEST_WEATHER_RUN_DAYS`, `latest_usable_run`, and `_report_weather_run` (kinds
-      `day_run_stale` and `no_usable_weather_run`);
+    - add `OLDEST_WEATHER_RUN_DAYS` and `_report_day_run_missing`;
     - `_read_native_nwp`: lower bound `OLDEST_WEATHER_RUN_DAYS` days back;
-    - `history_init_times`, `missing_history_runs`, `describe_history_run_faults`, and
-      `_report_missing_history_runs`: take the weather run, stop before the weather run, and count
-      "of the N history runs" from the runs actually checked;
     - `contract_rows`: the `weather_init_time` argument;
-    - the asset body: the run choice, the new report, the metadata keys, and the comment "After the
-      wait" rewritten as "After the reads";
+    - the asset body: the summary built before the reports, the weather run taken from the summary,
+      the day's-run incomplete report guarded on `weather_init_time == nwp_init_time`, the new
+      report, the metadata's `nwp_init_time`, and the comment "After the wait" rewritten as "After
+      the reads";
     - `MAX_RETRIES`' and `_retry_transient_io`'s docstrings, and the asset's docstring sections
       "When it runs" and "What a degraded run looks like".
+- **`src/nged_substation_forecast/defs/assets.py`**: delete `_available_nwp_init_times` and
+  `_parse_utc_init_time`, which become dead code, because the forecast asset was the only
+  production caller of the first and the first is the only caller of the second. Delete the
+  `DeltaTable` import if nothing else uses it, and the sentence of `ecmwf_ens`' docstring that names
+  `_available_nwp_init_times`.
 - **`src/nged_substation_forecast/defs/schedules.py`**: the sensor, and the schedule's docstring.
 - **`src/nged_substation_forecast/definitions.py`**: `sensors=[...]` with the new sensor.
 - **`src/nged_substation_forecast/_sentry.py`**: the docstring of
   `PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG`, whose 300-minute margin now covers the storage
   retries and the rerun, not a wait for the NWP. The margin itself is unchanged.
 - **`tests/test_substation_demand_forecaster_golden.py`**: pass `weather_init_time=day`.
+- **`tests/test_assets.py`**: delete `_patch_delta_table` and
+  `test_available_nwp_init_times_parses_each_rendering_to_utc`, which test the deleted functions.
 - **`plans/claude-project-thread-vxtatx.md`**: this section, and a pointer to it at the top.
 
 ### Design-philosophy check
 
 - **Production path, so the forecast degrades.** A stale run, no run, and a run without a usable
   lead each give a forecast and a Sentry event tagged `degraded_asset=live_primary_substation_forecasts`
-  under its own fingerprint kind, which names the day and the run. This is rung 1 and rung 2 of the
-  degradation ladder: a stale run widens the ensemble spread at longer leads, and no run gives a
-  weather-blind forecast that still has its lags, calendar, and per-Primary structure. Both reports
-  count staleness in missed runs (rule 5).
+  under the fingerprint kind `day_run_missing`, whose message names the day and the run. This is
+  rung 1 and rung 2 of the degradation ladder: a stale run widens the ensemble spread at longer
+  leads, and no run gives a weather-blind forecast that still has its lags, calendar, and
+  per-Primary structure. The message counts staleness in missed runs (rule 5).
 - **The degradation is recorded on the row through `nwp_init_time`.** A reader can compare each
   row's `nwp_init_time` with its `power_fcst_init_time` and see a stale or a weather-blind forecast
   without Sentry. The bands are not widened beyond what the ENS spread already does, because the
   neural network was never trained on a stale run; v1.1 (#1720) covers that.
-- **Principle 14 is kept, and the hand-over's design improves it.** The forecast no longer waits on
-  the NWP download's timing, and the sensor reads data at rest rather than the run status of
-  `ecmwf_ens`.
+- **Principle 14 is kept for the forecast, and bent for the rerun.** The forecast no longer waits
+  on the NWP download's timing and reads only data at rest. The sensor reads whether `ecmwf_ens`
+  has materialised the day's partition, which is a record of a run's success rather than data at
+  rest. What is bought is a sensor with no storage reads and no storage failures. The trade is
+  small: the sensor adds an extra run and never gates one, so a failed or missing `ecmwf_ens` run
+  cannot suppress or delay a forecast.
 - **Serves H1** (a service that mostly runs itself): a late or missing download no longer needs
   someone to materialise the forecast partition by hand.
 
@@ -716,41 +723,40 @@ the branch today is in italics. The helper `_run_records` gains a `valid_times` 
 test can write a run with rows only before its native origin.
 
 - **The day's run missing, runs 1 to 13 days back present (past partition):** 2 × 671 rows are
-  written, *every row's `nwp_init_time` is the run 1 day back*, one `day_run_stale` names "1 missed
-  run", no `history_runs_missing` is sent, and `weather_run_age_in_missed_runs` is 1. Replaces
+  written, *every row's `nwp_init_time` is the run 1 day back*, and one `day_run_missing` names the
+  run 1 day back and "1 missed run". Replaces
   `test_an_absent_day_run_writes_nothing_and_reports_the_degradation`.
 - **Parametrised over k = 2, 3, and 14, with only the runs k or more days back present:** *the rows
   carry the run k days back* and the message names k missed runs. k = 14 fails if the read stays at
-  13 days. For k = 2, no history report names the run 1 day back.
+  13 days.
 - **Only a run 15 days back present, so the read window is empty:** *2 × 671 rows are written with
-  a null `nwp_init_time`*, one `no_usable_weather_run` is sent, and
-  `weather_run_age_in_missed_runs` is null. The test also exercises the empty-summary path through
+  a null `nwp_init_time`*, one `day_run_missing` says "average weather", and the metadata's
+  `nwp_init_time` is `"none"`. The test also exercises the empty-summary path through
   `analysis_proxy`, `_run_b1`, and `build_expected_rows`.
 - **The day's run with rows only at lead 0, the run 1 day back present:** *the rows carry the run 1
-  day back*, as for a missing run. Replaces both
-  `test_a_day_run_without_any_primarys_cell_goes_to_the_retry` and
+  day back*, as for a missing run. This also checks the equivalence of usability and presence in
+  the summary. Replaces both `test_a_day_run_without_any_primarys_cell_goes_to_the_retry` and
   `test_a_day_run_without_any_primarys_cell_writes_nothing_on_the_last_attempt`, with a variant
   whose day's run covers none of the Primaries' cells.
 - **Today's partition with the day's run missing (`_Noon`):** *the first attempt writes the
   forecast and checks in*, and `report_asset_retry` is never called. Replaces
   `test_a_missing_day_run_sends_no_checkin`, `test_an_absent_recent_run_requests_a_retry_and_warns_once`,
   and `test_the_last_retry_reports_the_degradation_and_returns`.
-- **A stale weather run missing one Primary's cell:** *`day_run_incomplete` names the run 1 day back
-  and that cell*.
-- **`latest_usable_run` on a small frame:** returns the freshest run with a row after its native
-  origin, skips a newer run whose rows all sit at or before its native origin, and returns `None`
-  for an empty frame.
+- **A fallback run missing one Primary's cell:** *no `day_run_incomplete` is sent*, because the
+  check runs only on the day's run.
 - **`contract_rows` with `weather_init_time=None`** validates and *writes a null `nwp_init_time`*;
   with an older run, `power_fcst_init_time` is still the day at 12:00 UTC.
-- **The sensor**, called through `build_sensor_context` with `datetime` patched to `_Noon`:
-    - stale rows for today and the day's run in the `nwp` table give *one `RunRequest` for today's
-      partition with run key `rerun-2026-04-17`*, and a second evaluation gives the same run key;
-    - null-`nwp_init_time` rows and the day's run present give the same request;
-    - rows from the day's run, no rows, no `power_forecasts` table, and a day's run present only
-      under the other weather model each give a `SkipReason`.
+- **The sensor**, called through `build_sensor_context` on the test's `DagsterInstance`, with
+  `datetime` patched to `_Noon`. Each case first materialises the two partitions it needs, or
+  stubs `fetch_materializations`:
+    - a stale forecast materialisation and an `ecmwf_ens` materialisation of today's partition give
+      *one `RunRequest` for today's partition with run key `rerun-2026-04-17`*, and a second
+      evaluation gives the same run key;
+    - a forecast materialisation with `nwp_init_time` `"none"` gives the same request;
+    - a forecast from the day's run, no forecast materialisation, and no `ecmwf_ens`
+      materialisation each give a `SkipReason`.
 - **Delete** `test_the_forecasts_last_attempt_clears_a_slow_ecmwf_ens_by_30_minutes`, which tests
-  the removed coupling. Replace it with a test that the last storage retry, plus 10 minutes for the
-  run, starts before 12:00 UTC plus the monitor's `checkin_margin`.
+  the removed coupling.
 
 **In `packages/substation_demand_forecaster/tests/test_features.py`**, on the existing `_summary`
 helper, whose mean temperature is the run's age in days:
@@ -772,21 +778,23 @@ which shows that a normal day is unchanged.
 
 ### Docs to update
 
-- **`docs/live_service/operations.md`**: the degradation table (remove `day_run_missing`, add
-  `day_run_stale` and `no_usable_weather_run`, "seven kinds" to "eight"); the paragraphs on
-  `n_rows` 0, which a run no longer writes; "While the day's run is absent ... retries"; the
-  missed-check-in causes; the backfill paragraph that reports `day_run_missing`; the list of the
-  asset's inputs (14 days back); and a new paragraph on the rerun sensor.
+- **`docs/live_service/operations.md`**: the `day_run_missing` row of the degradation table (a
+  forecast from the freshest usable run, or from average weather, instead of no forecast); the
+  paragraphs on `n_rows` 0, which a run no longer writes; "While the day's run is absent ...
+  retries"; the missed-check-in causes; the backfill paragraph that reports `day_run_missing`; the
+  list of the asset's inputs (14 days back); and a new paragraph on the rerun sensor. The count of
+  seven kinds is unchanged.
 - **`docs/live_service/sentry.md`**: the check-in margin's reason, and the second check-in on a
   rerun.
-- **`docs/live_service/aws.md`** Step 16: switch on the sensor with the schedules; item 5's
-  expected metadata gains `weather_run_age_in_missed_runs` 0.
+- **`docs/live_service/aws.md`** Step 16: switch on the sensor with the schedules.
 - **`docs/architecture/production-deployment.md`**: the paragraph on the 12:00 UTC slot (no wait,
-  fallback, sensor), "seven degradation kinds", and the check-in margin's reason.
+  fallback, sensor), and the check-in margin's reason.
 - **`docs/design-philosophy/inherent-stability.md`**: the "Today" cells of the failure-mode rows
   "One or two daily NWP runs missed", "NWP stale but still covering the horizon", and "NWP absent,
   or too old to cover the horizon", and their "Human alerted?" cells, which no longer include a
   missed check-in.
+- **`docs/roadmap/live-service.md`**: the sentence naming `_available_nwp_init_times` as a helper
+  that live assets reuse.
 - **The PR body's "Before deployment" item**, which still says "up to 3 missed runs".
 
 ### Verification commands
@@ -794,7 +802,7 @@ which shows that a normal day is unchanged.
 ```bash
 uv run ruff check . && uv run ruff format --check .
 uv run ty check
-uv run pytest tests/test_live_primary_substation_forecasts.py packages/substation_demand_forecaster/tests tests/test_sentry.py
+uv run pytest tests/test_live_primary_substation_forecasts.py packages/substation_demand_forecaster/tests tests/test_sentry.py tests/test_assets.py
 uv run pytest
 PRIMARY_SUBSTATION_BUNDLE_PATH=<drop/2026-10> uv run pytest tests/test_substation_demand_forecaster_golden.py
 PRIMARY_SUBSTATION_BUNDLE_PATH=<replay/2026-04> uv run pytest tests/test_substation_demand_forecaster_golden.py
@@ -804,23 +812,24 @@ uv run pre-commit run --all-files   # includes pydoclint and check_docs_links
 
 ### Risks and open questions
 
-- **Should the kind for "no usable run" be a rename of `day_run_missing` or a repurposing?**
-  Recommendation: rename it `no_usable_weather_run`. No alert rule routes on the old name yet,
-  because the asset has never been deployed, and the old name would read as the stale case.
+- **Should the no-run case get its own Sentry kind?** One kind, `day_run_missing`, covers both a
+  fallback run and average weather, and the message says which. A separate kind, such as
+  `no_usable_weather_run`, would let an alert rule route a weather-blind forecast differently from
+  a stale one, at the cost of an eighth kind in the docs. Recommendation: one kind until an alert
+  rule needs the split.
 - **Should the search reach further back than 14 days?** A run 15 or more days old has no lead
   inside the input rows; the only input it could change is the early history of the thermal-lag
   columns, from a forecast more than 12 days old. Recommendation: stop at 14 days, which reads one
   more run than today.
 - **Usability is judged after the run's own native origin, as the maintainer decided.** A run whose
   rows all fall between its own native origin and the day's native origin is therefore usable, and
-  gives a forecast whose weather columns are all the training mean, reported as `day_run_stale`
-  rather than `no_usable_weather_run`. Only a truncated run can do that, so the case is rare.
+  gives a forecast whose weather columns are all the training mean, reported as a fallback run
+  rather than as average weather. Only a truncated run can do that, so the case is rare.
   Recommendation: keep the rule; the alternative is to judge usability after the day's native
   origin.
 - **Should the sensor also rerun yesterday's partition?** `ecmwf_ens` stops retrying by about
-  15:00 UTC, so the day's run normally lands on its own day. Recommendation: today only, which keeps
-  each tick to one small read; an operator materialises a past partition by hand, as the runbook
-  says.
+  15:00 UTC, so the day's run normally lands on its own day. Recommendation: today only; an
+  operator materialises a past partition by hand, as the runbook says.
 - **Should `PowerForecast.nwp_init_time`'s description mention the weather-blind forecast?** The
   field is already nullable, so no dtype or nullability changes, but the description says "Null for
   models that do not use NWP". Recommendation: extend the description to "or for a forecast made
@@ -837,7 +846,24 @@ uv run pre-commit run --all-files   # includes pydoclint and check_docs_links
   same rule already applies to a missing history run, and research trained on it. Recommendation:
   keep research's rule for a stale run, and leave the no-run case to the early return above; v1.1
   (#1720) is where a stale-run input could be trained.
-- **`_available_nwp_init_times` loses its only production caller.** The sensor needs the same
-  partition-metadata read filtered to ECMWF ENS. Recommendation: give `_available_nwp_init_times` a
-  `nwp_model_id` argument and call it from the sensor, rather than adding a second reader of the
-  same metadata.
+
+### Simplicity review: what changed
+
+Seven findings were accepted and one was rejected.
+
+- **Accepted:**
+    - the separate `latest_usable_run` function was dropped, because a run is in the summary
+      exactly when it is usable;
+    - the four history functions stay unchanged, and only the day's-run incomplete check is
+      guarded;
+    - the sensor reads Dagster's event log instead of the `power_forecasts` and `nwp` tables, which
+      removes its storage reads, its storage-error path, and the `_available_nwp_init_times`
+      extension, and leaves `_available_nwp_init_times` dead, so it is deleted;
+    - one kind, `day_run_missing`, covers both fallbacks, so the docs keep seven kinds;
+    - the `weather_run_age_in_missed_runs` metadata key was dropped, and the metadata's
+      `nwp_init_time` is always a string;
+    - the degradation message no longer computes where the fallback run's coverage ends;
+    - the replacement test of the storage-retry ladder against the check-in margin was cut,
+      because no requirement depends on it.
+- **Rejected:** keeping the 13-day read. The maintainer asked for no age limit, and the run 14 days
+  back is the oldest run that still covers any input row.
