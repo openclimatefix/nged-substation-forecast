@@ -12,6 +12,8 @@ from nged_data.read_nged_json import (
     _extract_time_series_metadata,
 )
 
+_DATA_DIR = Path(__file__).parent / "data"
+
 
 @pytest.mark.parametrize(
     (
@@ -101,9 +103,6 @@ def test_a_point_location_gives_the_latitude_and_longitude():
     assert metadata_df["longitude"].item() == pytest.approx(-0.01)
 
 
-_DATA_DIR = Path(__file__).parent / "data"
-
-
 @pytest.mark.parametrize(
     ("old_format_file", "new_format_file", "columns_that_differ"),
     [
@@ -152,8 +151,8 @@ def test_an_old_format_file_still_gives_power_readings():
     assert extracted.n_dropped == 0
 
 
-def test_a_file_in_neither_format_is_rejected():
-    """A file with the keys of neither format fails with an error naming the missing column."""
+def test_a_file_without_a_location_is_rejected():
+    """A file with no `Location` and no old-format `TimeSeriesID` fails with a missing column."""
     with pytest.raises(pl.exceptions.ColumnNotFoundError):
         _extract_time_series_metadata(pl.read_json(b'{"Name": "x", "data": []}'))
 

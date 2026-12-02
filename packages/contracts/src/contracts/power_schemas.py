@@ -283,8 +283,8 @@ class TimeSeriesMetadata(pt.Model):
 
     Carries the series' name, location, H3 index, and substation type.
 
-    **The location of a series is, where NGED has it, the area the series supplies, and otherwise
-    the substation's point.** For a Primary substation the area is its supply area, and for a
+    The location of a series is the area the series supplies where NGED has it, and otherwise the
+    substation's point. For a Primary substation the area is its supply area, and for a
     generator it is the extent of the generation site. `area_wkt` holds that geometry, and
     `latitude` and `longitude` hold its centre. NGED computes the centre with SQL Server's
     `Location.EnvelopeCenter()`, which is the centre of the geometry's bounding box. For a polygon
