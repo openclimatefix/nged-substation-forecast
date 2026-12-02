@@ -12,6 +12,14 @@ uploaded no files from then until 2026-12-01 18:23 UTC, and every file uploaded 
 keys. A full download of the bucket reads both formats. `_to_new_format` converts an old-format
 file to the new keys, and everything after it reads the new keys only.
 
+**A series' coordinates are the same in both formats.** On 2026-12-02 we parsed every file in the
+bucket (33,165 files, 33 series). Each series has one `latitude`, `longitude` and `h3_res_5` value
+across all its files, so the coordinates and the H3 cell cannot change when a series' newest file
+changes format. For every series, the newest old-format file and the newest new-format file give
+the same `TimeSeriesMetadata`, apart from `area_wkt` for the 17 series that are a single point. The
+old format has no WKT for a point, so a point series' `area_wkt` is null in an old-format file and
+a `POINT` in a new-format file. No code reads `area_wkt` today.
+
 NGED has said that it hopes to build a new pipeline, writing to a separate bucket. When the ingest
 reads from that bucket instead, the old-format conversion can be deleted. Deleting it is tracked in
 <https://github.com/openclimatefix/nged-substation-forecast/issues/1729>.
