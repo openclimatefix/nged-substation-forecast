@@ -175,11 +175,23 @@ forecast.
 `ecmwf_ens_schedule` fires at 10:30 UTC and has normally written the 00Z run by 12:00 UTC. The two
 schedules are coupled only through the `nwp` table on disk, as [design principle
 14](../design-philosophy/design-principles.md#14-production-jobs-are-coupled-through-data-at-rest-never-through-run-status)
-requires. When the run is not yet on disk, the asset retries every 30 minutes, 8 times, until about
-16:00 UTC. The asset's last attempt starts more than an hour after `ecmwf_ens` normally finishes its
-own last retry. The asset then reports the missing run and writes nothing, rather than forecasting
-from the previous day's run. A forecast from the previous day's run would have every lead 24 hours
-longer than the leads the neural network was trained on.
+requires. The asset never waits for the day's run. When the run is not on disk, or has no rows
+after its 09:00 UTC native origin in the Primaries' H3 cells, the asset forecasts at once from the
+freshest usable run of the 14 days before. The asset places that run's values by valid time and
+reports `day_run_missing`, naming the run and its age in missed runs. The input rows after that
+run's last lead take the training mean. With no usable run, the forecast is made from average
+weather and the rows carry a null `nwp_init_time`. The neural network was never trained on a stale
+run, so a forecast from one is worse than a forecast from the day's run, and only the ensemble
+spread of the stale run's longer leads widens its bands.
+
+**A sensor reruns today's forecast when the day's run lands late.**
+`rerun_live_primary_substation_forecasts_on_the_day_run` reads Dagster's own event log every 10
+minutes. When today's forecast was written without the day's run and `ecmwf_ens` has since
+materialised today's partition, the sensor requests one rerun of today's partition. Reading
+whether `ecmwf_ens` succeeded is a read of run status, which design principle 14 forbids as a
+precondition. The sensor bends the principle only to add a run: it never gates or delays the
+scheduled forecast, so a failed or missing `ecmwf_ens` run cannot suppress a forecast. In return
+the sensor has no storage reads and no storage failures.
 
 **The asset degrades rather than fails on input faults outside our control, and fails on our own
 faults.** A missing history run, an incomplete day's run, or a missing lag each still gives a
@@ -275,8 +287,8 @@ configured — so laptops and CI stay silent by default.
     `report_asset_retry` is the early warning for an asset that is about to retry. `ecmwf_ens` sends
     the warning on the first failed attempt, tagged `retrying_asset`, so an ECMWF run that upstream
     never repairs does not stay silent until the last retry fails about 4 hours later.
-    `live_primary_substation_forecasts` sends the warning on the first attempt that waits for the
-    day's run or retries a passing storage fault.
+    `live_primary_substation_forecasts` sends the warning on the first attempt that retries a
+    passing storage fault.
 
     Those tags are what an alert rule routes on, and the failure hook is the one sender that would
     otherwise arrive with nothing to route on — so it tags `fault_category:run_failed`. That tag is
@@ -328,7 +340,9 @@ none, because a check-in is not an event and no alert rule routes on it.
   the Sentry cron monitor `live-primary-substation-forecasts` after
   `live_primary_substation_forecasts` has written today's forecast. Sentry raises a missed check-in
   when no check-in arrives by 17:00 UTC: the schedule's 12:00 UTC plus a 300-minute margin, which
-  clears the asset's last retry at about 16:00 UTC. The evaluation sits in Sentry, outside the
+  clears the asset's last retry of a passing storage fault at about 16:00 UTC. A rerun of the day's
+  forecast by the rerun sensor sends a second `OK` check-in for the same day, and Sentry raises an
+  issue only for a missed or failed check-in. The evaluation sits in Sentry, outside the
   deployment, so the check-in catches what no sender inside the deployment can report: a dead
   daemon, a stopped box, or a schedule that stopped firing. The check-in is a success-only signal,
   so a failed run shows up twice, as a `run_failed` event and then as the missed check-in.

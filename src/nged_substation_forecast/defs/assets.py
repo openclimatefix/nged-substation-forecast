@@ -41,7 +41,6 @@ from dagster import (
 )
 from delta_store.nwp import write_nwp
 from delta_store.power_time_series import write_power_time_series
-from deltalake import DeltaTable
 from dynamical_data.ecmwf_ens.convert_to_polars import (
     convert_nwp_xarray_dataset_to_polars_dataframe,
 )
@@ -561,8 +560,8 @@ def ecmwf_ens(context: AssetExecutionContext) -> MaterializeResult:
     (Float32, significand-rounded), which replaces that ``(nwp_model_id, init_time)`` partition.
     Runs daily on ``ecmwf_ens_schedule``, and depends on ``h3_grid_weights`` for the grid that
     its aggregation maps onto. ``trained_cv_model`` and ``cv_power_forecasts`` in
-    ``defs/cv_assets.py`` read this table for cross-validation, and ``_available_nwp_init_times``
-    lists the runs it holds.
+    ``defs/cv_assets.py`` read this table for cross-validation, and
+    ``live_primary_substation_forecasts`` reads it for the live forecast.
 
     Its ``nwp_has_no_unexpected_nulls`` check reports null counts for both the raw NWP grid and
     the stored H3 cells; that check's own description says which keys are which and why they
@@ -691,40 +690,6 @@ def ecmwf_ens(context: AssetExecutionContext) -> MaterializeResult:
         },
         check_results=check_results,
     )
-
-
-def _parse_utc_init_time(value: str) -> datetime:
-    """Parse one partition-value ``init_time`` string into a tz-aware UTC datetime.
-
-    delta-rs renders our own writes as naive ``"YYYY-MM-DD HH:MM:SS[.ffffff]"`` strings, so the
-    common case just attaches UTC. An offset-carrying string is handled separately —
-    ``.replace(tzinfo=UTC)`` would silently *relabel* it to the wrong instant rather than convert
-    it, and nothing upstream guarantees delta-rs never renders one.
-    """
-    parsed = datetime.fromisoformat(value)
-    return parsed.astimezone(UTC) if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-
-
-def _available_nwp_init_times(settings: Settings) -> list[datetime]:
-    """Return the distinct ``init_time``s in the ``nwp`` Delta table that ``ecmwf_ens`` writes.
-
-    Reads only Delta partition metadata (``DeltaTable.partitions()``, no data scan) and parses
-    the ``init_time`` partition values into tz-aware UTC datetimes via ``_parse_utc_init_time``.
-    Uses ``datetime.fromisoformat`` rather than a fixed ``strptime`` pattern so a delta-rs
-    rendering that drops the fractional seconds (whole-second ``init_time``s have no fractional
-    part to keep) parses the same as one that keeps them — ``strptime``'s ``%f`` requires at
-    least one fractional digit and would raise on that rendering.
-
-    Deliberately uncaught: a partition value that ``_parse_utc_init_time`` cannot parse means our
-    own write path (``delta_store.nwp.write_nwp``) corrupted its own metadata, not that some
-    outside system misbehaved, and the inherent-stability rule reserves raising for exactly that
-    case. A caller that must stay fail-open, such as an asset check, wraps the call itself.
-    """
-    delta_table = DeltaTable(
-        settings.nwp_data_path, storage_options=typeddict_to_dict(settings.storage_options)
-    )
-    raw_values = {partition["init_time"] for partition in delta_table.partitions()}
-    return [_parse_utc_init_time(value) for value in raw_values]
 
 
 def _degraded_nwp_check_result(check_name: str, exc: BaseException) -> AssetCheckResult:

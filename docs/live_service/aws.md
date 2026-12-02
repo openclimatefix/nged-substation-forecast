@@ -1253,18 +1253,21 @@ daemons with green heartbeats.
    console, its logs stream to CloudWatch, and the NWP run lands under
    `s3://nged-forecast-internal/data/NWP/…`.
 3. **First time only — backfill the 13 `ecmwf_ens` partitions before the latest partition.**
-   `live_primary_substation_forecasts` reads the day's run of the ECMWF ensemble (ENS) and the 13
-   daily runs before it, and reports any missing history run as a degradation. Backfill those 13
-   partitions from the UI before turning the forecast schedule on, so the first scheduled forecast
-   does not run on a partial history.
+   `live_primary_substation_forecasts` reads the day's run of the ECMWF ensemble (ENS) and the 14
+   daily runs before it, and reports any of the 13 history runs it finds missing as a degradation.
+   Backfill those 13 partitions from the UI before turning the forecast schedule on, so the first
+   scheduled forecast does not run on a partial history.
 4. **UI → Automation**: switch on `power_time_series_and_metadata_schedule`, `ecmwf_ens_schedule`,
-   and `live_primary_substation_forecasts_schedule`. Schedule state lives in Postgres, so this is a
-   one-time action — it survives restarts and reboots. From then on each asset is kept fresh by its
-   own schedule.
+   and `live_primary_substation_forecasts_schedule`, and the sensor
+   `rerun_live_primary_substation_forecasts_on_the_day_run`, which reruns today's forecast when the
+   day's ENS run lands after the forecast was written. Schedule and sensor state live in Postgres,
+   so this is a one-time action — it survives restarts and reboots. From then on each asset is kept
+   fresh by its own schedule.
 5. **Run the first forecast by hand.** Once the first hourly power ingest, which runs at 55 minutes
    past each hour, has landed, materialise the latest `live_primary_substation_forecasts`
    partition. The run's metadata should show `n_rows` 10736, which is 16 Primaries times 671
-   half-hours, and an empty `missing_history_runs`. The rows land in
+   half-hours, an `nwp_init_time` at 00:00 UTC on the partition's day, and an empty
+   `missing_history_runs`. The rows land in
    `s3://nged-forecast-delivery/data/power_forecasts`.
 6. **Check the asset checks**: in the UI's Checks view, `power_data_is_fresh`,
    `cleaned_power_keeps_up_with_raw`, and the three `ecmwf_ens` checks should be green or carry a

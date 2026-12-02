@@ -658,7 +658,7 @@ download stays the job of `ecmwf_ens`.
   weather and adds a sensor that launches production runs.
 - **A degradation rule:** fires. A missing day's run degrades instead of writing nothing.
 - **More than one defensible design:** fires. The trigger for the rerun, the search window, and the
-  reporting of the no-run case each have alternatives; "Risks and open questions" names them.
+  reporting of the no-run case each have alternatives; "Risks and decisions" names them.
 - **Callers I could not name without searching:** does not fire. `build_input_matrix`,
   `raw_input_matrix`, `_run_b1`, and `contract_rows` are called from the asset, the golden tests,
   and the two test modules, and the plan names each call.
@@ -857,40 +857,38 @@ uv run pymarkdown scan -r docs README.md CLAUDE.md packages/*/README.md
 uv run pre-commit run --all-files   # includes pydoclint and check_docs_links
 ```
 
-### Risks and open questions
+### Risks and decisions
 
-- **Should the no-run case get its own Sentry kind?** One kind, `day_run_missing`, covers both a
-  fallback run and average weather, and the message says which. A separate kind, such as
+The maintainer accepted every recommendation on 2026-12-02. Each entry below records the decision.
+
+- **One Sentry kind covers the no-run case.** One kind, `day_run_missing`, covers both a fallback
+  run and average weather, and the message says which. A separate kind, such as
   `no_usable_weather_run`, would let an alert rule route a weather-blind forecast differently from
-  a stale one, at the cost of an eighth kind in the docs. Recommendation: one kind until an alert
-  rule needs the split.
-- **Should the search reach further back than 14 days?** A run 15 or more days old has no lead
-  inside the input rows; the only input it could change is the early history of the thermal-lag
-  columns, from a forecast more than 12 days old. Recommendation: stop at 14 days, which reads one
-  more run than today.
+  a stale one, at the cost of an eighth kind in the docs. Decision: one kind until an alert rule
+  needs the split.
+- **The search stops at 14 days.** A run 15 or more days old has no lead inside the input rows;
+  the only input it could change is the early history of the thermal-lag columns, from a forecast
+  more than 12 days old. Decision: stop at 14 days, which reads one more run than before.
 - **Usability is judged after the run's own native origin, as the maintainer decided.** A run whose
   rows all fall between its own native origin and the day's native origin is therefore usable, and
   gives a forecast whose weather columns are all the training mean, reported as a fallback run
   rather than as average weather. Only a truncated run can do that, so the case is rare.
-  Recommendation: keep the rule; the alternative is to judge usability after the day's native
-  origin.
-- **Should the sensor also rerun yesterday's partition?** `ecmwf_ens` stops retrying by about
-  15:00 UTC, so the day's run normally lands on its own day. Recommendation: today only; an
-  operator materialises a past partition by hand, as the runbook says.
-- **Should `PowerForecast.nwp_init_time`'s description mention the weather-blind forecast?** The
-  field is already nullable, so no dtype or nullability changes, but the description says "Null for
-  models that do not use NWP". Recommendation: extend the description to "or for a forecast made
-  with no usable NWP run", and nothing else; this touches a Patito contract's text, so the
-  maintainer should agree first.
-- **Should the storage-retry ladder shrink now that it no longer waits for the NWP?** 8 retries 30
-  minutes apart is long for a passing S3 error, and a shorter ladder would allow an earlier
-  check-in alarm. Recommendation: keep both the ladder and the 17:00 UTC alarm for this change,
-  and revisit once the service has a few weeks of check-in history.
+  Decision: keep the rule; the alternative was to judge usability after the day's native origin.
+- **The sensor reruns today's partition only.** `ecmwf_ens` stops retrying by about 15:00 UTC, so
+  the day's run normally lands on its own day. Decision: today only; an operator materialises a
+  past partition by hand, as the runbook says.
+- **`PowerForecast.nwp_init_time`'s description mentions the weather-blind forecast.** The field
+  is already nullable, so no dtype or nullability changes. Decision: the description gains "or for
+  a forecast made with no usable NWP run", and nothing else changes.
+- **The storage-retry ladder and the alarm stay.** 8 retries 30 minutes apart is long for a passing
+  S3 error, and a shorter ladder would allow an earlier check-in alarm. Decision: keep both the
+  ladder and the 17:00 UTC alarm for this change, and revisit once the service has a few weeks of
+  check-in history.
 - **The B1 columns just inside a stale run's coverage use part-empty windows.** Near the run's
   last lead, a trailing window or a local day reaches past the coverage end, and `b1_columns`
   aggregates over the finite values it finds, as research does for a missing history run.
-  Recommendation: accept, because the effect is confined to the last day of coverage; v1.1 (#1720)
-  is where a stale-run input could be trained.
+  Decision: accept, because the effect is confined to the last day of coverage; v1.1 (#1720) is
+  where a stale-run input could be trained.
 
 ### Simplicity review: what changed
 

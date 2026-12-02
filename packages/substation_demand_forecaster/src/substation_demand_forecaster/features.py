@@ -8,7 +8,7 @@ the valid times from O + 30 minutes to O + 339 hours.
 
 The input matrix has five groups of columns:
 
-- the 14 ENS means and standard deviations of the day's run at the valid time, precipitation as
+- the 14 ENS means and standard deviations of the weather run at the valid time, precipitation as
   `log1p` of the value clipped at zero;
 - 21 date-time columns (`sun_columns` and `calendar_columns`) and 2 lead columns;
 - 8 lag columns (`lag_columns`): the day and week lag of cleaned power, at least 24 hours before
@@ -16,7 +16,14 @@ The input matrix has five groups of columns:
   pick each lag's expected-weather row (`build_expected_rows`);
 - the knot position of the per-Primary offset (`knot_position`);
 - 14 thermal-lag and solar-gain ("B1") columns (`b1_columns`), trailing aggregates over a series
-  that holds the analysis proxy (`analysis_proxy`) up to O and the day's run after it.
+  that holds the analysis proxy (`analysis_proxy`) up to the weather run's native origin and the
+  weather run after it.
+
+The weather run is the ENS run whose forecast fills the weather and B1 columns. On a normal day it
+is the day's 00Z run. When the day's run is missing, it is an older run, and the input rows after
+that run's last valid time take the training mean in every weather and B1 column. With no usable
+run at all, the weather run is `None` and every weather and B1 column takes the training mean. The
+lead, calendar, sun, and lag columns are always keyed on the day's run.
 """
 
 from dataclasses import dataclass
@@ -553,37 +560,68 @@ def _local_date_codes(*, valid_us: np.ndarray) -> np.ndarray:
     return starts.dt.convert_time_zone(CALENDAR_TIMEZONE).dt.date().cast(pl.Int32).to_numpy()
 
 
+def _weather_run(*, summary: pl.DataFrame, weather_init_time: datetime | None) -> pl.DataFrame:
+    """Return the summary rows of the weather run, or no rows when there is no weather run."""
+    if weather_init_time is None:
+        return summary.clear()
+    return summary.filter(pl.col("nwp_init_time") == weather_init_time)
+
+
 def _run_b1(
-    *, summary: pl.DataFrame, nwp_init_time: datetime, origin_index: int, bundle: Bundle
+    *,
+    summary: pl.DataFrame,
+    weather_init_time: datetime | None,
+    origin_index: int,
+    bundle: Bundle,
 ) -> np.ndarray:
-    """Return the B1 columns of every Primary at the run's 702 summary valid times.
+    """Return the B1 columns of every Primary at the day's 702 summary valid times.
+
+    The trailing series holds the analysis proxy of the runs initialised before the weather run,
+    then the weather run's own forecast from the weather run's native origin onwards. On a normal
+    day the weather run is the day's run, so the forecast starts at the day's native origin. An
+    older weather run starts at its own, earlier native origin, because the history runs'
+    analysis-proxy windows stop there.
+
+    Every B1 column is NaN, which standardises to the training mean, at the valid times after the
+    weather run's last valid time, and at every valid time when there is no weather run. A
+    trailing mean over a window with no finite value is 0, so without this rule an uncovered
+    valid time would read as a 0 degrees C trailing temperature, and the cold-snap count would
+    keep rising there.
 
     Args:
-        summary: `summarise_runs`' output for the day's run and the runs before it.
-        nwp_init_time: The day's 00Z run.
+        summary: `summarise_runs`' output for the weather run and the runs before it.
+        weather_init_time: The ENS run whose forecast fills the series after its native origin, or
+            `None` when no run is usable.
         origin_index: The grid index of the day's native origin.
         bundle: The bundle's Primaries and B1 constants.
 
     Returns:
         Float64 (primaries, SUMMARY_STEPS, 14).
     """
+    shape = (bundle.primaries.height, SUMMARY_STEPS, len(B1_COLUMNS))
+    run = _weather_run(summary=summary, weather_init_time=weather_init_time)
+    if weather_init_time is None or run.is_empty():
+        return np.full(shape, np.nan)
     lookback = bundle.b1.lookback_steps
     first = origin_index - lookback
     length = lookback + 1 + SUMMARY_STEPS
     history = analysis_proxy(
-        summary.lazy().filter(pl.col("nwp_init_time") < nwp_init_time)
+        summary.lazy().filter(pl.col("nwp_init_time") < weather_init_time)
     ).collect()
     weather = ("mean_temperature_2m", "mean_shortwave")
     series = _values_on_grid(
         frame=history, columns=weather, bundle=bundle, first=first, length=length
     )
-    run = summary.filter(pl.col("nwp_init_time") == nwp_init_time)
-    today = _values_on_grid(frame=run, columns=weather, bundle=bundle, first=first, length=length)
-    series[:, :, lookback + 1 :] = today[:, :, lookback + 1 :]
+    forecast = _values_on_grid(
+        frame=run, columns=weather, bundle=bundle, first=first, length=length
+    )
+    # A weather run 13 or 14 days old has its native origin before the window starts.
+    start = max(_origin_index(weather_init_time) + 1 - first, 0)
+    series[:, :, start:] = forecast[:, :, start:]
     window_us = _stamps_us(np.arange(first, first + length))
     local_dates = _local_date_codes(valid_us=window_us)
     at = np.arange(lookback + 1, length)
-    out = np.zeros((bundle.primaries.height, SUMMARY_STEPS, len(B1_COLUMNS)))
+    out = np.zeros(shape)
     for primary in bundle.primaries.iter_rows(named=True):
         index = primary["primary_index"]
         clear = clear_sky_w_m2(
@@ -597,6 +635,8 @@ def _run_b1(
             at=at,
             bundle=bundle,
         )
+    last_valid_us = run["valid_time"].dt.epoch("us").to_numpy().max()
+    out[:, window_us[at] > last_valid_us] = np.nan
     return out
 
 
@@ -718,17 +758,30 @@ def _check_columns(bundle: Bundle) -> None:
 
 
 def raw_input_matrix(
-    *, bundle: Bundle, summary: pl.DataFrame, cleaned_power: pl.DataFrame, nwp_init_time: datetime
+    *,
+    bundle: Bundle,
+    summary: pl.DataFrame,
+    cleaned_power: pl.DataFrame,
+    nwp_init_time: datetime,
+    weather_init_time: datetime | None,
 ) -> tuple[pl.DataFrame, np.ndarray]:
     """Return the keys and the raw (unstandardised) 60 input columns of one forecast.
 
+    The 14 weather columns come from the weather run's summary rows, placed by valid time, so an
+    older weather run's values land on the right input rows. An input row after the weather run's
+    last valid time stays NaN, as does every row when there is no weather run, and the
+    standardiser turns NaN into the training mean.
+
     Args:
         bundle: The bundle.
-        summary: `summarise_runs`' output for the day's run and the runs of the 13 days before it.
+        summary: `summarise_runs`' output for the day's run and the runs of the 14 days before it.
             It must hold no run initialised after `nwp_init_time`.
         cleaned_power: `time_series_id`, `time`, and `power` of the Primaries' cleaned readings
             over the lag window, the 7 days ending 1 day before the native origin.
-        nwp_init_time: The day's 00Z run.
+        nwp_init_time: The day's 00Z run, which keys the native origin, the lead, calendar, sun,
+            and lag columns, and the grid indices.
+        weather_init_time: The ENS run whose forecast fills the weather and B1 columns: the day's
+            run, an older run, or `None` for the training mean.
 
     Returns:
         The keys and the raw columns, as `InputMatrix.keys` and `InputMatrix.raw` describe them.
@@ -737,7 +790,7 @@ def raw_input_matrix(
     origin_index = _origin_index(nwp_init_time)
     origin_us = _stamp_us(origin_index)
     n_primaries = bundle.primaries.height
-    run = summary.filter(pl.col("nwp_init_time") == nwp_init_time)
+    run = _weather_run(summary=summary, weather_init_time=weather_init_time)
     summary_values = _values_on_grid(
         frame=run, columns=SUMMARY_COLUMNS, bundle=bundle, first=origin_index + 1,
         length=SUMMARY_STEPS,
@@ -756,7 +809,10 @@ def raw_input_matrix(
         cleaned_power=cleaned_power, bundle=bundle, first=lag_first, length=lag_window
     )
     b1 = _run_b1(
-        summary=summary, nwp_init_time=nwp_init_time, origin_index=origin_index, bundle=bundle
+        summary=summary,
+        weather_init_time=weather_init_time,
+        origin_index=origin_index,
+        bundle=bundle,
     )
     raw = np.zeros((n_primaries, INPUT_STEPS, len(STEP5_COLUMNS)), dtype=np.float32)
     for primary in bundle.primaries.iter_rows(named=True):
@@ -839,16 +895,23 @@ def standardise_input_matrix(
 
 
 def build_input_matrix(
-    *, bundle: Bundle, summary: pl.DataFrame, cleaned_power: pl.DataFrame, nwp_init_time: datetime
+    *,
+    bundle: Bundle,
+    summary: pl.DataFrame,
+    cleaned_power: pl.DataFrame,
+    nwp_init_time: datetime,
+    weather_init_time: datetime | None,
 ) -> InputMatrix:
     """Return the 60 input columns of one forecast, raw and standardised.
 
     Args:
         bundle: The bundle.
-        summary: `summarise_runs`' output for the day's run and the runs of the 13 days before it.
+        summary: `summarise_runs`' output for the day's run and the runs of the 14 days before it.
         cleaned_power: `time_series_id`, `time`, and `power` of the Primaries' cleaned readings
             over the lag window.
         nwp_init_time: The day's 00Z run.
+        weather_init_time: The ENS run whose forecast fills the weather and B1 columns: the day's
+            run, an older run, or `None` for the training mean.
 
     Returns:
         The keys, the raw columns, and the standardised columns.
@@ -857,7 +920,11 @@ def build_input_matrix(
         ValueError: If the bundle's column order differs from the step-5 recipe's.
     """
     keys, raw = raw_input_matrix(
-        bundle=bundle, summary=summary, cleaned_power=cleaned_power, nwp_init_time=nwp_init_time
+        bundle=bundle,
+        summary=summary,
+        cleaned_power=cleaned_power,
+        nwp_init_time=nwp_init_time,
+        weather_init_time=weather_init_time,
     )
     standardised = standardise_input_matrix(
         raw=raw, target_index=keys["target_grid_index"].to_numpy(), bundle=bundle

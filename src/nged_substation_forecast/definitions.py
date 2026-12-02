@@ -35,4 +35,5 @@ defs = Definitions(
         schedules.ecmwf_ens_schedule,
         schedules.live_primary_substation_forecasts_schedule,
     ],
+    sensors=[schedules.rerun_live_primary_substation_forecasts_on_the_day_run],
 )

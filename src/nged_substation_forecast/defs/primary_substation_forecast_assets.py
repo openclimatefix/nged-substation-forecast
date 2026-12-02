@@ -1,9 +1,11 @@
 """The daily production forecast for the 16 Primaries, from the step-5 neural network.
 
-`live_primary_substation_forecasts` runs `substation_demand_forecaster` on the day's 00Z ECMWF
-ENS run and writes one row per Primary and half-hour to the `power_forecasts` Delta table.
+`live_primary_substation_forecasts` runs `substation_demand_forecaster` on the freshest usable 00Z
+ECMWF ENS run, normally the day's own run, and writes one row per Primary and half-hour to the
+`power_forecasts` Delta table.
 """
 
+import math
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,7 +42,12 @@ from deltalake.exceptions import (
 )
 from nged_data.storage import scan_cleaned_power
 from substation_demand_forecaster import MODEL_NAME
-from substation_demand_forecaster.bundle import Bundle, load_bundle, require_servable_bundle
+from substation_demand_forecaster.bundle import (
+    PUBLICATION_DELAY,
+    Bundle,
+    load_bundle,
+    require_servable_bundle,
+)
 from substation_demand_forecaster.ens_summary import (
     SOURCE_COLUMNS,
     WIND_COMPONENTS,
@@ -62,11 +69,7 @@ from nged_substation_forecast._sentry import (
     send_primary_substation_forecast_checkin,
 )
 from nged_substation_forecast.defs._tags import PRODUCTION_LAYER_TAGS
-from nged_substation_forecast.defs.assets import (
-    _available_nwp_init_times,
-    _is_too_old_to_retry,
-    ecmwf_ens_partitions,
-)
+from nged_substation_forecast.defs.assets import _is_too_old_to_retry, ecmwf_ens_partitions
 
 ASSET_NAME: Final[str] = "live_primary_substation_forecasts"
 
@@ -82,24 +85,30 @@ FORECAST_HORIZON: Final[timedelta] = timedelta(days=14)
 later."""
 
 HISTORY_DAYS: Final[int] = 13
-"""How many daily 00Z runs before the day's run the forecast reads: 13, enough to reach back 12 days
-before the 09:00 UTC native origin, which is how far the cold-snap column looks back."""
+"""How many daily 00Z runs before the day's run feed the analysis proxy and the expected-weather
+rows: 13, enough to reach back 12 days before the 09:00 UTC native origin, which is how far the
+cold-snap column looks back."""
+
+OLDEST_WEATHER_RUN_DAYS: Final[int] = (
+    math.ceil(
+        (timedelta(hours=ECMWF_ENS_LEAD_TIME_HOURS[-1]) - PUBLICATION_DELAY) / timedelta(days=1)
+    )
+    - 1
+)
+"""How many days before the day's run the `nwp` read reaches: 14.
+
+A run is worth reading when its last lead falls after the day's 09:00 UTC native origin, because
+only then can it fill an input row when the day's run is missing. A 00Z run reaches 360 hours, 351
+hours after its own native origin, so the run 14 days back reaches 00:00 UTC on the day after the
+partition's day, and the run 15 days back stops 9 hours before the day's native origin."""
 
 POWER_HISTORY: Final[timedelta] = timedelta(days=9)
 """How far before the native origin the cleaned-power read reaches; the week lag reaches 8 days
 back at most."""
 
 MAX_RETRIES: Final[int] = 8
-"""Retries of a missing day's run, `RETRY_DELAY_SECONDS` apart, so the last attempt starts at about
-16:00 UTC.
-
-`ecmwf_ens` starts at 10:30 UTC and retries 8 times, 30 minutes apart, each wait counted from the
-end of the failed attempt. A failed attempt measured 81 s, so the last attempt starts at about
-14:41 UTC. A successful attempt with its checks and its write takes up to about 10 minutes, so
-`ecmwf_ens` normally finishes by about 14:51 UTC. The forecast's last attempt clears that by more
-than an hour. It still clears the end of `ecmwf_ens` by 30 minutes when every failed `ecmwf_ens`
-attempt takes 6 minutes, about 4 times the measured time, because 14:30 + 8 × 6 min + 10 min is
-15:28 UTC."""
+"""Retries of a passing storage fault, `RETRY_DELAY_SECONDS` apart, so the last attempt starts at
+about 16:00 UTC, an hour before the Sentry cron monitor alarms at 17:00 UTC."""
 
 RETRY_DELAY_SECONDS: Final[int] = 1800
 
@@ -118,10 +127,6 @@ _WEATHER_COLUMNS: Final[tuple[str, ...]] = (*SOURCE_COLUMNS.values(), *WIND_COMP
 """Every `nwp` column the forecast reads."""
 
 
-class _DayRunMissing(Exception):
-    """The day's 00Z ENS run is not in the `nwp` table, or has none of the Primaries' cells."""
-
-
 def partition_nwp_init_time(partition_key: str) -> datetime:
     """Return the 00Z ENS run of an `ecmwf_ens_partitions` key (`YYYY-MM-DD`)."""
     return datetime.strptime(partition_key, "%Y-%m-%d").replace(tzinfo=UTC)
@@ -135,7 +140,7 @@ def history_init_times(nwp_init_time: datetime) -> list[datetime]:
 def _read_native_nwp(
     *, settings: Settings, bundle: Bundle, nwp_init_time: datetime
 ) -> pl.DataFrame:
-    """Return the native ENS rows of the day's run and the history runs, in the Primaries' cells.
+    """Return the native ENS rows of the day's run and the older runs, in the Primaries' cells.
 
     Args:
         settings: The settings naming the `nwp` table.
@@ -144,9 +149,9 @@ def _read_native_nwp(
 
     Returns:
         The `nwp` table's `h3_index`, `init_time`, `ensemble_member`, `valid_time`, and the
-        `SOURCE_COLUMNS` and `WIND_COMPONENTS` values, for runs initialised from `HISTORY_DAYS`
-        days before `nwp_init_time` up to it. Runs initialised later, which a backfill can see,
-        are left out.
+        `SOURCE_COLUMNS` and `WIND_COMPONENTS` values, for runs initialised from
+        `OLDEST_WEATHER_RUN_DAYS` days before `nwp_init_time` up to it. Runs initialised later,
+        which a backfill can see, are left out.
     """
     cells = bundle.primaries["h3_index"].unique().to_list()
     return (
@@ -156,7 +161,7 @@ def _read_native_nwp(
         .filter(
             pl.col("nwp_model_id") == _ENS_MODEL_ID,
             pl.col("init_time").is_between(
-                nwp_init_time - timedelta(days=HISTORY_DAYS), nwp_init_time
+                nwp_init_time - timedelta(days=OLDEST_WEATHER_RUN_DAYS), nwp_init_time
             ),
             pl.col("h3_index").is_in(cells),
         )
@@ -275,7 +280,12 @@ def _read_cleaned_power(
 
 
 def contract_rows(
-    *, keys: pl.DataFrame, quantiles: pl.DataFrame, bundle: Bundle, nwp_init_time: datetime
+    *,
+    keys: pl.DataFrame,
+    quantiles: pl.DataFrame,
+    bundle: Bundle,
+    nwp_init_time: datetime,
+    weather_init_time: datetime | None,
 ) -> pt.DataFrame[PowerForecast]:
     """Return the `PowerForecast` rows of one forecast: megawatts, at the 12:00 UTC origin.
 
@@ -289,7 +299,9 @@ def contract_rows(
         quantiles: One column per `POWER_FCST_QUANTILE_COLUMNS` entry, as fractions of capacity,
             row for row with `keys`.
         bundle: The bundle's Primaries, capacities, units, and release number.
-        nwp_init_time: The day's 00Z run.
+        nwp_init_time: The day's 00Z run, which sets `power_fcst_init_time`.
+        weather_init_time: The ENS run the forecast's weather came from, written as each row's
+            `nwp_init_time`; `None` for a forecast from the training mean, written as null.
 
     Returns:
         Validated rows, `fold_id` `"live"`.
@@ -321,7 +333,7 @@ def contract_rows(
             "time_series_id",
             *megawatts,
             ml_flow_experiment_id=pl.lit(None, dtype=pl.Int32),
-            nwp_init_time=pl.lit(nwp_init_time, dtype=pl.Datetime("us", "UTC")),
+            nwp_init_time=pl.lit(weather_init_time, dtype=pl.Datetime("us", "UTC")),
             power_fcst_model_name=pl.lit(MODEL_NAME),
             experiment_name=pl.lit(EXPERIMENT_NAME),
             power_fcst_model_version=pl.lit(bundle.model_release, dtype=pl.Int16),
@@ -562,9 +574,9 @@ def _retry_transient_io[T](
 ) -> T:
     """Return `call()`, or request a retry when it raises one of the `retried` errors.
 
-    The retry shares `MAX_RETRIES` and `RETRY_DELAY_SECONDS` with the wait for the day's run, and
-    the first attempt sends the run's one `retrying_asset` warning. A run more than 36 hours old,
-    or one on its last attempt, raises the error instead, so the failure hook reports it.
+    Every read and the write share `MAX_RETRIES` and `RETRY_DELAY_SECONDS`, and the first attempt
+    sends the run's one `retrying_asset` warning. A run more than 36 hours old, or one on its last
+    attempt, raises the error instead, so the failure hook reports it.
 
     Args:
         context: The asset's context, for its retry number and its log.
@@ -597,37 +609,45 @@ def _retry_transient_io[T](
         ) from error
 
 
-def _wait_for_day_run(
-    *, context: AssetExecutionContext, settings: Settings, nwp_init_time: datetime, problem: str
+def _report_day_run_missing(
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    nwp_init_time: datetime,
+    weather_init_time: datetime | None,
 ) -> None:
-    """Request a retry of an unusable day's run, or report it on the last attempt.
+    """Report a forecast whose weather did not come from the day's run, as `day_run_missing`.
+
+    The message names the weather run and its age in missed runs, which is its age in days because
+    `ecmwf_ens` ingests one run a day, or says the forecast took the training mean for want of any
+    usable run. Sends nothing when the weather came from the day's run.
 
     Args:
-        context: The asset's context, for its retry number and its log.
+        context: The asset's context, for its log.
         settings: The settings naming the Sentry environment.
         nwp_init_time: The day's 00Z run.
-        problem: Why the run cannot be forecast from, completing "the run ...": "is not in the nwp
-            table", or "has no rows in any of the Primaries' H3 cells".
-
-    Raises:
-        RetryRequested: When a retry is left and the run is recent enough to retry. Otherwise the
-            function reports `day_run_missing` and returns.
+        weather_init_time: The run the forecast's weather came from, or `None`.
     """
-    run = nwp_init_time.date().isoformat()
-    missing = _DayRunMissing(f"The {run} 00Z ECMWF ENS run {problem}.")
-    too_old = _is_too_old_to_retry(nwp_init_time=nwp_init_time, now=datetime.now(UTC))
-    if too_old or context.retry_number >= MAX_RETRIES:
-        message = (
-            f"{ASSET_NAME} wrote no forecast for the {run} 00Z ENS run, because the run {problem}."
-            " The service has no forecast for that day."
-        )
-        context.log.warning(message)
-        _report_degradation(kind="day_run_missing", message=message, settings=settings)
+    if weather_init_time == nwp_init_time:
         return
-    if context.retry_number == 0:
-        report_asset_retry(asset_name=ASSET_NAME, exc=missing)
-    context.log.warning(f"{missing} Requesting a retry in {RETRY_DELAY_SECONDS} s.")
-    raise RetryRequested(max_retries=MAX_RETRIES, seconds_to_wait=RETRY_DELAY_SECONDS) from missing
+    day = nwp_init_time.date().isoformat()
+    if weather_init_time is None:
+        oldest = (nwp_init_time - timedelta(days=OLDEST_WEATHER_RUN_DAYS)).date().isoformat()
+        message = (
+            f"{ASSET_NAME} forecast the {day} partition from average weather: no usable run in the"
+            f" runs read, from {oldest} to {day}. Every weather input took its training mean."
+        )
+    else:
+        missed = (nwp_init_time - weather_init_time).days
+        message = (
+            f"{ASSET_NAME} forecast the {day} partition from the"
+            f" {weather_init_time.date().isoformat()} 00Z ENS run, {missed} missed"
+            f" run{'' if missed == 1 else 's'} old, because the day's run has no rows after its"
+            " 09:00 UTC native origin in the Primaries' H3 cells. The input rows after that run's"
+            " last lead took the training mean."
+        )
+    context.log.warning(message)
+    _report_degradation(kind="day_run_missing", message=message, settings=settings)
 
 
 def primaries_without_readings(*, bundle: Bundle, matrix: InputMatrix) -> list[int]:
@@ -692,32 +712,42 @@ def _report_uncovered_expected_weather(
     deps=["ecmwf_ens", "clean_nged_power_data"],
 )
 def live_primary_substation_forecasts(context: AssetExecutionContext) -> MaterializeResult:
-    """Forecast the 16 Primaries' demand for 14 days from the day's 00Z ECMWF ENS run.
+    """Forecast the 16 Primaries' demand for 14 days from the freshest usable 00Z ECMWF ENS run.
 
     **What it reads and writes.** The partition is a day of ``ecmwf_ens_partitions``. The asset
-    reads that day's 00Z ENS run and the 13 daily runs before it from the ``nwp`` Delta table
+    reads that day's 00Z ENS run and the 14 daily runs before it from the ``nwp`` Delta table
     that ``ecmwf_ens`` writes, and the Primaries' cleaned readings from the
     ``cleaned_power_time_series`` table that ``clean_nged_power_data`` writes. It loads the
     step-5 neural network's bundle. The Primaries and their capacities come from the bundle,
     never from the ``TimeSeriesMetadata`` table. It writes to ``power_forecasts``, under
     ``experiment_name`` ``primary_substation_demand_forecaster`` and ``fold_id`` ``"live"``, with
-    ``power_fcst_init_time`` at 12:00 UTC on the partition's day. A re-run replaces that
-    ``power_fcst_init_time``'s rows.
+    ``power_fcst_init_time`` at 12:00 UTC on the partition's day. Each row's ``nwp_init_time``
+    names the ENS run the weather came from, and is null for a forecast from average weather. A
+    re-run replaces that ``power_fcst_init_time``'s rows.
+
+    The weather comes from the freshest usable run initialised at or before the day's run. A run
+    is usable when it has at least one row in the Primaries' H3 cells after its own 09:00 UTC
+    native origin, which is normally the day's own run.
 
     **When it runs.** ``live_primary_substation_forecasts_schedule`` fires it at 12:00 UTC, after
-    ``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The two schedules are
-    coupled only through the ``nwp`` table on disk, never through run status. On success for
-    today's partition, the asset sends a check-in to the Sentry cron monitor
-    ``live-primary-substation-forecasts``, which alarms if no check-in arrives by 17:00 UTC.
+    ``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The asset never waits
+    for the day's run: it forecasts from whatever the ``nwp`` table holds. The sensor
+    ``rerun_live_primary_substation_forecasts_on_the_day_run`` reruns today's partition once
+    ``ecmwf_ens`` has materialised today's partition after a forecast was written without the
+    day's run. On success for today's partition, the asset sends a check-in to the Sentry cron
+    monitor ``live-primary-substation-forecasts``, which alarms if no check-in arrives by 17:00
+    UTC.
 
     **What a degraded run looks like.** Each of these reaches Sentry tagged
     ``degraded_asset=live_primary_substation_forecasts``:
 
-    - The day's run is absent, or has no rows in any of the Primaries' H3 cells: the asset
-      retries every 30 minutes up to 8 times, with a Sentry warning on the first retry. If the
-      run is still unusable, the asset reports the degradation and finishes without writing or
-      checking in, so that day has no forecast. A backfill of a run more than 36 hours old does
-      not retry.
+    - The day's run is absent, or has no rows after its native origin in the Primaries' H3 cells:
+      the asset forecasts at once from the freshest usable older run and reports
+      ``day_run_missing``, naming that run and its age in missed runs. The input rows after the
+      older run's last lead take the training mean. With no usable run in the 15 runs read, the
+      forecast is made from average weather: every weather input takes its training mean, the
+      rows' ``nwp_init_time`` is null, and ``day_run_missing`` says so. Both forecasts are written
+      and checked in.
     - A history run is missing: the thermal-lag and solar-gain columns are computed from the
       history that remains, as research computes them, the lags' expected-weather rows fall back
       to the next-freshest run, and the asset names the missing runs.
@@ -726,7 +756,8 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
       names the runs and their faults in one report.
     - The day's run is incomplete (fewer members, a missing lead, a short run, a missing cell, or
       a null, NaN, or infinite weather value), judged cell by cell: the forecast uses the values
-      present and the asset names the faults.
+      present and the asset names the faults. An older run used in place of the day's run is a
+      history run, so its faults are reported as a history run's.
     - No ENS run covers some of the lags' expected-weather rows: those rows read zeros, and the
       asset counts them.
     - The day's run falls two or more months after the bundle's refit month, or one month after
@@ -743,14 +774,16 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     the output metadata give the share of input rows whose lag is missing.
 
     A passing storage fault in a read of the ``nwp`` or ``cleaned_power_time_series`` table, or in
-    the write, is retried within the same ``MAX_RETRIES``; ``TRANSIENT_READ_ERRORS`` and
-    ``TRANSIENT_WRITE_ERRORS`` name the errors retried.
+    the write, is retried every 30 minutes, up to ``MAX_RETRIES`` (8) times in all, with a Sentry
+    warning on the first retry; ``TRANSIENT_READ_ERRORS`` and ``TRANSIENT_WRITE_ERRORS`` name the
+    errors retried. A backfill of a run more than 36 hours old does not retry.
 
     A bundle that is missing, has an unknown format version, or was trained on CAMS values the
     service cannot reproduce raises, because that is a deployment fault of ours. So does a
     partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the
     bundle was trained on the readings that forecast would cover. A backfill reads the runs
-    initialised up to its own day, so it sees the weather the live run saw. The backfill's lags
+    initialised up to its own day, so it forecasts from the run the live run would have used. The
+    backfill's lags
     can differ from the live run's lags, because late telemetry is now on disk.
     """
     settings = Settings()
@@ -758,20 +791,6 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     bundle = load_bundle(Path(settings.primary_substation_bundle_path))
     require_servable_bundle(bundle)
     _refuse_a_forecast_before_the_refit_time(bundle=bundle, partition_key=context.partition_key)
-    no_forecast = MaterializeResult(metadata={"nwp_init_time": str(nwp_init_time), "n_rows": 0})
-    available = _retry_transient_io(
-        context=context,
-        nwp_init_time=nwp_init_time,
-        what="list the runs in the nwp table",
-        retried=TRANSIENT_READ_ERRORS,
-        call=lambda: set(_available_nwp_init_times(settings)),
-    )
-    if nwp_init_time not in available:
-        problem = "is not in the nwp table"
-        _wait_for_day_run(
-            context=context, settings=settings, nwp_init_time=nwp_init_time, problem=problem
-        )
-        return no_forecast
     native = _retry_transient_io(
         context=context,
         nwp_init_time=nwp_init_time,
@@ -781,13 +800,6 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
         ),
     )
-    # A run with none of the Primaries' cells would be forecast from training means alone.
-    if native.filter(pl.col("init_time") == nwp_init_time).is_empty():
-        problem = "has no rows in any of the Primaries' H3 cells"
-        _wait_for_day_run(
-            context=context, settings=settings, nwp_init_time=nwp_init_time, problem=problem
-        )
-        return no_forecast
     # Read before any report, so a retried read does not send the reports twice.
     cleaned_power = _retry_transient_io(
         context=context,
@@ -798,7 +810,24 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
         ),
     )
-    # After the wait, so a run that retried reports the stale bundle once, not on every attempt.
+    # The summary holds a run exactly when the run has a row in the Primaries' cells after its own
+    # native origin, so the freshest run in it is the freshest usable run, and `None` means there
+    # is no usable run.
+    summary = summarise_runs(native.lazy(), bundle.primaries).collect()
+    weather_init_time: datetime | None = max(
+        summary["nwp_init_time"].unique().to_list(), default=None
+    )
+    # The reports come after the reads, so a run that retried a read sends each report once.
+    _guarded(
+        context=context,
+        what="report the missing day's run",
+        report=lambda: _report_day_run_missing(
+            context=context,
+            settings=settings,
+            nwp_init_time=nwp_init_time,
+            weather_init_time=weather_init_time,
+        ),
+    )
     _guarded(
         context=context,
         what="check the bundle's age",
@@ -827,22 +856,25 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             faults=history_faults,
         ),
     )
-    _guarded(
-        context=context,
-        what="report the incomplete day's run",
-        report=lambda: _report_incomplete_day_run(
+    # Only the day's run is described here: a fallback run is a history run, whose faults
+    # `history_run_incomplete` already names.
+    if weather_init_time == nwp_init_time:
+        _guarded(
             context=context,
-            settings=settings,
-            faults=describe_run_faults(native=native, init_time=nwp_init_time, bundle=bundle),
-            nwp_init_time=nwp_init_time,
-        ),
-    )
-    summary = summarise_runs(native.lazy(), bundle.primaries).collect()
+            what="report the incomplete day's run",
+            report=lambda: _report_incomplete_day_run(
+                context=context,
+                settings=settings,
+                faults=describe_run_faults(native=native, init_time=nwp_init_time, bundle=bundle),
+                nwp_init_time=nwp_init_time,
+            ),
+        )
     matrix = build_input_matrix(
         bundle=bundle,
         summary=summary,
         cleaned_power=cleaned_power,
         nwp_init_time=nwp_init_time,
+        weather_init_time=weather_init_time,
     )
     silent = primaries_without_readings(bundle=bundle, matrix=matrix)
     _guarded(
@@ -875,6 +907,7 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
         ),
         bundle=bundle,
         nwp_init_time=nwp_init_time,
+        weather_init_time=weather_init_time,
     )
 
     power_fcst_init_time = rows["power_fcst_init_time"][0]
@@ -900,7 +933,7 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
 
     return MaterializeResult(
         metadata={
-            "nwp_init_time": str(nwp_init_time),
+            "nwp_init_time": "none" if weather_init_time is None else str(weather_init_time),
             "power_fcst_init_time": str(power_fcst_init_time),
             "n_rows": rows.height,
             "n_time_series": rows["time_series_id"].n_unique(),

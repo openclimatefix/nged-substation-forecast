@@ -121,7 +121,11 @@ def _input_matrix(
 ) -> InputMatrix:
     """Return the input matrix, with the fixture's CAMS columns for a bundle trained on them."""
     matrix = build_input_matrix(
-        bundle=bundle, summary=summary, cleaned_power=power, nwp_init_time=day
+        bundle=bundle,
+        summary=summary,
+        cleaned_power=power,
+        nwp_init_time=day,
+        weather_init_time=day,
     )
     if bundle.b1.cams_columns_source != "arm drop":
         # Production has no CAMS columns; this bundle's fixtures hold real values, so feed them in.

@@ -269,10 +269,11 @@ shows slow drift in the upstream dataset before it becomes a warning.
 10:30 UTC. `ecmwf_ens` sends a `retrying_asset` warning to Sentry on its first failed attempt. If
 the run is still missing when the retries run out, about 4 hours later, `ecmwf_ens_job` fails and
 the failure reaches Sentry tagged `fault_category:run_failed`. The day's Primary substation forecast
-then writes nothing (see [The daily Primary substation
-forecast](#the-daily-primary-substation-forecast)). Chase Dynamical.org, then materialise the missed
-`ecmwf_ens` partition once the feed recovers, followed by the same day's
-`live_primary_substation_forecasts` partition (see [Backfilling a missed
+is then made from the freshest older run, or from average weather, and reports `day_run_missing`
+(see [The daily Primary substation forecast](#the-daily-primary-substation-forecast)). Chase
+Dynamical.org, then materialise the missed `ecmwf_ens` partition once the feed recovers. On the same
+day, the rerun sensor then reruns the forecast. For a past day, materialise that day's
+`live_primary_substation_forecasts` partition too (see [Backfilling a missed
 partition](#backfilling-a-missed-partition)).
 
 **Log the intervention.** Every entry above that needed a human is a data point for the [T1.1
@@ -356,7 +357,7 @@ duplicates a forecast.
 
 **The asset reads three inputs, and none of them comes from MLflow:**
 
-- the day's 00Z ENS run and the 13 daily runs before the day's run, from the `nwp` table that
+- the day's 00Z ENS run and the 14 daily runs before the day's run, from the `nwp` table that
   `ecmwf_ens` writes;
 - the Primaries' cleaned readings from the past 9 days, from the `cleaned_power_time_series` table,
   for the lags of one day and one week;
@@ -367,13 +368,16 @@ duplicates a forecast.
   capacities, and the recipe's constants. The Primaries and their capacities come from the bundle,
   not from the `TimeSeriesMetadata` table.
 
-**Read `n_rows` in the run's metadata first.** A run that wrote a forecast shows `n_rows` 10736 (671
-rows for each of the 16 Primaries) and `n_time_series` 16. `n_rows` 0 means the day's ENS run never
-arrived, or arrived with no rows in any of the Primaries' H3 cells, and the day has no forecast. The
-metadata of a run that wrote a forecast also names the bundle that made the forecast, in
-`model_release`, `research_commit`, and `refit_month`. The metadata lists any missing history run
-in `missing_history_runs` and any incomplete history run in `incomplete_history_runs`. A run with
-`n_rows` 0 carries only `nwp_init_time` and `n_rows`.
+**Read `nwp_init_time` in the run's metadata first.** A successful run writes 10736 rows (671 rows
+for each of the 16 Primaries), shown as `n_rows`, and `n_time_series` 16. `nwp_init_time` names the
+00Z ENS run the forecast's weather came from. On a normal day that run is the partition's own day.
+An earlier date means the day's run was missing, or had no rows after its 09:00 UTC native origin
+in the Primaries' H3 cells, and the forecast used the freshest usable older run. `none` means no
+run in the 15 runs read was usable, and the forecast was made from average weather. The rows'
+`nwp_init_time` column holds the same run, or null for average weather. The metadata also names
+the bundle that made the forecast, in `model_release`, `research_commit`, and `refit_month`, and
+lists any missing history run in `missing_history_runs` and any incomplete history run in
+`incomplete_history_runs`.
 
 **Three metadata fields show how much telemetry the lags had.** `day_lag_missing_fraction` and
 `week_lag_missing_fraction` are the shares of the forecast's input rows, across all the Primaries,
@@ -382,19 +386,35 @@ Primaries with no cleaned reading at all in the 7 days the lags read. The native
 on the partition's day: the 00Z ENS run's initialisation time plus 9 hours, which is when the neural
 network was trained to treat the run as available. The 7 days end 1 day before the native origin.
 
-**A run with `n_rows` 0 still shows as a green, materialised partition in the Dagster UI.** A
-backfill launched over the "missing" partitions therefore skips that day. To find the days whose run
-wrote `n_rows` 0, open the asset's partitions in the UI and read the `n_rows` of each
-materialisation, or filter the asset's materialisation events on `n_rows` 0. Then materialise those
-partitions by name.
+**A forecast made without the day's run shows as a green, materialised partition in the Dagster
+UI.** A backfill launched over the "missing" partitions therefore skips that day. To find the days
+forecast from an older run or from average weather, read the `nwp_init_time` of each
+materialisation, or the rows' `nwp_init_time` column. Then materialise those partitions by name
+once their `ecmwf_ens` partitions have landed.
+
+**The sensor `rerun_live_primary_substation_forecasts_on_the_day_run` reruns today's forecast once
+the day's ENS run lands late.** Every 10 minutes the sensor reads two records from Dagster's own
+event log, for today's partition only: the latest materialisation of
+`live_primary_substation_forecasts`, and the latest materialisation of `ecmwf_ens`. When the
+forecast's `nwp_init_time` is not the day's run and `ecmwf_ens` has materialised today's partition,
+the sensor requests one run of `live_primary_substation_forecasts_job` for today. The run key
+carries the `ecmwf_ens` record's storage id, so each `ecmwf_ens` materialisation triggers at most
+one rerun. A repaired download later the same day is a new materialisation and can trigger one
+more. A forecast run never materialises `ecmwf_ens`, so a rerun that again finds the day's run
+unusable does not loop. The rerun replaces only today's rows and sends a second check-in for the
+day. The sensor never reruns a past partition. A failed tick shows on the sensor's page in the
+Dagster UI, and the next tick tries again. The sensor starts stopped, and [Step 16 of the AWS
+runbook](aws.md#step-16-turn-on-the-schedules-and-verify-end-to-end) switches it on with the
+schedules.
 
 **A missed check-in means no forecast landed today.** On a successful run for today's partition, the
 asset sends a check-in to the Sentry cron monitor `live-primary-substation-forecasts`. Sentry raises
-the missed check-in at 17:00 UTC if no check-in has arrived. The causes include a dead daemon or
-box, a failed run, and a day whose ENS run never arrived. Look in the Dagster UI for the day's
-Dagster run of `live_primary_substation_forecasts`: no Dagster run at all points at the daemon or
-the box, and a Dagster run with `n_rows` 0 points at the NWP feed. Setting up the monitor is in
-[Setting up Sentry telemetry](sentry.md#the-daily-forecast-check-in).
+the missed check-in at 17:00 UTC if no check-in has arrived. A missing ENS run is not a cause,
+because the forecast is then made from an older run or from average weather and still checks in.
+The causes are a dead daemon or box, and a failed run. Look in the Dagster UI for the day's Dagster
+run of `live_primary_substation_forecasts`: no Dagster run at all points at the daemon or the box,
+and a failed run's traceback names the fault. Setting up the monitor is in [Setting up Sentry
+telemetry](sentry.md#the-daily-forecast-check-in).
 
 **Each degradation reaches Sentry tagged `degraded_asset:live_primary_substation_forecasts`, and its
 message names the ENS runs or the bundle involved.** Sentry groups the events by kind, so a fault
@@ -403,7 +423,7 @@ still be made:
 
 | Kind | What happened | What the asset did | What to do |
 |---|---|---|---|
-| `day_run_missing` | By the last retry, at about 16:00 UTC, the day's 00Z run was not in the `nwp` table, or had no rows in any of the Primaries' H3 cells | Wrote nothing and sent no check-in, so the day has no forecast | Recover the `ecmwf_ens` partition, then materialise the same day's `live_primary_substation_forecasts` partition |
+| `day_run_missing` | The day's 00Z run was not in the `nwp` table when the forecast ran, or had no rows after its 09:00 UTC native origin in the Primaries' H3 cells | Forecast at once from the freshest usable run of the 14 days before, whose date and age in missed runs the message names, with the input rows after that run's last lead taking the training mean. With no usable run, forecast from average weather, every weather input taking its training mean, and wrote a null `nwp_init_time`. Either way the forecast was written and checked in | Recover the `ecmwf_ens` partition. For today, the rerun sensor then reruns the forecast; for a past day, materialise that day's `live_primary_substation_forecasts` partition |
 | `history_runs_missing` | One or more of the 13 history runs is absent | Computed the thermal-lag and solar-gain columns from the history that remains, and took the lags' expected-weather rows from the next-freshest run | Materialise the missing `ecmwf_ens` partitions if Dynamical.org still serves them |
 | `history_run_incomplete` | One or more of the 13 history runs falls short in one of the ways `day_run_incomplete` lists; the message names each run and its faults, in one report per forecast | Computed the thermal-lag and solar-gain columns and the lags' expected-weather rows from the values present, with an input still missing taking its training mean; `incomplete_history_runs` in the run metadata lists the runs | As for `history_runs_missing` |
 | `day_run_incomplete` | The day's run has, in some but not all of the Primaries' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads (counted after lead 0 for radiation and precipitation, which are null at lead 0 in every run) | Forecast from the values present: a missing lead is interpolated from its neighbours, fewer members give the mean and spread of the members present, and an input still missing takes its training mean | Chase Dynamical.org, then re-materialise both partitions once the complete run is republished |
@@ -411,24 +431,24 @@ still be made:
 | `bundle_stale` | The day's run falls 2 or more months after the deployed bundle's refit month, or 1 month after the refit month and after the 7th of the month. The neural network's level offset is fitted at one point per month, called a knot, up to the refit month, so the forecast's valid times then sit past the last knot, where the offset is held at the last knot's value. The first 7 days of a month are exempt, because the month's refit trains on ECMWF's ERA5 reanalysis, which publishes about 5 days late | Forecast with the old bundle | [Install the current month's bundle](#installing-a-new-monthly-bundle) |
 | `primaries_without_readings` | One or more of the bundle's Primaries has no cleaned reading in the 7 days the lags read, which end 1 day before the native origin; the message names their time series | Forecast those Primaries with the day and week lags read as missing, so their forecasts carry no recent level | Check `power_data_is_fresh` and the NGED feed for those time series (see [Degraded input data](#degraded-input-data-nwp-feed-down-or-telemetry-stalled)) |
 
-**While the day's run is absent or has none of the Primaries' cells, the asset retries every 30
-minutes, 8 times.** The asset sends one `retrying_asset` warning, on the first failed attempt.
+**The asset never waits for the day's run.** Retrying the download is the job of `ecmwf_ens`, and
+the rerun sensor brings a late run into today's forecast.
 
-**A read or write that fails on a passing storage fault is retried within the same 8 retries.** The
+**A read or write that fails on a passing storage fault is retried every 30 minutes, 8 times.** The
 asset retries an `OSError` or a `deltalake` `DeltaError` from reading the `nwp` or
 `cleaned_power_time_series` table, and an `OSError` or a `CommitFailedError` from writing to
 `power_forecasts`. A `SchemaMismatchError`, a `DeltaProtocolError`, and every other error fail the
 run at once, because waiting does not change a table's structure or a bug. The run's one
-`retrying_asset` warning covers these retries too. On the last attempt, or for a run more than 36
-hours old, the error fails the run and reaches Sentry as `run_failed`. A retried write leaves the
-same rows as one write, because the write replaces the partition's `power_fcst_init_time` rows in
-one Delta commit. A retry after a failed write repeats the run's degradation reports, which Sentry
-adds to the same issues.
+`retrying_asset` warning is sent on the first failed attempt. On the last attempt, or for a run
+more than 36 hours old, the error fails the run and reaches Sentry as `run_failed`. A retried
+write leaves the same rows as one write, because the write replaces the partition's
+`power_fcst_init_time` rows in one Delta commit. A retry after a failed write repeats the run's
+degradation reports, which Sentry adds to the same issues.
 
-**A `degraded_asset` event that carries a real stack trace means that one of the asset's six
-warning reports raised.** The six reports check the bundle's age, the missing history runs, the
-incomplete history runs, the day's run, the Primaries without readings, and the expected-weather
-rows no run covers. Each report runs
+**A `degraded_asset` event that carries a real stack trace means that one of the asset's seven
+warning reports raised.** The seven reports check the missing day's run, the bundle's age, the
+missing history runs, the incomplete history runs, the day's run, the Primaries without readings,
+and the expected-weather rows no run covers. Each report runs
 under a catch-all, so the forecast still ran, and the stack trace shows the bug.
 
 **A single missing lag is not reported, but a Primary with no readings at all is.** When a Primary
@@ -524,14 +544,16 @@ the forecast recover differently:
   [Degraded input data](#degraded-input-data-nwp-feed-down-or-telemetry-stalled)).
 - **`live_primary_substation_forecasts`** has the same daily partitions as `ecmwf_ens`.
   Materialise a missed day's partition once that day's `ecmwf_ens` partition has landed, in the
-  same way. Select a partition whose earlier run wrote `n_rows` 0 by name, because the partition
-  counts as materialised (see [The daily Primary substation
+  same way. Select a partition whose earlier run was forecast from an older run or from average
+  weather by name, because the partition counts as materialised (see [The daily Primary substation
   forecast](#the-daily-primary-substation-forecast)).
 
 **A backfill of the forecast sends no Sentry check-in, and does not retry a run more than 36 hours
-old.** Only today's partition sends a check-in. A backfill whose 00Z run is more than 36 hours old,
-and is absent from the `nwp` table or has no rows in any of the Primaries' H3 cells, reports
-`day_run_missing` at once and writes nothing.
+old.** Only today's partition sends a check-in. A backfill whose own 00Z run is absent from the
+`nwp` table, or has no rows after its native origin in the Primaries' H3 cells, is forecast from
+the freshest usable run up to its own day, as the live run would have been, and reports
+`day_run_missing` the same way. A storage fault in a backfill more than 36 hours old fails the run
+at once.
 
 **A backfill of a day before the deployed bundle's refit time needs an earlier bundle.** The asset
 compares the partition's 12:00 UTC origin with the `refit_time_utc` field of the bundle's
@@ -554,7 +576,8 @@ mean to replace its forecast.
 
 **A backfilled forecast sees the same weather as the live run, and its lags can differ.** A
 backfill reads only the ENS runs initialised up to its own day's 00Z run, so its weather inputs are
-the inputs the live run had. The backfill's day and week lags read the cleaned power table as the
-table stands at the time of the backfill. By then the table holds readings that NGED delivered late.
+the inputs the live run had, unless a run that was missing on the day has landed since. The
+backfill's day and week lags read the cleaned power table as the table stands at the time of the
+backfill. By then the table holds readings that NGED delivered late.
 A Primary whose lag was missing at 12:00 UTC on the day can therefore have a lag in the backfill.
 The backfilled forecast can then differ from the forecast the live run made.

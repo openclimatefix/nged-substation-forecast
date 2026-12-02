@@ -18,6 +18,7 @@ from substation_demand_forecaster.features import (
     STEPS_PER_DAY,
     SUMMARY_STEPS,
     ExpectedRows,
+    InputMatrix,
     analysis_proxy,
     b1_columns,
     build_expected_rows,
@@ -291,15 +292,18 @@ def test_a_negative_mean_precipitation_is_clipped_to_zero(bundle: Bundle) -> Non
     assert rows.raw[row, WEATHER_VARIABLES.index("precipitation")] == 0.0
 
 
+_EMPTY_POWER: Final[pl.DataFrame] = pl.DataFrame(
+    schema={"time_series_id": pl.Int32, "time": pl.Datetime("us", "UTC"), "power": pl.Float32}
+)
+
+
 def test_a_primary_with_no_readings_keeps_its_lag_grid_indices(bundle: Bundle) -> None:
-    empty_power = pl.DataFrame(
-        schema={"time_series_id": pl.Int32, "time": pl.Datetime("us", "UTC"), "power": pl.Float32}
-    )
     matrix = build_input_matrix(
         bundle=bundle,
         summary=_summary(bundle, run_days_back=list(range(14))),
-        cleaned_power=empty_power,
+        cleaned_power=_EMPTY_POWER,
         nwp_init_time=_DAY,
+        weather_init_time=_DAY,
     )
     target = matrix.keys["target_grid_index"].to_numpy()
     origin = grid_index(_us(_DAY + PUBLICATION_DELAY))[0]
@@ -396,3 +400,92 @@ def test_the_analysis_proxy_leaves_a_missing_runs_window_empty() -> None:
     assert proxy.filter(missing_window).is_empty()
     # Each present run fills its own first day, 48 half-hours, and nothing more.
     assert proxy.height == 3 * STEPS_PER_DAY
+
+
+# --- the weather run ------------------------------------------------------------------------
+
+
+def _matrix(bundle: Bundle, *, summary: pl.DataFrame, weather_days_back: int | None) -> InputMatrix:
+    weather_init_time = (
+        None if weather_days_back is None else _DAY - timedelta(days=weather_days_back)
+    )
+    return build_input_matrix(
+        bundle=bundle,
+        summary=summary,
+        cleaned_power=_EMPTY_POWER,
+        nwp_init_time=_DAY,
+        weather_init_time=weather_init_time,
+    )
+
+
+def _column(name: str) -> int:
+    return STEP5_COLUMNS.index(name)
+
+
+def _valid_times(matrix: InputMatrix) -> np.ndarray:
+    return matrix.keys["valid_time"].dt.replace_time_zone(None).to_numpy()
+
+
+def test_an_older_weather_run_fills_the_weather_columns_up_to_its_last_valid_time(
+    bundle: Bundle,
+) -> None:
+    matrix = _matrix(
+        bundle, summary=_summary(bundle, run_days_back=list(range(1, 14))), weather_days_back=1
+    )
+    temperature = matrix.raw[:, _column("mean_temperature_2m")]
+    covered = _valid_times(matrix) <= np.datetime64(
+        (_DAY + timedelta(days=14)).replace(tzinfo=None)
+    )
+    assert covered.any()
+    assert not covered.all()
+    assert (temperature[covered] == 1.0).all()
+    assert np.isnan(temperature[~covered]).all()
+    assert (matrix.standardised[~covered, _column("mean_temperature_2m")] == 0.0).all()
+
+
+def test_an_older_weather_run_fills_the_b1_series_from_its_own_native_origin(
+    bundle: Bundle,
+) -> None:
+    # The run 2 days back is 10 C up to the day's native origin and 2 C after it.
+    summary = _summary(bundle, run_days_back=[2]).with_columns(
+        mean_temperature_2m=pl.when(pl.col("valid_time") <= _DAY + PUBLICATION_DELAY)
+        .then(10.0)
+        .otherwise(2.0)
+        .cast(pl.Float32)
+    )
+    matrix = _matrix(bundle, summary=summary, weather_days_back=2)
+    first_row = 0
+    # The 24-hour window ending at the first input row holds 47 half-hours at or before the day's
+    # native origin and one after it.
+    assert matrix.raw[first_row, _column("t_mean_24h")] == pytest.approx((47 * 10.0 + 2.0) / 48)
+
+
+def test_b1_columns_take_the_training_mean_past_the_weather_runs_last_valid_time(
+    bundle: Bundle,
+) -> None:
+    matrix = _matrix(bundle, summary=_summary(bundle, run_days_back=[2]), weather_days_back=2)
+    # The run 2 days back ends 360 hours after its initialisation: 00:00 UTC 13 days after the day.
+    uncovered = _valid_times(matrix) > np.datetime64(
+        (_DAY + timedelta(days=13)).replace(tzinfo=None)
+    )
+    assert uncovered.any()
+    b1 = [_column(name) for name in B1_COLUMNS]
+    assert (matrix.standardised[np.ix_(uncovered, b1)] == 0.0).all()
+
+
+def test_a_weather_run_14_days_old_fills_the_b1_series_from_the_window_start(
+    bundle: Bundle,
+) -> None:
+    matrix = _matrix(bundle, summary=_summary(bundle, run_days_back=[14]), weather_days_back=14)
+    assert matrix.raw[0, _column("t_mean_3h")] == 14.0
+
+
+def test_no_weather_run_gives_the_training_mean_in_every_weather_and_b1_column(
+    bundle: Bundle,
+) -> None:
+    matrix = _matrix(
+        bundle, summary=_summary(bundle, run_days_back=list(range(1, 14))), weather_days_back=None
+    )
+    columns = [_column(name) for name in (*SUMMARY_COLUMNS, *B1_COLUMNS)]
+    assert (matrix.standardised[:, columns] == 0.0).all()
+    assert np.isnan(matrix.raw[:, [_column(name) for name in B1_COLUMNS]]).all()
