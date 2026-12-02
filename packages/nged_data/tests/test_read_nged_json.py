@@ -300,3 +300,23 @@ def test_a_null_location_centre_fails_the_contract_not_the_h3_plugin():
 
     with pytest.raises(pt.exceptions.DataFrameValidationError, match="latitude"):
         _extract_time_series_metadata(pl.read_json(no_centre))
+
+
+def test_series_28_readings_before_the_sign_instant_are_negated() -> None:
+    """The parser repairs the wrong sign NGED stored for series 28 before 2026-11-25 08:30 UTC."""
+    df = pl.DataFrame(
+        {
+            "data": [
+                [
+                    {"endTime": "2026-11-25T08:00:00Z", "value": -91.5},
+                    {"endTime": "2026-11-25T08:30:00Z", "value": 89.4},
+                ]
+            ]
+        }
+    )
+
+    extracted = _extract_power_time_series(df, time_series_id=28)
+    other_series = _extract_power_time_series(df, time_series_id=29)
+
+    assert extracted.dataframe["power"].to_list() == pytest.approx([91.5, 89.4])
+    assert other_series.dataframe["power"].to_list() == pytest.approx([-91.5, 89.4])

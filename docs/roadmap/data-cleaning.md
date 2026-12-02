@@ -123,6 +123,24 @@ still carries the late timestamps. A republished file is indistinguishable from 
 when read on its own, so detecting the change needs
 [#804](https://github.com/openclimatefix/nged-substation-forecast/issues/804).
 
+## NGED stored one bulk supply point with the wrong sign, and the ingest repairs it
+
+**Every reading of series 28 (Bicker Fen 132kV, a bulk supply point) that NGED stamped before 08:30
+UTC on 25 November 2026 has the wrong sign, and the ingest negates those readings.** NGED confirmed
+the instant, and the stored values agree: the reading stamped 08:00 that day is -91.5 MW and the
+reading stamped 08:30 is +89.4 MW. `PowerTimeSeries.correct_wrong_signs` applies the repair in
+`nged_data.read_nged_json`, from the per-series instants in `POWER_SIGN_CORRECTED_BEFORE`.
+
+**The repair changes only series 28, the only series known to have the fault.** The repair is a
+table of series and instants rather than a rule, so another series with the same fault is one more
+entry.
+
+**A table that already holds the wrong-sign readings has to be rebuilt from NGED's bucket.** The
+ingest skips readings it has stored, so the repair changes only readings the ingest has not yet
+stored. NGED's files still carry the wrong sign, so a rebuild with the repair in place stores the
+corrected values. Rebuilding is the same maintenance route as for the timestamp repair above, and
+the `cleaned_power_time_series` table has to be rebuilt after the raw table.
+
 ## Detecting a ramp needs a reference series, not a threshold
 
 **A part-built solar farm under a clear sky produces exactly what a whole solar farm produces under

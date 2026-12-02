@@ -211,6 +211,8 @@ def _extract_power_time_series(df: pl.DataFrame, time_series_id: int) -> Extract
 
     time_series_df = time_series_df.with_columns(time_series_id=pl.lit(time_series_id))
     time_series_df = pt.DataFrame(time_series_df).set_model(PowerTimeSeries).drop().cast()
+    # After the cast, so that a non-numeric `value` fails the cast rather than the negation.
+    time_series_df = PowerTimeSeries.correct_wrong_signs(time_series_df)
     time_series_df = time_series_df.sort(by=PowerTimeSeries.columns_to_sort_by)
 
     time_series_df, n_dropped = PowerTimeSeries.drop_implausible_rows(time_series_df)
