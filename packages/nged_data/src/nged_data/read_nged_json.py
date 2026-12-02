@@ -135,9 +135,9 @@ def _extract_time_series_metadata(df: pl.DataFrame) -> pt.DataFrame[TimeSeriesMe
 
     The parser assumes every column other than `data` is metadata. A file in the old format is
     first converted by `_to_new_format`. NGED's `Location` object holds the series' geometry as
-    well-known text (a point or a polygon) and the centre of that geometry. The centre becomes both
-    `latitude`/`longitude` and `area_center_lat`/`area_center_lon`, because NGED's JSON holds one
-    centre and no separate latitude and longitude.
+    well-known text (a point or a polygon) and the centre of that geometry. The centre becomes
+    `latitude` and `longitude`, because NGED's JSON holds one centre and no separate latitude and
+    longitude.
 
     NGED's `Archived` flag has no `TimeSeriesMetadata` column. NGED uses the flag internally to
     decide whether to upload a series, and the flag is always false in uploaded files. The
@@ -158,7 +158,7 @@ def _extract_time_series_metadata(df: pl.DataFrame) -> pt.DataFrame[TimeSeriesMe
     # of a `polars_h3` error.
     metadata_df = metadata_df.with_columns(
         latitude=pl.col("latitude").cast(pl.Float64), longitude=pl.col("longitude").cast(pl.Float64)
-    ).with_columns(area_center_lat=pl.col("latitude"), area_center_lon=pl.col("longitude"))
+    )
 
     # Compute H3 index
     metadata_df = metadata_df.with_columns(

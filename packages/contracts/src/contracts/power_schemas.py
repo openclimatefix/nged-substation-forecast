@@ -358,8 +358,7 @@ class TimeSeriesMetadata(pt.Model):
         le=61,  # UK latitude range
         description=(
             "Latitude in decimal degrees of the centre of the bounding box of the series' location."
-            " This centre is NGED's `Location.CenterLat`. See the class docstring. `latitude` holds"
-            " the same value as `area_center_lat`."
+            " This centre is NGED's `Location.CenterLat`. See the class docstring."
         ),
     )
 
@@ -370,7 +369,6 @@ class TimeSeriesMetadata(pt.Model):
         description=(
             "Longitude in decimal degrees of the centre of the bounding box of the series'"
             " location. This centre is NGED's `Location.CenterLon`. See the class docstring."
-            " `longitude` holds the same value as `area_center_lon`."
         ),
     )
 
@@ -391,24 +389,6 @@ class TimeSeriesMetadata(pt.Model):
             "Well-known text (WKT) geometry of the series' location: a POINT, a POLYGON, or a"
             " MULTIPOLYGON. See the class docstring. Null for a single point in a file that NGED"
             " uploaded before 2026-12-01 18:23 UTC, because those files carry no WKT for a point."
-        ),
-    )
-
-    area_center_lat: float | None = pt.Field(
-        dtype=pl.Float32,
-        allow_missing=True,
-        description=(
-            "Centre latitude of the bounding box of the location's geometry. `area_center_lat`"
-            " holds the same value as `latitude`."
-        ),
-    )
-
-    area_center_lon: float | None = pt.Field(
-        dtype=pl.Float32,
-        allow_missing=True,
-        description=(
-            "Centre longitude of the bounding box of the location's geometry. `area_center_lon`"
-            " holds the same value as `longitude`."
         ),
     )
 

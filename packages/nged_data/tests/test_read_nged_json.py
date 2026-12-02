@@ -84,8 +84,6 @@ def test_nged_json_to_metadata_df_and_time_series_df(
     # precision; compare against the raw value with pytest.approx rather than the cast one.
     assert metadata_df["latitude"].item() == pytest.approx(expected_centre_lat)
     assert metadata_df["longitude"].item() == pytest.approx(expected_centre_lon)
-    assert metadata_df["area_center_lat"].item() == pytest.approx(expected_centre_lat)
-    assert metadata_df["area_center_lon"].item() == pytest.approx(expected_centre_lon)
 
 
 def test_a_point_location_gives_the_latitude_and_longitude():
