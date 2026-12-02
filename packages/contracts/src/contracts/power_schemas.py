@@ -271,8 +271,8 @@ Notes:
 
 - BESS: Battery energy storage system.
 - Disaggregated Demand: In the trial area, exclusively associated with "Primary" substations. All
-  "Primary" substations in the trial area have their TimeSeriesType set to "Disaggregated Demand".
-  Indicates that NGED have already removed metered generation connected to that primary.
+  "Primary" substations in the trial area have their `Type` in NGED's JSON set to "Disaggregated
+  Demand". Indicates that NGED have already removed metered generation connected to that primary.
 - PV: Photovoltaic (solar).
 - Raw Flow: Used for bulk supply point (BSP) and grid supply point (GSP) substations.
 """
@@ -282,6 +282,19 @@ class TimeSeriesMetadata(pt.Model):
     """One row per time series — a substation or a customer meter.
 
     Carries the series' name, location, H3 index, and substation type.
+
+    The location of a series is the area the series supplies where NGED has it, and otherwise the
+    substation's point. For a Primary substation the area is its supply area, and for a
+    generator it is the extent of the generation site. `area_wkt` holds that geometry, and
+    `latitude` and `longitude` hold its centre. NGED computes the centre with SQL Server's
+    `Location.EnvelopeCenter()`, which is the centre of the geometry's bounding box. For a polygon
+    the centre is only an approximation, and is not the polygon's centroid. For a single point the
+    centre is the point itself.
+
+    In NGED's JSON files in the old format, uploaded before 2026-12-01 18:23 UTC, a polygon's centre
+    is `Area.CenterLat` and `Area.CenterLon`. A single point has no `Area` centre, and the point is
+    in the top-level `Latitude` and `Longitude`. `nged_data.read_nged_json` explains why the bucket
+    holds both formats.
     """
 
     time_series_id: int = _get_time_series_id_dtype(unique=True)
@@ -344,8 +357,8 @@ class TimeSeriesMetadata(pt.Model):
         ge=49,
         le=61,  # UK latitude range
         description=(
-            "Latitude in decimal degrees. For customer time series, gives the location of the "
-            "substation, not the customer's site."
+            "Latitude in decimal degrees of the centre of the bounding box of the series' location."
+            " This centre is NGED's `Location.CenterLat`. See the class docstring."
         ),
     )
 
@@ -354,8 +367,8 @@ class TimeSeriesMetadata(pt.Model):
         ge=-9,
         le=2,  # UK longitude range
         description=(
-            "Longitude in decimal degrees. For customer time series, gives the location of the "
-            "substation, not the customer's site."
+            "Longitude in decimal degrees of the centre of the bounding box of the series'"
+            " location. This centre is NGED's `Location.CenterLon`. See the class docstring."
         ),
     )
 
@@ -371,30 +384,11 @@ class TimeSeriesMetadata(pt.Model):
     area_wkt: str | None = pt.Field(
         dtype=pl.String,
         allow_missing=True,
-        # Maps to the nested Area.WKT field in NGED's source JSON.
+        # Maps to the nested Location.WKT field in NGED's source JSON.
         description=(
-            "Well-known text (WKT) polygon for the asset’s area. In the trial, only Primary"
-            " substations have this. No customer site has a polygon yet. Where a customer site"
-            " does have a polygon, the polygon refers to the area covered by the generator"
-            " itself."
-        ),
-    )
-
-    area_center_lat: float | None = pt.Field(
-        dtype=pl.Float32,
-        allow_missing=True,
-        description=(
-            "Centroid latitude of the area polygon. For customer sites, the area, where present, "
-            "refers to the area covered by the generator itself."
-        ),
-    )
-
-    area_center_lon: float | None = pt.Field(
-        dtype=pl.Float32,
-        allow_missing=True,
-        description=(
-            "Centroid longitude of the area polygon. For customer sites, the area, where present, "
-            "refers to the area covered by the generator itself."
+            "Well-known text (WKT) geometry of the series' location: a POINT, a POLYGON, or a"
+            " MULTIPOLYGON. See the class docstring. Null for a single point in a file that NGED"
+            " uploaded before 2026-12-01 18:23 UTC, because those files carry no WKT for a point."
         ),
     )
 

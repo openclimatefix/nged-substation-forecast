@@ -411,7 +411,7 @@ def test_the_newest_data_less_file_of_a_series_sets_its_metadata(
     """Series 10 has an older file with readings and a newer data-less file that carries NGED's
     note. The data-less file adds no rows, but its metadata must win."""
     small_file = json.loads((_NGED_JSON_DIR / "TimeSeries_33_no_data.json").read_text())
-    small_file.update(TimeSeriesID=10, Information="Invented fault note.")
+    small_file.update(ID=10, Notes="Invented fault note.")
     small_file_key = (
         "timeseries/1774555200000_1774576800000"
         "/TimeSeries_10_20260326T140000Z_20260326T200000Z.json"
@@ -614,8 +614,8 @@ def _window_file(
     end = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(hours=end_hours)
     fmt = "%Y-%m-%d %H:%M:%S%z"
     file_contents.update(
-        TimeSeriesID=time_series_id,
-        Information=information,
+        ID=time_series_id,
+        Notes=information,
         data=[
             {
                 "value": value,
@@ -630,7 +630,7 @@ def _window_file(
 
 def _data_less_file(time_series_id: int, information: str | None) -> bytes:
     file_contents = json.loads((_NGED_JSON_DIR / "TimeSeries_33_no_data.json").read_text())
-    file_contents.update(TimeSeriesID=time_series_id, Information=information)
+    file_contents.update(ID=time_series_id, Notes=information)
     return json.dumps(file_contents).encode()
 
 

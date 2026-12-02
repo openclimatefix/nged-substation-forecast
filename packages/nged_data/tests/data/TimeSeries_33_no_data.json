@@ -1,21 +1,19 @@
 {
-  "Area": {
-    "WKT": null,
-    "SRID": null,
-    "IsValid": false,
-    "CenterLat": null,
-    "CenterLon": null,
-    "GeometryType": null
-  },
+  "ID": 33,
+  "Name": "Test Generation 33",
+  "Type": "Other (Generation)",
+  "Notes": null,
   "Units": "MW",
-  "Latitude": 52.9,
-  "Longitude": -0.01,
-  "Information": null,
+  "Archived": false,
+  "Location": {
+    "WKT": "POINT (-0.01 52.9)",
+    "SRID": 4326,
+    "GeometryType": "Point",
+    "CenterLat": 52.9,
+    "CenterLon": -0.01
+  },
   "LicenceArea": "EMids",
-  "TimeSeriesID": 33,
   "SubstationType": "HV Customer",
-  "TimeSeriesName": "Test Generation 33",
-  "TimeSeriesType": "Other (Generation)",
   "SubstationNumber": 900033,
   "data": []
 }
