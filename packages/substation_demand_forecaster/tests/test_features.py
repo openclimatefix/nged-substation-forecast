@@ -500,29 +500,68 @@ def test_a_primary_missing_from_the_weather_run_gets_the_training_mean_in_every_
     assert np.isfinite(matrix.raw[np.ix_(~missing & covered, b1)]).all()
 
 
-def test_a_null_temperature_tail_masks_only_that_primarys_temperature_columns(
-    bundle: Bundle,
+_B1_CAMS: Final[list[int]] = [
+    STEP5_COLUMNS.index(name) for name in ("cams_prev_day_mean", "cams_prev_day_csi")
+]
+
+
+@pytest.mark.parametrize(
+    ("variable", "masked", "kept"),
+    [
+        ("mean_temperature_2m", _B1_TEMPERATURE, [*_B1_SHORTWAVE, _column("csi_change_3h")]),
+        ("mean_shortwave", [*_B1_SHORTWAVE, _column("csi_change_3h")], _B1_TEMPERATURE),
+    ],
+    ids=["temperature", "shortwave"],
+)
+def test_a_null_tail_masks_only_that_primarys_columns_from_that_variable_and_cams(
+    bundle: Bundle, variable: str, masked: list[int], kept: list[int]
 ) -> None:
     end = _DAY + timedelta(days=5)
     summary = _summary(bundle, run_days_back=[2]).with_columns(
-        mean_temperature_2m=pl.when(
-            (pl.col("time_series_id") == 101) & (pl.col("valid_time") > end)
-        )
+        pl.when((pl.col("time_series_id") == 101) & (pl.col("valid_time") > end))
         .then(None)
-        .otherwise(pl.col("mean_temperature_2m"))
+        .otherwise(pl.col(variable))
+        .alias(variable)
     )
     matrix = _matrix(bundle, summary=summary, weather_days_back=2)
     valid = _valid_times(matrix)
     primary_101 = (matrix.keys["time_series_id"] == 101).to_numpy()
-    after = primary_101 & (valid > np.datetime64(end.replace(tzinfo=None)))
-    at_end = primary_101 & (valid == np.datetime64(end.replace(tzinfo=None)))
-    assert (matrix.standardised[np.ix_(after, _B1_TEMPERATURE)] == 0.0).all()
-    assert np.isfinite(matrix.raw[np.ix_(at_end, _B1_TEMPERATURE)]).all()
     covered = valid <= np.datetime64((_DAY + timedelta(days=13)).replace(tzinfo=None))
-    assert np.isfinite(matrix.raw[np.ix_(after & covered, _B1_SHORTWAVE)]).all()
-    # The other Primary keeps its temperature columns.
-    other = ~primary_101 & (valid > np.datetime64(end.replace(tzinfo=None))) & covered
-    assert np.isfinite(matrix.raw[np.ix_(other, _B1_TEMPERATURE)]).all()
+    after = primary_101 & covered & (valid > np.datetime64(end.replace(tzinfo=None)))
+    at_end = primary_101 & (valid == np.datetime64(end.replace(tzinfo=None)))
+    assert after.any()
+    assert np.isnan(matrix.raw[np.ix_(after, [*masked, *_B1_CAMS])]).all()
+    assert np.isfinite(matrix.raw[np.ix_(after, kept)]).all()
+    assert np.isfinite(matrix.raw[np.ix_(at_end, masked)]).all()
+    # The other Primary keeps every B1 column.
+    other = ~primary_101 & covered
+    b1 = [_column(name) for name in B1_COLUMNS]
+    assert np.isfinite(matrix.raw[np.ix_(other, b1)]).all()
+
+
+@pytest.mark.parametrize(
+    ("warm_run_days_back", "warm_lead", "half_hours_since_warm"),
+    [
+        # The weather run's first value, at its native origin plus 30 minutes.
+        (2, PUBLICATION_DELAY + timedelta(minutes=30), 49),
+        # The history's last value, the run before's lead at the weather run's native origin.
+        (3, PUBLICATION_DELAY + timedelta(days=1), 50),
+    ],
+    ids=["weather_run_first_value", "history_last_value"],
+)
+def test_the_b1_series_joins_the_history_and_the_weather_run_at_its_native_origin(
+    bundle: Bundle, warm_run_days_back: int, warm_lead: timedelta, half_hours_since_warm: int
+) -> None:
+    # Every run is -10 C but one warm half-hour, which resets the cold-snap count. The count on the
+    # first input row then dates the warm half-hour, which is lost if the join is one step off.
+    warm = (pl.col("nwp_init_time") == _DAY - timedelta(days=warm_run_days_back)) & (
+        pl.col("valid_time") == pl.col("nwp_init_time") + warm_lead
+    )
+    summary = _summary(bundle, run_days_back=list(range(2, 14))).with_columns(
+        mean_temperature_2m=pl.when(warm).then(1000.0).otherwise(-10.0).cast(pl.Float32)
+    )
+    matrix = _matrix(bundle, summary=summary, weather_days_back=2)
+    assert matrix.raw[0, _column("t_cold_snap_days")] == pytest.approx(half_hours_since_warm / 48)
 
 
 def test_a_weather_run_absent_from_the_summary_raises(bundle: Bundle) -> None:

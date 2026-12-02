@@ -958,7 +958,7 @@ The cut-it-down review of the implementation raised 22 findings: 17 were accepte
 
 ### Correctness review of the diff
 
-The correctness review of the implementation raised 13 findings: 7 were accepted and 6 rejected.
+The correctness review of the implementation raised 12 findings: 6 were accepted and 6 rejected.
 The reviewer upheld all five rejections of the simplicity review.
 
 - **Accepted:**
@@ -981,3 +981,24 @@ The reviewer upheld all five rejections of the simplicity review.
       and a bug there is our own bug, which should raise;
     - no test that a raising `_report_day_run_missing` still writes, because `_guarded` already
       has its own tests.
+
+### Mutation testing of the diff
+
+The mutation-testing review made 54 mutations: 46 were killed and 8 survived. Five survivors were
+real gaps, and two new tests in `test_features.py` now kill all five:
+
+- narrowing `_B1_FROM_TEMPERATURE` to the `t_mean` columns, dropping `csi_` from
+  `_B1_FROM_SHORTWAVE`, and masking the CAMS columns past both variables rather than either (three
+  mutants), killed by a null-tail test parametrised over temperature and shortwave that asserts
+  NaN, not a standardised 0, in the masked and CAMS columns;
+- starting the weather run's part of the B1 series one step early or one step late (two mutants),
+  killed by a test that puts one warm half-hour on either side of the join and reads the
+  cold-snap count on the first input row.
+
+The null-tail test replaces the temperature-only tail test, which it covers. The other three
+survivors are equivalent mutants:
+
+- the history filter `<` written as `<=`, because the weather run's own values are overwritten by
+  the forecast from its native origin onwards;
+- dropping `finite[:, :, :start] = False`, because `start` is never later than `at[0]`;
+- the no-finite default of -1 written as 0, because every position in `at` is at least 1.
