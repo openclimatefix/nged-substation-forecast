@@ -112,7 +112,8 @@ def clean_nged_power_data(context: AssetExecutionContext, config: CleanNgedPower
     ``drop_reason`` column that is null for a row that passed and otherwise names the rule that
     flagged it. The raw table is never modified. Training, CV prediction, eligibility, effective
     capacity, ``metrics``, and the dashboards read only the unflagged rows of the cleaned table.
-    Only the ingest and its ``power_data_is_fresh`` check read the raw table.
+    Only the ingest and two of its checks, ``power_data_is_fresh`` and
+    ``power_sign_repair_matches_expected_readings``, read the raw table's readings.
 
     Runs hourly in ``power_time_series_and_metadata_job``, straight after the ingest. NGED
     delivers about every 6 hours, so most runs skip. The asset compares four values with what the

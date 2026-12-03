@@ -12,6 +12,7 @@ from nged_substation_forecast.defs import (
     jobs,
     primary_substation_forecast_assets,
     schedules,
+    sign_repair_check,
 )
 
 all_assets = load_assets_from_modules(
@@ -28,6 +29,7 @@ defs = Definitions(
     asset_checks=[
         checks.power_data_is_fresh,
         checks.cleaned_power_keeps_up_with_raw,
+        sign_repair_check.power_sign_repair_matches_expected_readings,
     ],
     jobs=[jobs.register_experiment_job],
     schedules=[

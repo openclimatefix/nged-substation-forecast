@@ -6,7 +6,7 @@ emits, and the ``EffectiveCapacity`` estimate the metrics pipeline divides the m
 error by, to express that error as a fraction of the series' capacity.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, ClassVar, Final, NamedTuple, Self
 
@@ -52,6 +52,30 @@ no equivalent.
 """
 
 
+POWER_SIGN_CORRECTED_BEFORE: Final[Mapping[int, datetime]] = {
+    28: datetime(2026, 11, 25, 8, 30, tzinfo=UTC),
+}
+"""Per `time_series_id`, the sign-change time before which NGED's power values have the wrong sign.
+
+A series' sign-change time is the `endTime` of the first reading NGED stored with the correct sign.
+The ingest negates every reading of the series stamped before its sign-change time.
+
+Series 28 is a grid supply point (Bicker Fen 132kV). NGED confirmed that the series has the correct
+sign from 08:30 UTC on 25 November 2026, the reading whose `endTime` in NGED's JSON is
+`2026-11-25 08:30:00 UTC`, and that every earlier value has the wrong sign. The sign-change time
+comes from NGED's report, and the stored values agree with it: they change sign between the readings
+with `endTime` 08:00 and 08:30 that day. NGED produced the readings before the sign-change time with
+one query and the readings from the sign-change time onwards with a new query, which fixed the sign.
+NGED's archive still carries the wrong sign: the earlier readings have not been republished. Should
+NGED republish them with the correct sign, the entry for series 28 has to be removed before the next
+rebuild, or our ingest will negate readings NGED has already corrected.
+
+The Dagster check ``power_sign_repair_matches_expected_readings`` warns when series 28's stored
+readings around its sign-change time differ from a hard-coded copy of the correctly signed readings.
+The check covers series 28 only, so a new entry needs its own expected readings in that check.
+"""
+
+
 class PowerTimeSeries(pt.Model):
     """Half-hourly power observations (MW or MVA), one row per (time_series_id, time)."""
 
@@ -84,7 +108,9 @@ class PowerTimeSeries(pt.Model):
             " a direction, so it applies only where `units` is `MW`. A series metered in `MVA`"
             " reports the magnitude of the flow and cannot see direction, so reverse power flow"
             " appears as a rise rather than as a change of sign. A negative value is then a fault"
-            " between the meter and us rather than an export. See the Sign convention section in"
+            " between the meter and us rather than an export. Where `POWER_SIGN_CORRECTED_BEFORE`"
+            " lists a series, each value of that series stamped before the listed instant is NGED's"
+            " value negated by `correct_wrong_signs`. See the Sign convention section in"
             " this package's README.md, also published at"
             " https://openclimatefix.github.io/nged-substation-forecast/roadmap/forecast-building-blocks/#sign-convention."
         ),
@@ -166,6 +192,38 @@ class PowerTimeSeries(pt.Model):
             time=pl.when(pl.col("time") < POWER_TIMESTAMPS_CORRECTED_BEFORE)
             .then(pl.col("time").dt.offset_by("-30m"))
             .otherwise(pl.col("time"))
+        )
+
+    @classmethod
+    def correct_wrong_signs(cls, dataframe: pl.DataFrame) -> pl.DataFrame:
+        """Negate `power` for readings stamped before their series' `POWER_SIGN_CORRECTED_BEFORE`.
+
+        Repairing at ingestion is what lets `power` carry the same sign convention for every row of
+        a series, so no consumer has to know which side of the instant a row was stamped on. Call
+        this after ``correct_late_timestamps``, so that the comparison uses the stored `time`. The
+        two repairs do not interact in practice, because the sign instant falls eight months after
+        the timestamp fault ended.
+
+        Args:
+            dataframe: A frame with `time_series_id`, `time` (cast to ``UTC_DATETIME_DTYPE``) and
+                `power` columns; need not yet be validated.
+
+        Returns:
+            `dataframe` with `power` negated for the readings that need it, and every other column
+            untouched.
+        """
+        # `wrong_sign` is a Polars expression that evaluates to a boolean mask, one value per row:
+        # true where the row belongs to a series in `POWER_SIGN_CORRECTED_BEFORE` and its `time` is
+        # before that series' instant. The loop ORs one condition per listed series onto a mask that
+        # starts all false, so a series not in the mapping is never negated.
+        wrong_sign = pl.lit(False)
+        for time_series_id, corrected_before in POWER_SIGN_CORRECTED_BEFORE.items():
+            wrong_sign = wrong_sign | (
+                (pl.col("time_series_id") == time_series_id) & (pl.col("time") < corrected_before)
+            )
+        # Negate `power` where the mask is true. Every other column, and every other row, is kept.
+        return dataframe.with_columns(
+            power=pl.when(wrong_sign).then(-pl.col("power")).otherwise(pl.col("power"))
         )
 
     @classmethod
@@ -271,8 +329,8 @@ Notes:
 
 - BESS: Battery energy storage system.
 - Disaggregated Demand: In the trial area, exclusively associated with "Primary" substations. All
-  "Primary" substations in the trial area have their TimeSeriesType set to "Disaggregated Demand".
-  Indicates that NGED have already removed metered generation connected to that primary.
+  "Primary" substations in the trial area have their `Type` in NGED's JSON set to "Disaggregated
+  Demand". Indicates that NGED have already removed metered generation connected to that primary.
 - PV: Photovoltaic (solar).
 - Raw Flow: Used for bulk supply point (BSP) and grid supply point (GSP) substations.
 """
@@ -282,6 +340,19 @@ class TimeSeriesMetadata(pt.Model):
     """One row per time series — a substation or a customer meter.
 
     Carries the series' name, location, H3 index, and substation type.
+
+    The location of a series is the area the series supplies where NGED has it, and otherwise the
+    substation's point. For a Primary substation the area is its supply area, and for a
+    generator it is the extent of the generation site. `area_wkt` holds that geometry, and
+    `latitude` and `longitude` hold its centre. NGED computes the centre with SQL Server's
+    `Location.EnvelopeCenter()`, which is the centre of the geometry's bounding box. For a polygon
+    the centre is only an approximation, and is not the polygon's centroid. For a single point the
+    centre is the point itself.
+
+    In NGED's JSON files in the old format, uploaded before 2026-12-01 18:23 UTC, a polygon's centre
+    is `Area.CenterLat` and `Area.CenterLon`. A single point has no `Area` centre, and the point is
+    in the top-level `Latitude` and `Longitude`. `nged_data.read_nged_json` explains why the bucket
+    holds both formats.
     """
 
     time_series_id: int = _get_time_series_id_dtype(unique=True)
@@ -344,8 +415,8 @@ class TimeSeriesMetadata(pt.Model):
         ge=49,
         le=61,  # UK latitude range
         description=(
-            "Latitude in decimal degrees. For customer time series, gives the location of the "
-            "substation, not the customer's site."
+            "Latitude in decimal degrees of the centre of the bounding box of the series' location."
+            " This centre is NGED's `Location.CenterLat`. See the class docstring."
         ),
     )
 
@@ -354,8 +425,8 @@ class TimeSeriesMetadata(pt.Model):
         ge=-9,
         le=2,  # UK longitude range
         description=(
-            "Longitude in decimal degrees. For customer time series, gives the location of the "
-            "substation, not the customer's site."
+            "Longitude in decimal degrees of the centre of the bounding box of the series'"
+            " location. This centre is NGED's `Location.CenterLon`. See the class docstring."
         ),
     )
 
@@ -371,30 +442,11 @@ class TimeSeriesMetadata(pt.Model):
     area_wkt: str | None = pt.Field(
         dtype=pl.String,
         allow_missing=True,
-        # Maps to the nested Area.WKT field in NGED's source JSON.
+        # Maps to the nested Location.WKT field in NGED's source JSON.
         description=(
-            "Well-known text (WKT) polygon for the asset’s area. In the trial, only Primary"
-            " substations have this. No customer site has a polygon yet. Where a customer site"
-            " does have a polygon, the polygon refers to the area covered by the generator"
-            " itself."
-        ),
-    )
-
-    area_center_lat: float | None = pt.Field(
-        dtype=pl.Float32,
-        allow_missing=True,
-        description=(
-            "Centroid latitude of the area polygon. For customer sites, the area, where present, "
-            "refers to the area covered by the generator itself."
-        ),
-    )
-
-    area_center_lon: float | None = pt.Field(
-        dtype=pl.Float32,
-        allow_missing=True,
-        description=(
-            "Centroid longitude of the area polygon. For customer sites, the area, where present, "
-            "refers to the area covered by the generator itself."
+            "Well-known text (WKT) geometry of the series' location: a POINT, a POLYGON, or a"
+            " MULTIPOLYGON. See the class docstring. Null for a single point in a file that NGED"
+            " uploaded before 2026-12-01 18:23 UTC, because those files carry no WKT for a point."
         ),
     )
 

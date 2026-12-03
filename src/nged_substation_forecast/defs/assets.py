@@ -145,7 +145,7 @@ def power_time_series_and_metadata(context: AssetExecutionContext) -> None:
     external S3 bucket once, appends the new readings to the local ``PowerTimeSeries`` Delta table,
     and upserts the latest substation metadata parquet. The metadata of a series comes from its
     newest file, including a series that has stopped reporting, so the metadata parquet holds
-    NGED's current ``Information`` note for it. Nothing cleans this data further:
+    the text of NGED's current ``Notes`` field for it. Nothing cleans this data further:
     ``eligible_time_series``, ``effective_capacity``, ``trained_cv_model``, and
     ``cv_power_forecasts`` in ``defs/cv_assets.py`` all read the Delta table this asset writes
     directly.
@@ -157,6 +157,15 @@ def power_time_series_and_metadata(context: AssetExecutionContext) -> None:
     reading. The late readings have not been republished with corrected timestamps. Should NGED ever
     republish them, ``correct_late_timestamps`` must be removed before the next rebuild, or the
     ingest will move readings NGED has already realigned, putting them 30 minutes early.
+
+    The stored power values are not always NGED's own either. NGED's feed carried the wrong sign for
+    series 28 until its sign-change time, 08:30 UTC on 25 November 2026, the ``endTime`` of the
+    first reading NGED stored with the correct sign (``POWER_SIGN_CORRECTED_BEFORE`` lists it). The
+    ingest negates every series 28 reading stamped before that time. Should NGED republish those
+    readings with the correct sign, the entry for series 28 must be removed before the next
+    rebuild, or the ingest will negate readings NGED has already corrected. The
+    ``power_sign_repair_matches_expected_readings`` check warns when series 28's stored readings
+    around its sign-change time differ from the correctly signed readings.
 
     WHAT IS DOWNLOADED. The downloaded-files list (``list_of_downloaded_files.parquet``, beside the
     metadata parquet) holds the path and ``LastModified`` of every file in the bucket listing that
@@ -252,7 +261,7 @@ def power_time_series_and_metadata(context: AssetExecutionContext) -> None:
     # A series' metadata comes only from its newest file in the whole listing, and only on a run
     # that selected that file. A late or back-filled file has an old `end_time`.
     # `upsert_metadata` replaces a series wholesale, so without this filter the old file's metadata
-    # would overwrite the series' current `Information` note. The newest file of a series may have
+    # would overwrite the series' current `Notes` field. The newest file of a series may have
     # been downloaded in an earlier hour, so it is found in the whole listing, not the selection.
     newest_file_of_each_series = (
         list_of_all_json_files.sort("end_time", "path").group_by("time_series_id").last()
