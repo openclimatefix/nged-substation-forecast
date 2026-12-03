@@ -264,12 +264,16 @@ configured — so laptops and CI stay silent by default.
   it to raise, the check's catch-all would swallow it and discard the whole freshness evaluation
   with it — every late series, in the very hour they went late.
 
-- **Check warnings.** When the `power_sign_continuous_at_repair_instants` asset check finds a
-  series whose stored power changes sign at its repair instant, `report_check_warning` sends the
-  check's description to Sentry as a `warning`-level event, tagged `asset_check` with the check's
-  name and fingerprinted per environment, so the hourly re-reports of one fault collapse into one
-  issue. `report_check_warning` never raises, for the reasons the freshness bullet above gives for
-  `report_power_freshness`.
+- **Check warnings.** NGED stored series 28 with the wrong sign before 08:30 UTC on 25 November
+  2026, the `endTime` of the first reading NGED stored with the correct sign, and our ingest
+  negates the earlier readings ([NGED stored one grid supply point with the wrong
+  sign](../roadmap/data-cleaning.md#nged-stored-one-grid-supply-point-with-the-wrong-sign-and-our-ingest-repairs-it)).
+  When the `power_sign_repair_matches_expected_readings` asset check finds that series 28's stored
+  readings around that time differ from the correctly signed readings, `report_check_warning`
+  sends the check's description to Sentry as a `warning`-level event. The event is tagged
+  `asset_check` with the check's name and fingerprinted per environment, so the hourly re-reports
+  of one fault collapse into one issue. `report_check_warning` never raises, for the reasons the
+  freshness bullet above gives for `report_power_freshness`.
 
 Freshness is a *two-way* state (stale ↔ recovered) modelled with a *one-way* primitive: a warning
 event has no "resolved" counterpart. So **recovery is signalled by the events stopping** — the

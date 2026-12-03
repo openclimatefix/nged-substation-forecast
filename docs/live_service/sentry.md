@@ -134,12 +134,11 @@ Dagster on your laptop does **not** forward everything to Sentry:
   fingerprinted per environment, so your `<name>-laptop` staleness forms its own Sentry issue,
   separate from production's. Resolve or ignore that Sentry issue as you like.
 - **The sign-repair warning *is* sent — if your local raw power table was stored before the
-  repair.** Whenever the `power_sign_continuous_at_repair_instants` asset check runs and finds a
-  series listed in `POWER_SIGN_CORRECTED_BEFORE` whose stored power changes sign at its repair
-  instant, it forwards a `warning`-level event to Sentry. A laptop with a DSN whose raw power table
-  was stored before the repair existed therefore sends that warning at every run, until the raw
-  power table is rebuilt. The event is fingerprinted per environment, so it forms its own Sentry
-  issue, separate from production's.
+  repair.** The `power_sign_repair_matches_expected_readings` asset check sends a `warning`-level
+  event at every run until the raw power table is rebuilt, as [Operating the live
+  service](operations.md#degraded-input-data-nwp-feed-down-or-telemetry-stalled) explains under
+  "Reading the sign-repair check". The event is fingerprinted per
+  environment, so it forms its own Sentry issue, separate from production's.
 
 The failure hook's scope is the same in production. The [design
 page](../architecture/production-deployment.md#send-telemetry-to-sentry) explains why the failure

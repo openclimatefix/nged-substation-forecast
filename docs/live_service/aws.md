@@ -1185,7 +1185,7 @@ daemons with green heartbeats.
    `s3://nged-forecast-internal/data/NWP/…`. From then on each ingest asset is kept fresh by its own
    schedule.
 3. **Check the asset checks**: in the UI's Checks view, `power_data_is_fresh`,
-   `cleaned_power_keeps_up_with_raw`, `power_sign_continuous_at_repair_instants`, and the three
+   `cleaned_power_keeps_up_with_raw`, `power_sign_repair_matches_expected_readings`, and the three
    `ecmwf_ens` checks should be green or carry a warning that [Operating the live
    service](operations.md#degraded-input-data-nwp-feed-down-or-telemetry-stalled) explains.
 4. **Reboot test**: `sudo reboot` on the box. Docker's systemd unit plus `restart: always` must

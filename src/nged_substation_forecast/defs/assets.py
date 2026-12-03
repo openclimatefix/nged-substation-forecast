@@ -160,13 +160,13 @@ def power_time_series_and_metadata(context: AssetExecutionContext) -> None:
     ingest will move readings NGED has already realigned, putting them 30 minutes early.
 
     The stored power values are not always NGED's own either. NGED's feed carried the wrong sign for
-    series 28 until the instant that ``POWER_SIGN_CORRECTED_BEFORE`` lists for that series (08:30
-    UTC on 25 November 2026), so the ingest negates every series 28 reading stamped before that
-    instant. Should NGED republish those readings with the correct sign, the entry for series 28
-    must be removed before the next rebuild, or the ingest will negate readings NGED has already
-    corrected. The ``power_sign_continuous_at_repair_instants`` check warns when series 28's stored
-    power changes sign at that instant, as it does both in a table stored before the repair existed
-    and in readings negated a second time.
+    series 28 until its sign-change time, 08:30 UTC on 25 November 2026, the ``endTime`` of the
+    first reading NGED stored with the correct sign (``POWER_SIGN_CORRECTED_BEFORE`` lists it). The
+    ingest negates every series 28 reading stamped before that time. Should NGED republish those
+    readings with the correct sign, the entry for series 28 must be removed before the next
+    rebuild, or the ingest will negate readings NGED has already corrected. The
+    ``power_sign_repair_matches_expected_readings`` check warns when series 28's stored readings
+    around its sign-change time differ from the correctly signed readings.
 
     WHAT IS DOWNLOADED. The downloaded-files list (``list_of_downloaded_files.parquet``, beside the
     metadata parquet) holds the path and ``LastModified`` of every file in the bucket listing that
