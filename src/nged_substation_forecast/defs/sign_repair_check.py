@@ -1,11 +1,12 @@
 """The temporary Dagster asset check on series 28's sign repair.
 
-``power_sign_repair_matches_expected_readings`` warns when series 28's raw stored power around its
-sign-change time differs from a hard-coded table of the correctly signed readings. NGED's files
-hold series 28's readings with the wrong sign before 08:30 UTC on 25 November 2026, and the ingest
-negates those readings, as the series 28 entry in ``POWER_SIGN_CORRECTED_BEFORE`` (in
-``contracts.power_schemas``) records. The check covers series 28 only, and only the 8 readings
-from 06:30 to 10:00 UTC that day.
+NGED's files hold every reading of series 28 stamped before 08:30 UTC on 25 November 2026 with the
+wrong sign. We call 08:30 series 28's sign-change time: it is the ``endTime`` of the first reading
+NGED published with the correct sign. ``power_sign_repair_matches_expected_readings`` warns when
+series 28's raw stored power around that time differs from a hard-coded table of the correctly
+signed readings. The ingest negates the readings stamped before the sign-change time, as the
+series 28 entry in ``POWER_SIGN_CORRECTED_BEFORE`` (in ``contracts.power_schemas``) records. The
+check covers series 28 only, and only the 8 readings from 06:30 to 10:00 UTC that day.
 
 The check lives in its own module because it is temporary. The check guards one repair to NGED's
 old files, so the check has a job only while the ingest still reads files that carry the wrong
@@ -45,7 +46,8 @@ Deleting the check means deleting all of the following:
       and the paragraph after them;
     - ``docs/live_service/sentry.md``: the bullet "The sign-repair warning *is* sent";
     - ``docs/architecture/production-deployment.md``: the bullet "Check warnings" under "Send
-      telemetry to Sentry";
+      telemetry to Sentry", and the count "the three standalone ``@asset_check``s" in that
+      section, which drops to two;
     - ``docs/roadmap/data-cleaning.md``: the whole section "NGED stored one grid supply point
       with the wrong sign, and our ingest repairs it";
     - ``docs/design-philosophy/inherent-stability.md``: the series 28 row of the degradation
@@ -55,8 +57,23 @@ Deleting the check means deleting all of the following:
     - the docstrings that name the check: ``power_time_series_and_metadata`` in
       ``src/nged_substation_forecast/defs/assets.py``, ``clean_nged_power_data`` in
       ``src/nged_substation_forecast/defs/cleaning_assets.py``, the module docstring of
-      ``src/nged_substation_forecast/_sentry.py``, and the module docstring of
-      ``packages/contracts/src/contracts/power_schemas.py``.
+      ``src/nged_substation_forecast/_sentry.py``, and the docstring of
+      ``POWER_SIGN_CORRECTED_BEFORE`` in ``packages/contracts/src/contracts/power_schemas.py``.
+
+If ``report_check_warning`` is deleted too, also remove or recount every place that describes it:
+
+- ``src/nged_substation_forecast/_sentry.py``: the ``report_check_warning`` sentence in the module
+  docstring, the "six explicit senders" in ``init_sentry``'s docstring (back to five), and the
+  "other five senders" in ``FAULT_CATEGORY_TAG``'s docstring (back to four);
+- ``docs/architecture/production-deployment.md``, under "Send telemetry to Sentry": the "Stored
+  data is wrong" table row, the ``report_check_warning`` half of the sentence on which warning
+  events carry an exception, the "six senders" sentence and its ``report_check_warning`` clause,
+  and "Three independent Sentry mechanisms" (back to two);
+- ``docs/live_service/sentry.md``: the sign-repair warnings in the opening sentence, the
+  ``asset_check:*`` warning in the alert-rule step, and the ``warning``-level half of the
+  ``asset_check:*`` gloss in the routing step;
+- ``docs/live_service/operations.md``: the ``asset_check`` warning in "What a Sentry event's tags
+  tell you first".
 
 Like the checks in ``nged_substation_forecast.defs.checks``, the check is
 ``AssetCheckSeverity.WARN`` and ``blocking=False``, and its whole body sits under a catch-all that
@@ -95,11 +112,11 @@ _SERIES_28_EXPECTED_POWER_MW: Final[Mapping[datetime, float]] = {
     datetime(2026, 11, 25, 9, 30, tzinfo=UTC): 72.371,
     datetime(2026, 11, 25, 10, 0, tzinfo=UTC): 64.205,
 }
-"""Series 28's correctly signed power, in MW, for the 8 readings around its sign-change time.
+"""Series 28's correctly signed power, in MW, for the eight readings around its sign-change time.
 
 Keyed by ``time``, the reading's ``endTime`` in NGED's JSON. The sign-change time is 08:30 UTC on
 25 November 2026, the ``endTime`` of the first reading NGED stored with the correct sign. The four
-readings stamped before it have the wrong sign in NGED's files, and the ingest negates them, as
+readings stamped before 08:30 have the wrong sign in NGED's files, and the ingest negates them, as
 ``POWER_SIGN_CORRECTED_BEFORE`` records. The values are the stored values after that repair, and
 they agree with NGED's report that the sign is correct from the 08:30 reading onwards: the power
 keeps its sign across 08:30. A stored reading that is missing, or differs from its value here by
@@ -145,8 +162,9 @@ def _read_series_28_readings(
 ) -> dict[datetime, float]:
     """Read series 28's stored power for the times in ``_SERIES_28_EXPECTED_POWER_MW``.
 
-    The filter is the scan's first operation, so it pushes down to the Delta scan and only the 8
-    rows are read from a raw table of billions of rows.
+    The filter is the scan's first operation, so it pushes down to the Delta scan, which skips
+    every file and row group whose statistics rule out series 28 in that window, rather than
+    reading the whole raw table.
 
     Args:
         raw_path: The raw ``power_time_series`` Delta table.
@@ -206,7 +224,7 @@ def _check_power_sign_repair() -> AssetCheckResult:
         " from `POWER_SIGN_CORRECTED_BEFORE`, then rebuild the raw power table. The stored values"
         " look the same in both cases, so ask NGED which cause applies."
     )
-    # report_check_warning never raises, so a telemetry hiccup cannot cost the check its result.
+    # report_check_warning never raises, so a telemetry hiccup cannot discard the check's result.
     report_check_warning(
         settings=settings, check_name="power_sign_repair_matches_expected_readings", message=message
     )
@@ -218,9 +236,10 @@ def _check_power_sign_repair() -> AssetCheckResult:
     blocking=False,
     description=(
         "Warn if series 28's stored power from 06:30 to 10:00 UTC on 25 November 2026 differs from"
-        " the hard-coded correctly signed readings: the raw power table was stored before the sign"
-        " repair existed, or NGED has republished the readings with the correct sign and the"
-        " repair negated them a second time."
+        " the hard-coded correctly signed readings: the raw power table was stored before the"
+        " ingest began negating series 28's wrong-signed readings (the sign repair), or NGED has"
+        " republished the readings with the correct sign and the repair negated them a second"
+        " time."
     ),
 )
 def power_sign_repair_matches_expected_readings() -> AssetCheckResult:
@@ -228,7 +247,7 @@ def power_sign_repair_matches_expected_readings() -> AssetCheckResult:
 
     Runs alongside every ``power_time_series_and_metadata`` materialisation, hourly in
     ``power_time_series_and_metadata_job``. NGED's files hold series 28's readings with the wrong
-    sign up to its sign-change time, 08:30 UTC on 25 November 2026, the ``endTime`` of the first
+    sign before its sign-change time, 08:30 UTC on 25 November 2026, the ``endTime`` of the first
     reading NGED stored with the correct sign. The ingest negates the readings stamped before that
     time. The check reads the 8 stored readings of series 28 from 06:30 to 10:00 UTC that day from
     the raw ``power_time_series`` Delta table and compares them with

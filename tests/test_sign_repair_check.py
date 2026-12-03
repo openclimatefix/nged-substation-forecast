@@ -44,7 +44,7 @@ def _never_called(check_name: str, exc: BaseException) -> None:
 
 
 def _negated(times: list[datetime]) -> dict[datetime, float]:
-    """The expected readings, with those at ``times`` negated."""
+    """The expected readings, with the readings at ``times`` negated."""
     return {time: -power if time in times else power for time, power in _EXPECTED.items()}
 
 
@@ -65,7 +65,8 @@ def test_the_unrepaired_sign_names_the_four_readings_before_the_sign_change() ->
     ]
 
 
-def test_a_double_negation_names_the_four_readings_from_the_sign_change() -> None:
+def test_a_wrong_sign_from_the_sign_change_onwards_is_caught_too() -> None:
+    """The check compares every reading in its window, not only those the repair negates."""
     assert [phrase[:5] for phrase in _differing(_negated(_TIMES[4:]))] == [
         "08:30",
         "09:00",

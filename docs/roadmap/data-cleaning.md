@@ -155,11 +155,12 @@ sign. An old file regenerated with the new query would therefore already carry t
 
 **The `power_sign_repair_matches_expected_readings` Dagster check warns when series 28's stored
 power around the sign-change time differs from a hard-coded copy of the correctly signed
-readings.** A raw table stored before the repair existed and a rebuild that negated republished
-readings a second time both store wrong-signed readings, so the check cannot tell the two causes
-apart. The check reads only the 8 readings from 06:30 to 10:00 UTC that day, so a republish that
-changes only older readings goes unnoticed. Detecting a republished file in general is
-[#804](https://github.com/openclimatefix/nged-substation-forecast/issues/804).
+readings.** Two causes store the same wrong-signed readings, so the check cannot tell them apart: a
+raw table stored before the repair existed, and a rebuild that negated republished readings a second
+time. The check reads only the 8 readings from 06:30 to 10:00 UTC that day, so a republish that
+changes only older readings goes unnoticed. Detecting a republished file in general is [issue #804
+(Detect a future silent change to NGED's power-stamp
+alignment)](https://github.com/openclimatefix/nged-substation-forecast/issues/804).
 
 ## Detecting a ramp needs a reference series, not a threshold
 

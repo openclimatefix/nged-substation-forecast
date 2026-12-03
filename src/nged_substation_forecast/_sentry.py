@@ -29,9 +29,11 @@ laptops and CI need no Sentry configuration:
   environment so each deployment gets its own ongoing issue. Because a warning event models only
   one direction of a two-way state (stale vs recovered), recovery is signalled by the events
   *stopping* and is resolved by the operator — see the design page's freshness section.
-  `report_check_warning` sends another asset check's warning the same way, tagged ``asset_check``
-  with the check's name: today, ``power_sign_repair_matches_expected_readings`` when series 28's
-  stored power around its sign-change time differs from the correctly signed readings.
+  `report_check_warning` also sends a warning-level event fingerprinted per environment, but for
+  another asset check's warning, carried as an exception and tagged ``asset_check`` with the
+  check's name: today, ``power_sign_repair_matches_expected_readings`` when series 28's stored
+  power around 08:30 UTC on 25 November 2026, when NGED's feed for series 28 switched to the
+  correct sign, differs from a hard-coded copy of the correctly signed readings.
 
 The ``environment`` tag (``Settings.sentry_environment``) separates deployments: ``production``
 on the always-on box, ``<name>-laptop`` on each developer's machine. An alert rule scoped to

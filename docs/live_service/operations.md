@@ -143,16 +143,17 @@ only signal for that failure, and sends nothing to Sentry. Fix the cause, then m
 `clean_nged_power_data`. Setting its `force` run config rebuilds the cleaned table even when nothing
 has changed.
 
-**Reading the sign-repair check.** NGED stored series 28 with the wrong sign before 08:30 UTC on
-25 November 2026, the `endTime` of the first reading NGED stored with the correct sign, and our
-ingest negates the earlier readings ([NGED stored one grid supply point with the wrong
+**Reading the sign-repair check.** NGED's files carry every reading of series 28 stamped before
+08:30 UTC on 25 November 2026 with the wrong sign. The first reading NGED published with the correct
+sign has the `endTime` 08:30. Our ingest negates the earlier readings, and we call that negation the
+sign repair ([NGED stored one grid supply point with the wrong
 sign](../roadmap/data-cleaning.md#nged-stored-one-grid-supply-point-with-the-wrong-sign-and-our-ingest-repairs-it)).
 The `power_sign_repair_matches_expected_readings` check on `power_time_series_and_metadata` reads
 series 28's 8 stored readings from 06:30 to 10:00 UTC that day and compares them with a hard-coded
 copy of the correctly signed readings. When a reading is missing or differs, the check warns, names
 each differing reading, and sends the same text to Sentry tagged
-`asset_check:power_sign_repair_matches_expected_readings`. The warning names two causes, and the
-stored values look the same in both, so ask NGED which cause applies before choosing a fix:
+`asset_check:power_sign_repair_matches_expected_readings`. The warning names two causes. The
+stored values look the same under both causes, so ask NGED which cause applies before choosing a fix:
 
 - If the raw power table was stored before the repair existed, rebuild the raw power table, as
   described in [Running the NGED
@@ -163,8 +164,9 @@ stored values look the same in both, so ask NGED which cause applies before choo
 
 The check keeps warning until the raw power table is rebuilt. Once the check passes, resolve its
 Sentry issue by hand, because a warning event has no "resolved" counterpart. The check reads only
-those 8 readings, so a republish that changes only older readings goes unnoticed
-([#804](https://github.com/openclimatefix/nged-substation-forecast/issues/804)).
+those eight readings, so a republish that changes only older readings goes unnoticed ([issue #804,
+detecting a republished NGED
+file](https://github.com/openclimatefix/nged-substation-forecast/issues/804)).
 
 **Reading a failed vacuum.** `vacuum_failed: True` in `clean_nged_power_data`'s run metadata means
 the new cleaned table was written and only deleting the superseded files failed. A vacuum failure

@@ -161,8 +161,8 @@ the difference has to be legible in the event itself.
 | **Something will be retried** | `warning` | an exception | an asset failed in a way the asset retries, so the run has not failed yet | `report_asset_retry` |
 | **Stored data is wrong** | `warning` | an exception | a check read its inputs and found a fault in the stored data | `report_check_warning` |
 
-An error event always carries an exception. A warning event carries an exception when the warning
-comes from `report_asset_retry`, which tags the event `retrying_asset`, or from
+An error event always carries an exception. A warning event carries an exception only when the
+warning comes from `report_asset_retry`, which tags the event `retrying_asset`, or from
 `report_check_warning`, which tags the event `asset_check`.
 **But an error event does not mean the run died.** Only `sentry_capture_failure` reports a failed
 run; `report_asset_degradation` and `report_check_degradation` fire precisely because their caller
@@ -177,8 +177,10 @@ level. **Read the tag, never the level**, whenever the question is whether to te
 and we still have to hear about it, because only a human can ask Dynamical.org what happened;
 silence is reserved for a healthy service, not for a degraded service. That even-handedness is [rule
 4](../design-philosophy/inherent-stability.md#the-rules), and the two sides of the rule are unevenly
-built: three of the six senders cover the broke side, and the degraded side has only
-`report_power_freshness`, which is why most of the degradation our checks detect is invisible from
+built: three of the six senders cover the broke side, the degraded side has only
+`report_power_freshness`, and the remaining two warn of an asset about to retry
+(`report_asset_retry`) or of wrong stored data (`report_check_warning`). The thin degraded side is
+why most of the degradation our checks detect is invisible from
 outside Dagster ([#501](https://github.com/openclimatefix/nged-substation-forecast/issues/501)).
 
 Three independent Sentry mechanisms live in `nged_substation_forecast._sentry`, all active in every
@@ -264,12 +266,14 @@ configured — so laptops and CI stay silent by default.
   it to raise, the check's catch-all would swallow it and discard the whole freshness evaluation
   with it — every late series, in the very hour they went late.
 
-- **Check warnings.** NGED stored series 28 with the wrong sign before 08:30 UTC on 25 November
-  2026, the `endTime` of the first reading NGED stored with the correct sign, and our ingest
-  negates the earlier readings ([NGED stored one grid supply point with the wrong
+- **Check warnings.** NGED's files carry every reading of series 28 stamped before 08:30 UTC on 25
+  November 2026 with the wrong sign. The first reading NGED published with the correct sign has
+  the `endTime` 08:30. Our ingest negates the earlier readings, and we call that negation the
+  sign repair ([NGED stored one grid supply point with the wrong
   sign](../roadmap/data-cleaning.md#nged-stored-one-grid-supply-point-with-the-wrong-sign-and-our-ingest-repairs-it)).
   When the `power_sign_repair_matches_expected_readings` asset check finds that series 28's stored
-  readings around that time differ from the correctly signed readings, `report_check_warning`
+  readings around that time differ from a hard-coded copy of the correctly signed readings,
+  `report_check_warning`
   sends the check's description to Sentry as a `warning`-level event. The event is tagged
   `asset_check` with the check's name and fingerprinted per environment, so the hourly re-reports
   of one fault collapse into one issue. `report_check_warning` never raises, for the reasons the

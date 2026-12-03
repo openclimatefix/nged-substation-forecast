@@ -58,7 +58,7 @@ POWER_SIGN_CORRECTED_BEFORE: Final[Mapping[int, datetime]] = {
 """Per `time_series_id`, the sign-change time before which NGED's power values have the wrong sign.
 
 A series' sign-change time is the `endTime` of the first reading NGED stored with the correct sign.
-The ingest negates every reading of the series stamped before it.
+The ingest negates every reading of the series stamped before its sign-change time.
 
 Series 28 is a grid supply point (Bicker Fen 132kV). NGED confirmed that the series has the correct
 sign from 08:30 UTC on 25 November 2026, the reading whose `endTime` in NGED's JSON is
