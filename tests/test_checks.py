@@ -1050,7 +1050,21 @@ def test_the_readings_nearest_the_instant_are_compared() -> None:
     )
 
     assert (evaluation.power_before, evaluation.power_after) == (-90.0, 89.0)
+    assert (evaluation.time_before, evaluation.time_after) == (_at(8, 0), _at(8, 30))
     assert evaluation.verdict == "sign_change"
+
+
+def test_the_fix_for_a_sign_change_names_the_series_at_fault() -> None:
+    (evaluation,) = checks.evaluate_sign_repairs(
+        readings=_readings([(30, _at(8, 0), -90.0), (30, _at(8, 30), 89.0)]),
+        corrected_before={30: _REPAIR_INSTANT},
+        search_window=_WINDOW,
+        floor=_FLOOR,
+    )
+
+    description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
+    assert description.startswith("Series 30's stored power changes sign")
+    assert "remove series 30's entry from `POWER_SIGN_CORRECTED_BEFORE`" in description
 
 
 @pytest.mark.parametrize(
@@ -1214,6 +1228,42 @@ def test_power_sign_check_warns_on_a_sign_change_and_tells_sentry(
     (warning,) = sign_repair_env
     assert warning["check_name"] == "power_sign_continuous_at_repair_instants"
     assert warning["message"] == result.description
+
+
+def test_power_sign_check_passes_as_undecided_when_a_reading_is_below_the_floor(
+    sign_repair_env: list[dict[str, object]],
+) -> None:
+    _write_series_28(before=-15.0, after=15.0)
+
+    result = _run_sign_check()
+
+    assert result.passed
+    assert result.metadata["n_sign_changes"].value == 0
+    assert sign_repair_env == []
+    assert "at least 20 MW in size" in str(result.description)
+
+
+def test_power_sign_check_reads_a_reading_at_the_search_window_s_lower_edge(
+    sign_repair_env: list[dict[str, object]],
+) -> None:
+    """The only reading before the instant is stamped exactly 2 hours before the instant."""
+    _readings([(28, _REPAIR_INSTANT - _WINDOW, -90.0), (28, _at(8, 30), 89.0)]).write_delta(
+        Settings().power_time_series_data_path
+    )
+
+    result = _run_sign_check()
+
+    assert not result.passed
+    assert result.metadata["n_sign_changes"].value == 1
+    assert len(sign_repair_env) == 1
+
+
+def test_power_sign_check_spec_never_blocks_and_has_a_description() -> None:
+    """Only the spec's description reaches the Checks view before any run has happened."""
+    (spec,) = checks.power_sign_continuous_at_repair_instants.check_specs
+
+    assert spec.blocking is False
+    assert spec.description
 
 
 def test_power_sign_check_passes_when_the_raw_table_is_absent(

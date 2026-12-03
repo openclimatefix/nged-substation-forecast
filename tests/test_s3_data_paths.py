@@ -45,6 +45,7 @@ from nged_data.storage import (
 )
 from polars.testing import assert_frame_equal
 
+from nged_substation_forecast.defs import checks
 from nged_substation_forecast.defs.cv_assets import PopulationFilter
 
 pytestmark = pytest.mark.integration
@@ -308,3 +309,32 @@ def test_downloaded_files_list_round_trip_over_s3(s3_endpoint: str) -> None:
 
     back = pl.read_parquet(uri, storage_options=typeddict_to_dict(opts))
     assert back.rows() == [(other_key, last_modified)]
+
+
+def test_sign_repair_reader_reads_the_raw_power_table_over_s3(s3_endpoint: str) -> None:
+    """``_read_readings_near_repair_instants`` passes the store's options to its Delta scan.
+
+    The check itself is not driven here, because it checks the raw table's existence with the
+    ``DeltaTable`` client that hangs against moto (see the module docstring).
+    """
+    settings = _s3_settings(s3_endpoint, "raw-power")
+    uri = settings.power_time_series_data_path
+    instant = datetime(2026, 11, 25, 8, 30, tzinfo=UTC)
+    readings = pl.DataFrame(
+        {
+            "time_series_id": pl.Series([28, 28], dtype=pl.Int32),
+            "time": [instant - timedelta(minutes=30), instant],
+            "power": pl.Series([-90.0, 89.0], dtype=pl.Float32),
+        }
+    )
+    write_deltalake(
+        table_or_uri=uri,
+        data=readings.to_arrow(),
+        storage_options=typeddict_to_dict(settings.storage_options),
+    )
+
+    back = checks._read_readings_near_repair_instants(
+        raw_path=uri, storage_options=settings.storage_options, corrected_before={28: instant}
+    )
+
+    assert_frame_equal(back.sort("time"), readings)
