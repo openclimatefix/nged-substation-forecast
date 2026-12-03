@@ -13,7 +13,7 @@
 # Usage:
 #   scripts/deploy/push_and_deploy_image.sh <bundle-dir>
 #
-# One argument, the same step-5 bundle directory given to build_and_verify_image.sh, and
+# One argument, the same Primary substation neural net v1 bundle directory given to build_and_verify_image.sh, and
 # everything else derived, so nothing can be mistyped or drift:
 #   - The image tag is "<git commit>-r<model_release>-<research commit>-<refit month>", from
 #     _image_tag.sh, which build_and_verify_image.sh sources too. So this script can only ever push
@@ -59,7 +59,7 @@ CONTAINER_NAME="nged-forecast"
 
 if [[ $# -ne 1 || ! -d "$1" ]]; then
   echo "usage: $0 <bundle-dir>" >&2
-  echo "       <bundle-dir> is the step-5 bundle directory given to build_and_verify_image.sh." >&2
+  echo "       <bundle-dir> is the Primary substation neural net v1 bundle directory given to build_and_verify_image.sh." >&2
   exit 2
 fi
 

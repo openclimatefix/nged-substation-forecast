@@ -1,4 +1,4 @@
-"""Tests of `scripts/deploy/verify_bundle.py`, the image build's check of the step-5 bundle."""
+"""Tests of `scripts/deploy/verify_bundle.py`, the image build's check of the bundle."""
 
 import hashlib
 import importlib.util
@@ -10,7 +10,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from _step5_bundle_test_data import write_bundle
+from _primary_substation_nn_v1_bundle_test_data import write_bundle
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "deploy" / "verify_bundle.py"
 
@@ -27,7 +27,10 @@ def _load_script() -> ModuleType:
 verify_bundle = _load_script()
 
 # Manifest entries the image leaves out, so the check must not report them as missing.
-_NOT_SHIPPED = ("fixtures/origin_2026-04-17/outputs_native.parquet", "components/step5/seed0.pt")
+_NOT_SHIPPED = (
+    "fixtures/origin_2026-04-17/outputs_native.parquet",
+    "components/primary_substation_nn_v1/seed0.pt",
+)
 
 
 def _installed_versions() -> dict[str, str]:
@@ -76,7 +79,9 @@ def test_each_kind_of_fault_is_reported(bundle_dir: Path) -> None:
 
 def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> None:
     config = json.loads((bundle_dir / "config.json").read_text())
-    config["components"]["step5"]["b1_constants"]["cams_columns_source"] = "arm replay"
+    config["components"]["primary_substation_nn_v1"]["b1_constants"]["cams_columns_source"] = (
+        "arm replay"
+    )
     (bundle_dir / "config.json").write_text(json.dumps(config))
     _seal(bundle_dir)
     assert verify_bundle.bundle_faults(bundle_dir) == []

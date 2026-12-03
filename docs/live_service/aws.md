@@ -178,8 +178,7 @@ git rev-parse --short=8 HEAD
 
 An uncommitted change would be built into the image under the tag of a commit that does not contain
 the change. The build never contacts MLflow. The image carries one trained neural network, the
-step-5 neural network, as a bundle. The step-5 neural network is the demand-forecasting neural
-network that research experiment 677 built up one component at a time, as it stood after step 5. The
+Primary substation neural net v1, as a bundle. The
 build copies the bundle from a directory you name in [Step 4](#step-4-build-and-verify-the-image).
 Have that directory ready: it is the bundle the research repository exported for the month, the
 directory holding the bundle's `manifest.json`.
@@ -192,7 +191,7 @@ One script builds the image and smoke-tests it with **zero network access**:
 scripts/deploy/build_and_verify_image.sh <bundle-dir>    # everything else is derived
 ```
 
-`<bundle-dir>` is the step-5 bundle directory from [Step 3](#step-3-check-out-the-commit-to-deploy).
+`<bundle-dir>` is the Primary substation neural net v1 bundle directory from [Step 3](#step-3-check-out-the-commit-to-deploy).
 The script needs `jq`, which reads the bundle's `manifest.json` to derive the image tag.
 
 The script always builds for **linux/arm64**, whatever the host is, because the deployment is ARM

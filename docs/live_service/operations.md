@@ -402,12 +402,10 @@ duplicates a forecast.
   `ecmwf_ens` writes;
 - the Primaries' cleaned readings from the past 9 days, from the `cleaned_power_time_series` table,
   for the lags of one day and one week;
-- the bundle of the step-5 neural network, a directory that the production image carries at
-  `/app/primary_substation_bundle`. The step-5 neural network is the demand-forecasting neural
-  network that research experiment 677 built up one component at a time, as it stood after step
-  5. The bundle holds each seed's weights, the standardisers, the 16 Primaries with their
-  capacities, and the recipe's constants. The Primaries and their capacities come from the bundle,
-  not from the `TimeSeriesMetadata` table.
+- the bundle of the Primary substation neural net v1, a directory that the production image carries at
+  `/app/primary_substation_bundle`. The bundle holds each seed's weights, the standardisers, the
+  16 Primaries with their capacities, and the recipe's constants. The Primaries and their
+  capacities come from the bundle, not from the `TimeSeriesMetadata` table.
 
 **Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the 00Z ENS run the
 forecast's weather came from. On a normal day that run is the 00Z run of the partition's own day. An

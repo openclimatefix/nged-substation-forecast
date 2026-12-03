@@ -1,4 +1,4 @@
-"""Inference of the step-5 neural-network demand forecast for the Primaries, from a bundle."""
+"""Inference of the Primary substation neural net v1 demand forecast, from a bundle."""
 
 from typing import Final
 

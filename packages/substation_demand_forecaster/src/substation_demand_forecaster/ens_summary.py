@@ -1,11 +1,11 @@
-"""The 51-member ECMWF ensemble (ENS) summary that the step-5 neural network reads.
+"""The 51-member ECMWF ensemble (ENS) summary that the Primary substation neural net v1 reads.
 
 The summary holds the member mean and spread per half-hour. Each member is interpolated to
 half-hours on its own, wind speed is derived from each member's interpolated components, and only
 then are the member mean and the population standard deviation taken. The order of the steps
-matters: on the run of 2026-04-01, research experiment 705 (the first export of the step-5 bundle)
-found that averaging the members first and interpolating once gives wind speeds up to 4.24 m/s away
-from research's stored summary.
+matters: on the run of 2026-04-01, research experiment 705 (the first export of a bundle of
+Primary substation neural net v1) found that averaging the members first and interpolating once
+gives wind speeds up to 4.24 m/s away from research's stored summary.
 """
 
 from typing import Final

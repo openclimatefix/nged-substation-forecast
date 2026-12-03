@@ -1,8 +1,9 @@
 """Tests of the ``live_primary_substation_forecasts`` asset, on a synthetic bundle and tiny tables.
 
-The bundle has two Primaries with random weights (``_step5_bundle_test_data``): Primary 101 is in
-MVA and Primary 102 in MW. The ``nwp`` table holds two members of each daily 00Z run on the two
-Primaries' cells, at the ENS lead schedule out to 360 hours.
+The bundle has two Primaries with random weights
+(``_primary_substation_nn_v1_bundle_test_data``): Primary 101 is in MVA and Primary 102 in MW.
+The ``nwp`` table holds two members of each daily 00Z run on the two Primaries' cells,
+at the ENS lead schedule out to 360 hours.
 """
 
 import logging
@@ -17,7 +18,7 @@ import polars as pl
 import pytest
 from _cleaned_power_test_data import write_cleaned_copy
 from _nwp_test_data import nwp_records, write_test_nwp
-from _step5_bundle_test_data import PRIMARIES, write_bundle
+from _primary_substation_nn_v1_bundle_test_data import PRIMARIES, write_bundle
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from contracts.settings import Settings
 from dagster import (

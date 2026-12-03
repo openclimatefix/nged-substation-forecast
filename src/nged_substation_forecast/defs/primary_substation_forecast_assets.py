@@ -1,4 +1,4 @@
-"""The daily production forecast for the 16 Primaries, from the step-5 neural network.
+"""The daily production forecast for the 16 Primaries, from the Primary substation neural net v1.
 
 `live_primary_substation_forecasts` runs `substation_demand_forecaster` on the freshest usable 00Z
 ECMWF ENS run, normally the day's own run, and writes one row per Primary and half-hour to the
@@ -54,7 +54,7 @@ from substation_demand_forecaster.ens_summary import (
     summarise_runs,
 )
 from substation_demand_forecaster.features import (
-    STEP5_COLUMNS,
+    PRIMARY_SUBSTATION_NN_V1_COLUMNS,
     InputMatrix,
     build_expected_rows,
     build_input_matrix,
@@ -118,8 +118,8 @@ STALE_GRACE_DAYS: Final[int] = 7
 The month's refit trains on ERA5, which publishes about 5 days late, so the new bundle cannot exist
 before about the 6th of the month."""
 
-_DAY_LAG_MISSING: Final[int] = STEP5_COLUMNS.index("day_lag_missing")
-_WEEK_LAG_MISSING: Final[int] = STEP5_COLUMNS.index("week_lag_missing")
+_DAY_LAG_MISSING: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index("day_lag_missing")
+_WEEK_LAG_MISSING: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index("week_lag_missing")
 
 _ENS_MODEL_ID: Final[str] = NwpModelId.ECMWF_ENS_0_25_degree.name
 
@@ -719,8 +719,8 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     reads that day's 00Z ENS run and the 14 daily runs before it from the ``nwp`` Delta table
     that ``ecmwf_ens`` writes, and the Primaries' cleaned readings from the
     ``cleaned_power_time_series`` table that ``clean_nged_power_data`` writes. It loads the
-    step-5 neural network's bundle. The Primaries and their capacities come from the bundle,
-    never from the ``TimeSeriesMetadata`` table. It writes to ``power_forecasts``, under
+    Primary substation neural net v1's bundle. The Primaries and their capacities come from the
+    bundle, never from the ``TimeSeriesMetadata`` table. It writes to ``power_forecasts``, under
     ``experiment_name`` ``primary_substation_demand_forecaster`` and ``fold_id`` ``"live"``, with
     ``power_fcst_init_time`` at 12:00 UTC on the partition's day. Each row's ``nwp_init_time``
     names the ENS run the weather came from, and is null for a forecast from average weather. A

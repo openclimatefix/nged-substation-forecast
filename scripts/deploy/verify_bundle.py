@@ -1,4 +1,4 @@
-"""Check the step-5 bundle inside the production image against its own manifest, then load it.
+"""Check the bundle inside the production image against its own manifest, then load it.
 
 `build_and_verify_image.sh` pipes this file to `python -I -` inside the built image, with no
 network, so the check reads the bundle the image will serve rather than the copy on the host. The

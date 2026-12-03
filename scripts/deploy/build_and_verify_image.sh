@@ -10,7 +10,7 @@
 # Usage:
 #   scripts/deploy/build_and_verify_image.sh <bundle-dir>
 #
-# <bundle-dir> is the exported step-5 neural-network bundle that the
+# <bundle-dir> is the exported Primary substation neural net v1 bundle that the
 # live_primary_substation_forecasts asset serves: the directory holding its manifest.json. The
 # bundle reaches the image as a second named build context, `primary_substation_bundle`, so it never
 # has to sit inside the repository checkout or pass through .dockerignore. Everything else is
@@ -49,7 +49,7 @@ set -euo pipefail
 
 if [[ $# -ne 1 || ! -d "$1" ]]; then
   echo "usage: $0 <bundle-dir>" >&2
-  echo "       <bundle-dir> is the step-5 bundle directory that holds manifest.json." >&2
+  echo "       <bundle-dir> is the Primary substation neural net v1 bundle directory that holds manifest.json." >&2
   exit 2
 fi
 BUNDLE_DIR="$(cd "$1" && pwd)"

@@ -10,10 +10,10 @@ import numpy as np
 import polars as pl
 import pytest
 import torch
-from _step5_bundle_test_data import write_bundle
+from _primary_substation_nn_v1_bundle_test_data import write_bundle
 from substation_demand_forecaster.bundle import Bundle, load_bundle, require_servable_bundle
 from substation_demand_forecaster.ens_summary import SOURCE_COLUMNS, summarise_runs
-from substation_demand_forecaster.features import STEP5_COLUMNS, ExpectedRows
+from substation_demand_forecaster.features import PRIMARY_SUBSTATION_NN_V1_COLUMNS, ExpectedRows
 from substation_demand_forecaster.neural_network import forecast, forward, mixture_quantiles
 
 _LEVELS = (0.01, 0.1, 0.5, 0.9, 0.99)
@@ -46,7 +46,7 @@ def test_three_component_mixture_clamps_log_std_and_inverts_the_cdf(bundle: Bund
 def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle: Bundle) -> None:
     rows = 50
     rng = np.random.default_rng(2)
-    matrix = rng.standard_normal((rows, len(STEP5_COLUMNS))).astype(np.float32)
+    matrix = rng.standard_normal((rows, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS))).astype(np.float32)
     primary = np.arange(rows, dtype=np.int64) % 2
     matrix[:, 43:45] = -1  # both lags missing, so both read the zero expected-weather row
     matrix[:, 45] = rng.uniform(-1.0, 5.0, rows)  # knot position, beyond both ends of the knots
@@ -77,7 +77,7 @@ def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle:
 
 
 def test_forecast_raises_when_a_lag_has_no_expected_row(bundle: Bundle) -> None:
-    matrix = np.zeros((1, len(STEP5_COLUMNS)), dtype=np.float32)
+    matrix = np.zeros((1, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS)), dtype=np.float32)
     matrix[0, 43] = 7
     empty = ExpectedRows(
         primary_index=np.zeros(0, dtype=np.int64),
@@ -100,7 +100,10 @@ def test_forecast_raises_when_a_lag_has_no_expected_row(bundle: Bundle) -> None:
     ("overrides", "match"),
     [
         ({"bundle_format_version": "1"}, "bundle_format_version"),
-        ({"components": {"step5": {"kind": "demand_network_step6"}}}, "not implemented"),
+        (
+            {"components": {"primary_substation_nn_v1": {"kind": "another_recipe"}}},
+            "not implemented",
+        ),
     ],
 )
 def test_load_bundle_rejects_a_bundle_it_cannot_serve(
@@ -121,10 +124,13 @@ def test_load_bundle_rejects_a_bundle_it_cannot_serve(
         (("shared", "grid_step_minutes"), 60),
         (("shared", "calendar_timezone"), "UTC"),
         (("shared", "holidays", "calendar"), "holidays.country_holidays('GB', subdiv='SCT')"),
-        (("components", "step5", "b1_constants", "cams_columns_source"), "arm replay"),
-        (("components", "step5", "lags", "cap_steps"), 96),
-        (("components", "step5", "lags", "week_steps"), 672),
-        (("components", "step5", "quantile_levels"), [0.1, 0.5, 0.9]),
+        (
+            ("components", "primary_substation_nn_v1", "b1_constants", "cams_columns_source"),
+            "arm replay",
+        ),
+        (("components", "primary_substation_nn_v1", "lags", "cap_steps"), 96),
+        (("components", "primary_substation_nn_v1", "lags", "week_steps"), 672),
+        (("components", "primary_substation_nn_v1", "quantile_levels"), [0.1, 0.5, 0.9]),
     ],
 )
 def test_a_changed_config_constant_is_refused(
@@ -145,13 +151,15 @@ def test_a_changed_config_constant_is_refused(
 def test_a_seed_without_a_weights_file_is_refused(tmp_path: Path) -> None:
     root = write_bundle(tmp_path / "bundle")
     manifest = json.loads((root / "manifest.json").read_text())
-    manifest["components"]["step5"]["seeds"].append(2)
+    manifest["components"]["primary_substation_nn_v1"]["seeds"].append(2)
     (root / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="3 seed"):
         load_bundle(root)
 
 
-@pytest.mark.parametrize("path", ["primaries.json", "components/step5/standardisers.json"])
+@pytest.mark.parametrize(
+    "path", ["primaries.json", "components/primary_substation_nn_v1/standardisers.json"]
+)
 def test_primaries_out_of_primary_index_order_are_refused(tmp_path: Path, path: str) -> None:
     root = write_bundle(tmp_path / "bundle")
     stored = json.loads((root / path).read_text())

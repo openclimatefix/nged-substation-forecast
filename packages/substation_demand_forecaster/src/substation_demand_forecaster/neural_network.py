@@ -1,4 +1,4 @@
-"""The forward pass of the step-5 neural network and the read-out of its quantiles.
+"""The forward pass of the Primary substation neural net v1 and the read-out of its quantiles.
 
 `mlp` and `forward` are ported line by line from the functional reference in each bundle's
 `reference_check.py`, applying the stored weights by their `state_dict` names, so that each

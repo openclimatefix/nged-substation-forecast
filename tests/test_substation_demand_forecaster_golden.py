@@ -38,7 +38,7 @@ CAMS_COLUMNS = ("cams_prev_day_mean", "cams_prev_day_csi")
 
 
 def _fixture_dirs() -> list[Path]:
-    return sorted((BUNDLE_PATH / "fixtures" / "step5").glob("origin=*"))
+    return sorted((BUNDLE_PATH / "fixtures" / "primary_substation_nn_v1").glob("origin=*"))
 
 
 pytestmark = pytest.mark.skipif(
@@ -303,8 +303,8 @@ def test_outputs_with_every_lag_missing(bundle: Bundle) -> None:
     `variant_origin` with both lags set to the missing encoding.
     """
     with (BUNDLE_PATH / "config.json").open() as file:
-        variant = json.load(file)["components"]["step5"]["variant_origin"]
-    fixture = BUNDLE_PATH / "fixtures" / "step5" / f"origin={variant}"
+        variant = json.load(file)["components"]["primary_substation_nn_v1"]["variant_origin"]
+    fixture = BUNDLE_PATH / "fixtures" / "primary_substation_nn_v1" / f"origin={variant}"
     if fixture not in _RUNS:
         _RUNS[fixture] = _build(fixture=fixture, bundle=bundle)
     run = _RUNS[fixture]

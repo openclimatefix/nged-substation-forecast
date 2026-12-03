@@ -1,9 +1,9 @@
 # substation_demand_forecaster
 
-**This package computes the step-5 neural network's demand forecast for the 16 Primaries, from an
-exported bundle and production's own `nwp` and `cleaned_power_time_series` tables.** The step-5
-neural network is the demand-forecasting neural network that research experiment 677 built up one
-component at a time, as it stood after step 5. The neural network is trained in the research repository,
+**This package computes the demand forecast of Primary substation neural net v1 for the 16 Primaries,
+from an exported bundle and production's own `nwp` and `cleaned_power_time_series` tables.** Primary
+substation neural net v1 is the demand-forecasting neural network that research experiment 677 built
+up one component at a time. The neural net is trained in the research repository,
 [nged-ml-research](https://github.com/openclimatefix/nged-ml-research), which exports one bundle
 per monthly refit. A bundle is a directory holding the weights of each seed, the standardisers, the
 column order, every constant of the recipe, and golden fixtures. The bundle's own `README.md`

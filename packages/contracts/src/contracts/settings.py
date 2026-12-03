@@ -322,7 +322,7 @@ class Settings(BaseSettings):
     primary_substation_bundle_path: str = Field(
         default="",
         description=(
-            "Directory of the exported step-5 neural-network bundle that the"
+            "Directory of the exported Primary substation neural net v1 bundle that the"
             " live_primary_substation_forecasts asset loads with"
             " substation_demand_forecaster.bundle.load_bundle. The production image copies the"
             " bundle here at build time, from the primary_substation_bundle build context."

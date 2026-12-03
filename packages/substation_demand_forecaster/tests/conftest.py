@@ -1,9 +1,9 @@
-"""Fixtures of a synthetic step-5 bundle, written to a temporary directory."""
+"""Fixtures of a synthetic bundle of Primary substation neural net v1, written to a temp dir."""
 
 from pathlib import Path
 
 import pytest
-from _step5_bundle_test_data import write_bundle
+from _primary_substation_nn_v1_bundle_test_data import write_bundle
 from substation_demand_forecaster.bundle import Bundle, load_bundle
 
 

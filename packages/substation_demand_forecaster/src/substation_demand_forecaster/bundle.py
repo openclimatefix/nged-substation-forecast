@@ -1,4 +1,4 @@
-"""Load an exported bundle of the step-5 neural network: weights, standardisers, and constants.
+"""Load a bundle of Primary substation neural net v1: weights, standardisers, and constants.
 
 Research exports one bundle per monthly refit. The bundle is a plain directory, described by its
 own `README.md`: `manifest.json` (format version, release number, seeds, file list),
@@ -22,7 +22,7 @@ from contracts.common import DELIVERY_QUANTILES
 BUNDLE_FORMAT_VERSION: Final[str] = "2"
 """The `bundle_format_version` this package reads; the manifest stores it as a string."""
 
-STEP5_RECIPE: Final[str] = "demand_network_step5"
+PRIMARY_SUBSTATION_NN_V1_RECIPE: Final[str] = "primary_substation_nn_v1"
 """The manifest's `kind` of the one recipe this package implements."""
 
 NATIVE_ORIGIN_HOUR_UTC: Final[int] = 9
@@ -74,7 +74,7 @@ _HOLIDAY_CALENDAR: Final[str] = "holidays.country_holidays('GB', subdiv='ENG')"
 
 @dataclass(frozen=True)
 class LagConfig:
-    """The day and week lag rule of `config.json` (`components.step5.lags`)."""
+    """The day and week lag rule of `config.json` (`components.primary_substation_nn_v1.lags`)."""
 
     cap_steps: int
     """Half-hours between the newest lag and the native origin."""
@@ -254,28 +254,31 @@ def _primaries(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
     return primaries
 
 
-def _network_config(*, step5: dict[str, Any], n_knots: int) -> NetworkConfig:
+def _network_config(*, component_config: dict[str, Any], n_knots: int) -> NetworkConfig:
     return NetworkConfig(
         column_slices={
             name: (int(bounds[0]), int(bounds[1]))
-            for name, bounds in step5["column_slices"].items()
+            for name, bounds in component_config["column_slices"].items()
         },
         lag_grid_index_columns=(
-            int(step5["lag_grid_index_columns"][0]),
-            int(step5["lag_grid_index_columns"][1]),
+            int(component_config["lag_grid_index_columns"][0]),
+            int(component_config["lag_grid_index_columns"][1]),
         ),
-        knot_position_column=int(step5["knot_position_column"]),
-        n_b1=int(step5["n_b1"]),
-        mixture_components=int(step5["mixture_components"]),
-        log_std_clamp=(float(step5["log_std_clamp"][0]), float(step5["log_std_clamp"][1])),
-        bisection_range=float(step5["bisection_range"]),
-        bisection_steps=int(step5["bisection_steps"]),
+        knot_position_column=int(component_config["knot_position_column"]),
+        n_b1=int(component_config["n_b1"]),
+        mixture_components=int(component_config["mixture_components"]),
+        log_std_clamp=(
+            float(component_config["log_std_clamp"][0]),
+            float(component_config["log_std_clamp"][1]),
+        ),
+        bisection_range=float(component_config["bisection_range"]),
+        bisection_steps=int(component_config["bisection_steps"]),
         expected_weather_positions=tuple(
-            int(p) for p in step5["expected_weather"]["x37_positions"]
+            int(p) for p in component_config["expected_weather"]["x37_positions"]
         ),
-        input_clip_sd=float(step5["input_clip_sd"]),
-        lead_scale_hours=float(step5["lead_scale_hours"]),
-        first_knot_month=str(step5["offset_knots"]["first_knot_month"]),
+        input_clip_sd=float(component_config["input_clip_sd"]),
+        lead_scale_hours=float(component_config["lead_scale_hours"]),
+        first_knot_month=str(component_config["offset_knots"]["first_knot_month"]),
         n_knots=n_knots,
     )
 
@@ -345,7 +348,7 @@ def _load_weights(*, root: Path, files: list[str]) -> tuple[dict[str, torch.Tens
 
 
 def load_bundle(path: Path) -> Bundle:
-    """Read an exported bundle of the step-5 neural network.
+    """Read an exported bundle of the Primary substation neural net v1.
 
     Args:
         path: The bundle directory, holding `manifest.json`.
@@ -369,11 +372,14 @@ def load_bundle(path: Path) -> Bundle:
         msg = f"expected one component, found {sorted(manifest['components'])}"
         raise ValueError(msg)
     (component_name, component), *_ = manifest["components"].items()
-    if component["kind"] != STEP5_RECIPE:
-        msg = f"bundle recipe {component['kind']!r} is not implemented; only {STEP5_RECIPE!r} is"
+    if component["kind"] != PRIMARY_SUBSTATION_NN_V1_RECIPE:
+        msg = (
+            f"bundle recipe {component['kind']!r} is not implemented;"
+            f" only {PRIMARY_SUBSTATION_NN_V1_RECIPE!r} is"
+        )
         raise ValueError(msg)
     config = _read_json(path / manifest["shared_files"]["config"])
-    shared, step5 = config["shared"], config["components"][component_name]
+    shared, component_config = config["shared"], config["components"][component_name]
     _check_shared_constants(shared=shared)
     files = component["files"]
     columns = _read_json(path / files["columns"])
@@ -385,7 +391,7 @@ def load_bundle(path: Path) -> Bundle:
     # been trained to read those levels out.
     _check(
         name="quantile_levels",
-        found=tuple(float(level) for level in step5["quantile_levels"]),
+        found=tuple(float(level) for level in component_config["quantile_levels"]),
         expected=DELIVERY_QUANTILES,
     )
     if len(component["seeds"]) != len(files["weights"]):
@@ -401,9 +407,9 @@ def load_bundle(path: Path) -> Bundle:
         refit_time_utc=datetime.fromisoformat(manifest["refit_time_utc"]),
         primaries=primaries,
         column_names=tuple(column["name"] for column in columns),
-        network=_network_config(step5=step5, n_knots=int(knots["n_knots"])),
-        lags=_lag_config(lags=step5["lags"]),
-        b1=_b1_config(b1=step5["b1_constants"]),
+        network=_network_config(component_config=component_config, n_knots=int(knots["n_knots"])),
+        lags=_lag_config(lags=component_config["lags"]),
+        b1=_b1_config(b1=component_config["b1_constants"]),
         calendar=_calendar_config(holidays=shared["holidays"]),
         standardisers=_standardisers(
             stored=_read_json(path / files["standardisers"]), n_primaries=primaries.height

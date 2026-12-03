@@ -29,7 +29,7 @@ The single most important idea is that there are **three** roots, not one:
 |---|---|---|---|
 | Internal data tables | `DATA_PATH_INTERNAL` | **Yes** | NWP, power observations, forecast metrics — everything not on the NGED-facing delivery list |
 | Delivery data tables | `DATA_PATH_DELIVERY` | **Yes** | The NGED-facing delivery tables (`power_forecasts`, `effective_capacity`, …) |
-| Local artifacts | `LOCAL_ARTIFACTS_PATH` | No — always local | The study-submission log, plot HTML, and the default location of the bundle of the step-5 neural network, the demand-forecasting neural network that research experiment 677 built up one component at a time, as it stood after step 5 (`PRIMARY_SUBSTATION_BUNDLE_PATH`, which the production image sets to `/app/primary_substation_bundle`) |
+| Local artifacts | `LOCAL_ARTIFACTS_PATH` | No — always local | The study-submission log, plot HTML, and the default location of the bundle of the Primary substation neural net v1 (`PRIMARY_SUBSTATION_BUNDLE_PATH`, which the production image sets to `/app/primary_substation_bundle`) |
 
 > **On AWS, the two data-table roots point at two separate buckets** — `DATA_PATH_DELIVERY`
 > hard-codes the five NGED-facing delivery tables (see the "derive from root" convention just

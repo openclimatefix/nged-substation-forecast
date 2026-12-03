@@ -56,7 +56,7 @@ report as over-long. The sixth module is a library with no command line of its o
 ## `deploy/` — the two commands that ship a new production image
 
 Both scripts are run by hand by a person deploying the code, in the order given. Each script takes
-one argument, `<bundle-dir>`: the directory of the exported step-5 neural-network bundle, which
+one argument, `<bundle-dir>`: the directory of the exported Primary substation neural net v1 bundle, which
 holds the bundle's `manifest.json`. Everything else is derived, so that nothing can be mistyped or
 drift. The two scripts together are the recurring half of the runbook at [Setting up the live service
 on AWS](https://openclimatefix.github.io/nged-substation-forecast/live_service/aws/): the one-time

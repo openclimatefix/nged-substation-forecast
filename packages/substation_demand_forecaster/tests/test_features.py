@@ -14,7 +14,7 @@ from substation_demand_forecaster.features import (
     ANALYSIS_PROXY_LEADS,
     B1_COLUMNS,
     CALENDAR_COLUMNS,
-    STEP5_COLUMNS,
+    PRIMARY_SUBSTATION_NN_V1_COLUMNS,
     STEPS_PER_DAY,
     SUMMARY_STEPS,
     ExpectedRows,
@@ -310,7 +310,7 @@ def test_a_primary_with_no_readings_keeps_its_lag_grid_indices(bundle: Bundle) -
     day, week = lag_indices(
         target_index=target, origin_index=np.full(len(target), origin), lags=bundle.lags
     )
-    columns = list(STEP5_COLUMNS)
+    columns = list(PRIMARY_SUBSTATION_NN_V1_COLUMNS)
     x = matrix.standardised
     assert (x[:, columns.index("day_lag_missing")] == 1).all()
     assert (x[:, columns.index("week_lag_missing")] == 1).all()
@@ -419,7 +419,7 @@ def _matrix(bundle: Bundle, *, summary: pl.DataFrame, weather_days_back: int | N
 
 
 def _column(name: str) -> int:
-    return STEP5_COLUMNS.index(name)
+    return PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name)
 
 
 def _valid_times(matrix: InputMatrix) -> np.ndarray:
@@ -479,10 +479,11 @@ def test_b1_columns_take_the_training_mean_past_the_weather_runs_last_valid_time
 
 
 _B1_TEMPERATURE: Final[list[int]] = [
-    STEP5_COLUMNS.index(name) for name in B1_COLUMNS if name.startswith("t_")
+    PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name) for name in B1_COLUMNS if name.startswith("t_")
 ]
 _B1_SHORTWAVE: Final[list[int]] = [
-    STEP5_COLUMNS.index(name) for name in ("sw_mean_3h", "sw_mean_6h", "sw_mean_24h")
+    PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name)
+    for name in ("sw_mean_3h", "sw_mean_6h", "sw_mean_24h")
 ]
 
 
@@ -501,7 +502,8 @@ def test_a_primary_missing_from_the_weather_run_gets_the_training_mean_in_every_
 
 
 _B1_CAMS: Final[list[int]] = [
-    STEP5_COLUMNS.index(name) for name in ("cams_prev_day_mean", "cams_prev_day_csi")
+    PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name)
+    for name in ("cams_prev_day_mean", "cams_prev_day_csi")
 ]
 
 

@@ -1,4 +1,4 @@
-"""The 60 input columns of the step-5 neural network, from the ENS summary and the cleaned power.
+"""The 60 input columns of Primary substation neural net v1, from the ENS summary and the power.
 
 Every rule here reproduces the research code the neural network was trained on, value for value:
 the golden tests compare each column against the bundle's fixtures. Times are period-ending
@@ -105,14 +105,14 @@ LAG_COLUMNS: Final[tuple[str, ...]] = (
     "week_lag_value", "week_lag_missing", "week_lag_age",
     "day_lag_grid_index", "week_lag_grid_index",
 )  # fmt: skip
-STEP5_COLUMNS: Final[tuple[str, ...]] = (
+PRIMARY_SUBSTATION_NN_V1_COLUMNS: Final[tuple[str, ...]] = (
     *SUMMARY_COLUMNS, *SUN_COLUMNS, *CALENDAR_COLUMNS, *LEAD_COLUMNS, *LAG_COLUMNS,
     "knot_position", *B1_COLUMNS,
 )  # fmt: skip
-"""The 60 columns this module builds, in the order `columns.json` of a step-5 bundle lists."""
+"""The 60 columns this module builds, in the order `columns.json` of a bundle lists."""
 N_LAG_FREE: Final[int] = 37
 """The first 37 columns, which share one float32 standardiser."""
-_B1_START: Final[int] = STEP5_COLUMNS.index(B1_COLUMNS[0])
+_B1_START: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(B1_COLUMNS[0])
 _B1_FROM_TEMPERATURE: Final[tuple[int, ...]] = tuple(
     k for k, name in enumerate(B1_COLUMNS) if name.startswith("t_")
 )
@@ -799,8 +799,8 @@ def build_expected_rows(
 
 
 def _check_columns(bundle: Bundle) -> None:
-    if bundle.column_names != STEP5_COLUMNS:
-        msg = "the bundle's column order differs from the step-5 recipe's"
+    if bundle.column_names != PRIMARY_SUBSTATION_NN_V1_COLUMNS:
+        msg = "the bundle's column order differs from the Primary substation neural net v1 recipe's"
         raise ValueError(msg)
 
 
@@ -859,7 +859,9 @@ def raw_input_matrix(
         origin_index=origin_index,
         bundle=bundle,
     )
-    raw = np.zeros((n_primaries, INPUT_STEPS, len(STEP5_COLUMNS)), dtype=np.float32)
+    raw = np.zeros(
+        (n_primaries, INPUT_STEPS, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS)), dtype=np.float32
+    )
     for primary in bundle.primaries.iter_rows(named=True):
         p = primary["primary_index"]
         sun = sun_columns(
@@ -894,7 +896,7 @@ def raw_input_matrix(
             "target_grid_index": np.tile(target, n_primaries),
         }
     )
-    return keys, raw.reshape(n_primaries * INPUT_STEPS, len(STEP5_COLUMNS))
+    return keys, raw.reshape(n_primaries * INPUT_STEPS, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS))
 
 
 def standardise_input_matrix(
@@ -962,8 +964,8 @@ def build_input_matrix(
         The keys, the raw columns, and the standardised columns.
 
     Raises:
-        ValueError: If the bundle's column order differs from the step-5 recipe's, or if
-            `weather_init_time` is not `None` and is not a run in `summary`.
+        ValueError: If the bundle's column order differs from the Primary substation neural net v1
+            recipe's, or if `weather_init_time` is not `None` and is not a run in `summary`.
     """
     keys, raw = raw_input_matrix(
         bundle=bundle,

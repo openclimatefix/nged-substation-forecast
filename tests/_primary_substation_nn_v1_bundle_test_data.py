@@ -1,4 +1,6 @@
-"""A synthetic step-5 bundle with random weights, for the forecaster's and the asset's tests.
+"""A synthetic bundle of Primary substation neural net v1, for the forecaster's and asset's tests.
+
+The bundle has random weights.
 
 Importable by bare name via the ``pythonpath = ["tests"]`` pytest setting, from the package's own
 test suite and from the root integration tests alike.
@@ -9,7 +11,7 @@ from pathlib import Path
 from typing import Any, Final, TypedDict
 
 import numpy as np
-from substation_demand_forecaster.features import B1_COLUMNS, STEP5_COLUMNS
+from substation_demand_forecaster.features import B1_COLUMNS, PRIMARY_SUBSTATION_NN_V1_COLUMNS
 
 N_PRIMARIES = 2
 N_KNOTS = 4
@@ -70,7 +72,7 @@ SHARED = {
     },
 }
 
-STEP5: Final[dict[str, Any]] = {
+PRIMARY_SUBSTATION_NN_V1_CONFIG: Final[dict[str, Any]] = {
     "input_clip_sd": 5.0,
     "lead_scale_hours": 336.0,
     "lags": {
@@ -145,16 +147,18 @@ def _write_json(path: Path, obj: object) -> None:
 def write_bundle(
     root: Path, *, manifest_overrides: dict | None = None, cams_columns_source: str = "arm drop"
 ) -> Path:
-    """Write a synthetic two-Primary step-5 bundle with random weights under `root`.
+    """Write a synthetic bundle of Primary substation neural net v1 under `root`.
+
+    The bundle has two Primaries and random weights.
 
     Each Primary's `capacity_mw` differs from its `effective_capacity_mw`, and `model_release` is
     not 0, so a test can tell which of each pair the code read.
     """
-    step5 = root / "components" / "step5"
+    component_dir = root / "components" / "primary_substation_nn_v1"
     weights = []
     rng = np.random.default_rng(0)
     for seed in (0, 1):
-        path = step5 / "weights" / f"seed{seed}.npz"
+        path = component_dir / "weights" / f"seed{seed}.npz"
         path.parent.mkdir(parents=True, exist_ok=True)
         # `Any` values, because `ty` checks a `**` mapping of arrays against `allow_pickle: bool`.
         arrays: dict[str, Any] = {
@@ -170,13 +174,13 @@ def write_bundle(
         "model_release": 3,
         "research_git": {"commit": "0" * 40},
         "components": {
-            "step5": {
-                "kind": "demand_network_step5",
+            "primary_substation_nn_v1": {
+                "kind": "primary_substation_nn_v1",
                 "seeds": [0, 1],
                 "files": {
-                    "columns": "components/step5/columns.json",
-                    "standardisers": "components/step5/standardisers.json",
-                    "offset_knots": "components/step5/offset_knots.json",
+                    "columns": "components/primary_substation_nn_v1/columns.json",
+                    "standardisers": "components/primary_substation_nn_v1/standardisers.json",
+                    "offset_knots": "components/primary_substation_nn_v1/offset_knots.json",
                     "weights": weights,
                 },
             }
@@ -184,16 +188,25 @@ def write_bundle(
         "shared_files": {"config": "config.json", "primaries": "primaries.json"},
     } | (manifest_overrides or {})
     _write_json(root / "manifest.json", manifest)
-    b1 = STEP5["b1_constants"] | {"cams_columns_source": cams_columns_source}
-    step5_config = STEP5 | {"b1_constants": b1}
-    _write_json(root / "config.json", {"shared": SHARED, "components": {"step5": step5_config}})
+    b1 = PRIMARY_SUBSTATION_NN_V1_CONFIG["b1_constants"] | {
+        "cams_columns_source": cams_columns_source
+    }
+    primary_substation_nn_v1_config = PRIMARY_SUBSTATION_NN_V1_CONFIG | {"b1_constants": b1}
+    _write_json(
+        root / "config.json",
+        {
+            "shared": SHARED,
+            "components": {"primary_substation_nn_v1": primary_substation_nn_v1_config},
+        },
+    )
     _write_json(root / "primaries.json", {"primaries": PRIMARIES})
     _write_json(
-        step5 / "columns.json", [{"index": i, "name": n} for i, n in enumerate(STEP5_COLUMNS)]
+        component_dir / "columns.json",
+        [{"index": i, "name": n} for i, n in enumerate(PRIMARY_SUBSTATION_NN_V1_COLUMNS)],
     )
-    _write_json(step5 / "offset_knots.json", {"n_knots": N_KNOTS})
+    _write_json(component_dir / "offset_knots.json", {"n_knots": N_KNOTS})
     _write_json(
-        step5 / "standardisers.json",
+        component_dir / "standardisers.json",
         {
             "x37": {"mean": [0.0] * LAG_FREE, "std": [1.0] * LAG_FREE},
             "b1": {"mean": [0.0] * len(B1_COLUMNS), "std": [1.0] * len(B1_COLUMNS)},

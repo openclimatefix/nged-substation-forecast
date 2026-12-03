@@ -1,7 +1,7 @@
 [project]
 name = "substation_demand_forecaster"
 version = "0.2.1"
-description = "Inference of research's step-5 neural-network demand forecast for the Primaries, from an exported bundle"
+description = "Inference of research's Primary substation neural net v1 demand forecast for the Primaries, from an exported bundle"
 readme = "README.md"
 authors = [
     { name = "Jack Kelly", email = "jack@openclimatefix.org" }
