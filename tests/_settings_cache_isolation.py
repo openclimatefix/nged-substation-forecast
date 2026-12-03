@@ -15,12 +15,21 @@ to every test, in `tests/` and in each `packages/*/tests` suite alike.
 from collections.abc import Iterator
 
 import pytest
-from contracts.settings import get_settings
 
 
 @pytest.fixture(autouse=True)
 def _clear_settings_cache() -> Iterator[None]:
-    """Clear the `get_settings()` cache before the test runs, and again after its teardown."""
+    """Clear the `get_settings()` cache before the test runs, and again after its teardown.
+
+    The clear after teardown matters as much as the clear before. A module-scoped fixture of the
+    next test module is set up before this function-scoped fixture, so only the clear after the
+    previous test keeps a patched `Settings` out of that module-scoped fixture.
+    """
+    # Imported here, not at module level, because `-p` loads this plugin before pytest-cov starts
+    # measuring. A module-level import would leave the body of `contracts/settings.py` unmeasured
+    # in a `--cov` run.
+    from contracts.settings import get_settings
+
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
