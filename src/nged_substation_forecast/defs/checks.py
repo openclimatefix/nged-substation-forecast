@@ -26,7 +26,15 @@ report per-series staleness from inside Dagster, so they need the Dagster daemon
 ``cleaned_power_keeps_up_with_raw`` warns when the cleaned power table has fallen behind the raw
 ``power_time_series`` table it is built from.
 
-Both checks are ``AssetCheckSeverity.WARN`` and ``blocking=False``, and nothing either one's
+``power_sign_continuous_at_repair_instants`` warns when a series listed in
+``POWER_SIGN_CORRECTED_BEFORE`` has raw stored power that changes sign at the series' repair
+instant. Either the raw table was stored before the repair existed, or NGED has republished the
+readings with the correct sign and the repair negated them a second time. The stored values cannot
+tell the two causes apart, so the warning names both. ``evaluate_sign_repairs`` is the pure
+judgement, unit-testable without Dagster or Delta, and ``report_check_warning`` sends the warning
+to Sentry.
+
+All three checks are ``AssetCheckSeverity.WARN`` and ``blocking=False``, and nothing any one's
 *body* does can fail its own step: each sits under a catch-all which logs the traceback, reports
 the exception to Sentry (the run no longer fails, so the failure hook no longer fires) and
 returns an unhealthy result. Catching ``BaseException`` is what makes that absolute — a Rust
@@ -51,9 +59,10 @@ import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from typing import Final, Literal
 
 import polars as pl
+from contracts.power_schemas import POWER_SIGN_CORRECTED_BEFORE
 from contracts.settings import Settings
 from contracts.typing_utils import typeddict_to_dict
 from contracts.uri import ObjectStoreOptions, delta_table_exists, object_exists
@@ -71,7 +80,12 @@ from delta_store.cleaned_power_time_series import read_cleaning_provenance
 from deltalake import DeltaTable
 from nged_data.storage import time_series_coverage
 
-from nged_substation_forecast._sentry import report_check_degradation, report_power_freshness
+from nged_substation_forecast._sentry import (
+    POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT,
+    report_check_degradation,
+    report_check_warning,
+    report_power_freshness,
+)
 from nged_substation_forecast.defs.assets import power_time_series_and_metadata
 
 logger = logging.getLogger(__name__)
@@ -584,4 +598,347 @@ def cleaned_power_keeps_up_with_raw() -> AssetCheckResult:
             passed=False,
             severity=AssetCheckSeverity.WARN,
             description=f"Could not compare the cleaned power table with the raw one: {exc!r}",
+        )
+
+
+# ---------------------------------------------------------------------------
+# power_sign_continuous_at_repair_instants: does each stored sign repair still hold?
+# ---------------------------------------------------------------------------
+
+_SIGN_REPAIR_SEARCH_WINDOW: Final[timedelta] = timedelta(hours=2)
+"""How far either side of a repair instant the check looks for the reading next to the instant.
+
+The check compares the last reading in ``[instant - 2 h, instant)`` with the first reading in
+``[instant, instant + 2 h)``. Two hours spans four half-hourly readings on each side, so a gap of a
+few missing readings still leaves a pair to compare. The window is kept short because the check
+compares only the two readings next to the instant: a series' power drifts further from its value
+at the instant the longer the gap, and series 28, a grid supply point, flows in both directions.
+Over a 7-day mean window either side, a sign change was found at 25.7% of instants chosen at random
+from series 28's history, where no fault exists, against 0.1% for the two readings next to the
+instant with the floor in `_SIGN_REPAIR_MIN_MAGNITUDE_MW`.
+"""
+
+_SIGN_REPAIR_MIN_MAGNITUDE_MW: Final[float] = 20.0
+"""Both readings next to a repair instant must be at least this large, in MW, for a verdict.
+
+Below the floor a sign change is as likely to be a real reversal of flow as a fault, so the check
+reports the series as undecided and passes. The floor was set from series 28 alone. At instants
+chosen at random from series 28's history, the two readings next to the instant changed sign with
+both at least 20 MW at 0.1% of instants, where no fault exists. When the readings before every
+such instant were negated, to imitate the fault, the check saw the sign change at 74.7% of
+instants, and was undecided at 25.2%. The median absolute change between consecutive half-hourly
+readings of series 28 is 5.8 MW. At series 28's real repair instant the smaller of the two readings
+is 89.4 MW, 4.5 times the floor.
+"""
+
+SignRepairVerdictType = Literal["continuous", "sign_change", "undecided"]
+"""How the readings next to a repair instant compare.
+
+``continuous``: both readings are at least the floor in size and share a sign. ``sign_change``:
+both are at least the floor in size and their signs differ. ``undecided``: a reading is missing
+from the search window, or is smaller than the floor."""
+
+
+@dataclass(frozen=True)
+class SignRepairEvaluation:
+    """The readings next to one series' sign-repair instant, and the verdict on them.
+
+    ``power_before`` and ``time_before`` describe the last reading stamped before
+    ``corrected_before`` within the search window; ``power_after`` and ``time_after`` describe the
+    first reading stamped at or after ``corrected_before`` within the window. Each pair is
+    ``None`` when the window holds no reading on that side.
+    """
+
+    time_series_id: int
+    corrected_before: datetime
+    power_before: float | None
+    time_before: datetime | None
+    power_after: float | None
+    time_after: datetime | None
+    verdict: SignRepairVerdictType
+
+
+def _judge_sign_repair(
+    power_before: float | None, power_after: float | None, floor: float
+) -> SignRepairVerdictType:
+    """Compare the two readings next to a repair instant, as `SignRepairVerdictType` defines."""
+    if power_before is None or power_after is None:
+        return "undecided"
+    if abs(power_before) < floor or abs(power_after) < floor:
+        return "undecided"
+    return "sign_change" if (power_before < 0) != (power_after < 0) else "continuous"
+
+
+def evaluate_sign_repairs(
+    readings: pl.DataFrame,
+    corrected_before: Mapping[int, datetime],
+    search_window: timedelta,
+    floor: float,
+) -> list[SignRepairEvaluation]:
+    """Judge, for each listed series, whether its stored power changes sign at its repair instant.
+
+    Pure and deterministic, with no Dagster, Delta, or clock access, so it is unit-testable
+    directly. A reading stamped exactly at the instant counts as after the instant, matching the
+    ``<`` in ``PowerTimeSeries.correct_wrong_signs``, which negates only readings stamped before
+    the instant.
+
+    Args:
+        readings: Columns ``time_series_id`` (integer), ``time`` (``UTC_DATETIME_DTYPE``) and
+            ``power`` (float). Rows outside each series' search window, and rows of series not in
+            ``corrected_before``, are ignored. Row order does not matter.
+        corrected_before: Per ``time_series_id``, the instant before which the ingest negates the
+            series' power, as in ``POWER_SIGN_CORRECTED_BEFORE``.
+        search_window: How far either side of each instant to look for a reading.
+        floor: The smallest absolute power, in the series' own unit, either reading may have for
+            the check to reach a verdict.
+
+    Returns:
+        One evaluation per series in ``corrected_before``, sorted by ``time_series_id``.
+    """
+    evaluations = []
+    for time_series_id, instant in sorted(corrected_before.items()):
+        series = readings.filter(pl.col("time_series_id") == time_series_id)
+        before = series.filter(
+            pl.col("time") >= instant - search_window, pl.col("time") < instant
+        ).sort("time")
+        after = series.filter(
+            pl.col("time") >= instant, pl.col("time") < instant + search_window
+        ).sort("time")
+        # The reading nearest the instant on each side: the last before it, the first after it.
+        power_before = before["power"][-1] if before.height else None
+        power_after = after["power"][0] if after.height else None
+        evaluations.append(
+            SignRepairEvaluation(
+                time_series_id=time_series_id,
+                corrected_before=instant,
+                power_before=power_before,
+                time_before=before["time"][-1] if before.height else None,
+                power_after=power_after,
+                time_after=after["time"][0] if after.height else None,
+                verdict=_judge_sign_repair(
+                    power_before=power_before, power_after=power_after, floor=floor
+                ),
+            )
+        )
+    return evaluations
+
+
+def _describe_sign_repair(evaluation: SignRepairEvaluation, floor: float) -> str:
+    """One or more sentences stating what the readings next to one repair instant show.
+
+    A sign change names both causes that give those numbers, and what to do about each, because
+    the stored values cannot tell the two causes apart.
+    """
+    series_id = evaluation.time_series_id
+    instant = f"{evaluation.corrected_before:%Y-%m-%d %H:%M} UTC"
+    if evaluation.power_before is None or evaluation.time_before is None:
+        return (
+            f"Series {series_id} cannot be judged at its repair instant, {instant}: no stored"
+            f" reading in the {_hours(_SIGN_REPAIR_SEARCH_WINDOW)} before the instant."
+        )
+    if evaluation.power_after is None or evaluation.time_after is None:
+        return (
+            f"Series {series_id} cannot be judged at its repair instant, {instant}: no stored"
+            f" reading in the {_hours(_SIGN_REPAIR_SEARCH_WINDOW)} from the instant onwards."
+        )
+    readings = (
+        f"{evaluation.power_before:+.1f} MW at {evaluation.time_before:%H:%M}, then"
+        f" {evaluation.power_after:+.1f} MW at {evaluation.time_after:%H:%M}"
+    )
+    if evaluation.verdict == "undecided":
+        return (
+            f"Series {series_id} cannot be judged at its repair instant, {instant}: {readings},"
+            f" and the check needs both readings to be at least {floor:.0f} MW in size."
+        )
+    if evaluation.verdict == "continuous":
+        return (
+            f"Series {series_id}'s stored power keeps its sign across its repair instant,"
+            f" {instant}: {readings}."
+        )
+    return (
+        f"Series {series_id}'s stored power changes sign at its repair instant, {instant}:"
+        f" {readings}. A sign change at the instant means the readings on one side of the instant"
+        " carry the wrong sign, and one of two causes is at fault. If the raw power table was"
+        " stored before the repair in `POWER_SIGN_CORRECTED_BEFORE` existed, rebuild the raw power"
+        " table. If NGED has republished these readings with the correct sign, the repair has"
+        f" negated them a second time: remove series {series_id}'s entry from"
+        " `POWER_SIGN_CORRECTED_BEFORE`, then rebuild the raw power table."
+    )
+
+
+def _hours(duration: timedelta) -> str:
+    """Spell a whole number of hours, such as ``2 hours``."""
+    return f"{duration.total_seconds() / 3600:.0f} hours"
+
+
+_SIGN_REPAIR_TABLE_SCHEMA: Final[TableSchema] = TableSchema(
+    columns=[
+        TableColumn("time_series_id", "int"),
+        TableColumn("corrected_before", "string", description="The series' repair instant."),
+        TableColumn("power_before", "float", description="Last reading before the instant."),
+        TableColumn("power_after", "float", description="First reading from the instant on."),
+        TableColumn("verdict", "string", description="'continuous', 'sign_change' or 'undecided'."),
+    ]
+)
+"""Fixed schema for the per-series metadata table (required so an empty table still renders)."""
+
+
+def _round_power(power: float | None) -> float | None:
+    """Round a ``Float32`` reading to 0.1 MW, so the table shows 89.4 rather than 89.40000152."""
+    return None if power is None else round(power, 1)
+
+
+def _sign_repair_table_metadata(evaluations: list[SignRepairEvaluation]) -> MetadataValue:
+    """Render the evaluations as a Dagster table for the check's UI metadata."""
+    records = [
+        TableRecord(
+            {
+                "time_series_id": evaluation.time_series_id,
+                "corrected_before": evaluation.corrected_before.isoformat(),
+                "power_before": _round_power(evaluation.power_before),
+                "power_after": _round_power(evaluation.power_after),
+                "verdict": evaluation.verdict,
+            }
+        )
+        for evaluation in evaluations
+    ]
+    return MetadataValue.table(records, schema=_SIGN_REPAIR_TABLE_SCHEMA)
+
+
+def _read_readings_near_repair_instants(
+    raw_path: str,
+    storage_options: ObjectStoreOptions | None,
+    corrected_before: Mapping[int, datetime],
+) -> pl.DataFrame:
+    """Read each listed series' raw readings within the search window of its repair instant.
+
+    One scan per series, each filtered on ``time_series_id`` and ``time`` before anything else
+    touches the columns, so the filter pushes down to the Delta scan. The raw table holds billions
+    of rows, and a cast or a ``select`` of a derived column ahead of the filter would make Polars
+    read the whole table.
+
+    Returns:
+        Columns ``time_series_id``, ``time`` and ``power`` as stored, for the readings in
+        ``[instant - _SIGN_REPAIR_SEARCH_WINDOW, instant + _SIGN_REPAIR_SEARCH_WINDOW)`` of each
+        series.
+    """
+    options = typeddict_to_dict(storage_options)
+    frames = [
+        pl.scan_delta(raw_path, storage_options=options)
+        .filter(
+            pl.col("time_series_id") == time_series_id,
+            pl.col("time") >= instant - _SIGN_REPAIR_SEARCH_WINDOW,
+            pl.col("time") < instant + _SIGN_REPAIR_SEARCH_WINDOW,
+        )
+        .select("time_series_id", "time", "power")
+        .collect()
+        for time_series_id, instant in corrected_before.items()
+    ]
+    return pl.concat(frames)
+
+
+def _check_power_sign_continuity() -> AssetCheckResult:
+    """Read the readings next to each repair instant off the raw table and judge them.
+
+    Split out from the check itself so the check's ``except`` wraps the whole body.
+    """
+    corrected_before = dict(POWER_SIGN_CORRECTED_BEFORE)
+    if not corrected_before:
+        return AssetCheckResult(
+            passed=True,
+            description="No series is listed in `POWER_SIGN_CORRECTED_BEFORE`, so there is"
+            " nothing to check.",
+        )
+    settings = Settings()
+    storage_options = settings.storage_options
+    raw_path = settings.power_time_series_data_path
+    if not delta_table_exists(raw_path, storage_options):
+        return AssetCheckResult(
+            passed=True,
+            description=f"{raw_path} does not exist yet, so nothing is stored to check.",
+        )
+    readings = _read_readings_near_repair_instants(
+        raw_path=raw_path, storage_options=storage_options, corrected_before=corrected_before
+    )
+    evaluations = evaluate_sign_repairs(
+        readings=readings,
+        corrected_before=corrected_before,
+        search_window=_SIGN_REPAIR_SEARCH_WINDOW,
+        floor=_SIGN_REPAIR_MIN_MAGNITUDE_MW,
+    )
+    n_sign_changes = sum(evaluation.verdict == "sign_change" for evaluation in evaluations)
+    description = " ".join(
+        _describe_sign_repair(evaluation=evaluation, floor=_SIGN_REPAIR_MIN_MAGNITUDE_MW)
+        for evaluation in evaluations
+    )
+    if n_sign_changes:
+        # Best-effort: report_check_warning never raises, so a telemetry hiccup cannot cost the
+        # check its own result.
+        report_check_warning(
+            settings=settings,
+            check_name="power_sign_continuous_at_repair_instants",
+            message=description,
+            fingerprint_root=POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT,
+        )
+    return AssetCheckResult(
+        passed=n_sign_changes == 0,
+        severity=AssetCheckSeverity.WARN,
+        description=description,
+        metadata={
+            "n_sign_changes": n_sign_changes,
+            "n_undecided": sum(evaluation.verdict == "undecided" for evaluation in evaluations),
+            "sign_repairs": _sign_repair_table_metadata(evaluations),
+        },
+    )
+
+
+@asset_check(
+    asset=power_time_series_and_metadata,
+    blocking=False,
+    description=(
+        "Warn if a series listed in `POWER_SIGN_CORRECTED_BEFORE` has stored power that changes"
+        " sign at its repair instant: the raw power table was stored before the repair existed,"
+        " or NGED has republished the readings with the correct sign and the repair negated them"
+        " a second time."
+    ),
+)
+def power_sign_continuous_at_repair_instants() -> AssetCheckResult:
+    """Report whether each sign repair in ``POWER_SIGN_CORRECTED_BEFORE`` still holds.
+
+    Runs alongside every ``power_time_series_and_metadata`` materialisation, hourly in
+    ``power_time_series_and_metadata_job``. For each series listed in
+    ``POWER_SIGN_CORRECTED_BEFORE``, the check reads the raw ``power_time_series`` Delta table
+    within 2 hours either side of the series' repair instant. The check then compares the last
+    reading before the instant with the first reading at or after the instant. NGED's wrong-sign
+    readings stop at the instant, so stored power that changes sign there means the readings on
+    one side carry the wrong sign. When both readings are at least 20 MW in size and their signs
+    differ, the check warns and sends a Sentry warning tagged
+    ``asset_check:power_sign_continuous_at_repair_instants``. When both are at least 20 MW and
+    share a sign, the check passes. Anything else, a missing reading or a reading under 20 MW,
+    passes as undecided, with the reason in the description.
+
+    Two causes give the same numbers, so the warning names both. In the first cause, the raw
+    table was stored before the repair existed, because the ingest repairs only readings it has
+    not yet stored. The fix is to rebuild the raw table. In the second cause, NGED has
+    republished the readings with the correct sign, and a rebuild with the repair in place
+    negated them a second time. The fix is to remove the series' entry from
+    ``POWER_SIGN_CORRECTED_BEFORE``, then rebuild the raw table. The check compares only the two
+    readings next to each instant, so a republish that changes only older readings goes
+    unnoticed.
+
+    Cannot fail its own step: the whole body is guarded, so an unreadable table degrades to a
+    warning rather than failing the hourly production run.
+    """
+    try:
+        return _check_power_sign_continuity()
+    except BaseException as exc:
+        # The same guard as `power_data_is_fresh`, for the same reasons.
+        if isinstance(exc, KeyboardInterrupt | SystemExit | DagsterExecutionInterruptedError):
+            raise  # A cancelled run must cancel.
+        logger.exception("Could not evaluate the power sign repairs")
+        report_check_degradation(check_name="power_sign_continuous_at_repair_instants", exc=exc)
+        return AssetCheckResult(
+            passed=False,
+            severity=AssetCheckSeverity.WARN,
+            description=f"Could not evaluate the power sign repairs: {exc!r}",
         )

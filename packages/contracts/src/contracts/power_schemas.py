@@ -66,6 +66,11 @@ the readings from the instant onwards with a new query, which fixed the sign. NG
 carries the wrong sign: the earlier readings have not been republished. Should NGED republish them
 with the correct sign, the entry for series 28 has to be removed before the next rebuild, or our
 ingest will negate readings NGED has already corrected.
+
+The Dagster check ``power_sign_continuous_at_repair_instants`` warns when a listed series' stored
+power changes sign at the series' instant. Whoever adds an entry must confirm that the check gives
+a verdict for the new entry on the stored data. The check's 20 MW floor was set from series 28
+alone, so the check may report a series with smaller readings as undecided at every run.
 """
 
 
