@@ -128,14 +128,16 @@ when read on its own, so detecting the change needs
 **Every reading of series 28 (Bicker Fen 132kV, a grid supply point) whose `endTime` in NGED's JSON
 is before 08:30 UTC on 25 November 2026 has the wrong sign, and our ingest negates those readings.**
 Our ingest is the `power_time_series_and_metadata` Dagster asset, which parses NGED's files in
-`nged_data.read_nged_json` and stores each reading's `endTime` as `time`. NGED confirmed the
-instant, and the stored values agree: the reading with `endTime` 08:00 that day is -91.5 MW and the
-reading with `endTime` 08:30 is +89.4 MW. `PowerTimeSeries.correct_wrong_signs` applies the repair,
-using the per-series instants in `POWER_SIGN_CORRECTED_BEFORE`.
+`nged_data.read_nged_json` and stores each reading's `endTime` as `time`. We call 08:30 UTC on 25
+November 2026 series 28's sign-change time: it is the `endTime` of the first reading NGED stored
+with the correct sign. NGED confirmed the sign-change time, and the stored values agree: the reading
+with `endTime` 08:00 that day is -91.5 MW and the reading with `endTime` 08:30 is +89.4 MW.
+`PowerTimeSeries.correct_wrong_signs` applies the repair, using the per-series sign-change times in
+`POWER_SIGN_CORRECTED_BEFORE`.
 
 **The repair changes only series 28, the only series NGED has reported with the fault.** The
-`POWER_SIGN_CORRECTED_BEFORE` mapping lists each affected series with its own instant, so repairing
-another series with the same fault takes one more entry in that mapping.
+`POWER_SIGN_CORRECTED_BEFORE` mapping lists each affected series with its own sign-change time, so
+repairing another series with the same fault takes one more entry in that mapping.
 
 **The raw `power_time_series` Delta table already holds the wrong-sign readings, so it has to be
 rebuilt from NGED's bucket.** Our ingest skips readings it has already stored, so the repair changes
@@ -147,9 +149,23 @@ recomputed cleaned table.
 
 **Should NGED republish history with the correct sign, the series 28 entry in
 `POWER_SIGN_CORRECTED_BEFORE` has to be removed before the next rebuild, or our ingest would negate
-readings NGED had already corrected.** NGED produced the readings before the instant with one query
-and the readings from the instant onwards with a new query, which fixed the sign. An old file
-regenerated with the new query would therefore already carry the correct sign.
+readings NGED had already corrected.** NGED produced the readings before the sign-change time
+with one query and the readings from the sign-change time onwards with a new query, which fixed the
+sign. An old file regenerated with the new query would therefore already carry the correct sign.
+
+**The `power_sign_repair_matches_expected_readings` Dagster check warns when series 28's stored
+power around the sign-change time differs from a hard-coded copy of the correctly signed
+readings.** Two causes store the same wrong-signed readings, so the check cannot tell them apart: a
+raw table stored before the repair existed, and a rebuild that negated republished readings a second
+time. The check reads only the 8 readings from 06:30 to 10:00 UTC that day, so a republish that
+changes only older readings goes unnoticed. The detector proposed in [issue #804 (Detect a future
+silent change to NGED's power-stamp
+alignment)](https://github.com/openclimatefix/nged-substation-forecast/issues/804) looks for a
+republish that changes the readings' timestamps, so it would not see a republish that keeps the
+timestamps and changes only the sign. [Issue #1734 (Remove the series 28 sign repair and its check
+once NGED's history is
+corrected)](https://github.com/openclimatefix/nged-substation-forecast/issues/1734) tracks removing
+the repair once NGED republishes series 28 with the correct sign.
 
 ## Detecting a ramp needs a reference series, not a threshold
 

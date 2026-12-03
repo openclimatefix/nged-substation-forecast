@@ -55,17 +55,24 @@ no equivalent.
 POWER_SIGN_CORRECTED_BEFORE: Final[Mapping[int, datetime]] = {
     28: datetime(2026, 11, 25, 8, 30, tzinfo=UTC),
 }
-"""Per `time_series_id`, the instant before which NGED's power values have the wrong sign.
+"""Per `time_series_id`, the sign-change time before which NGED's power values have the wrong sign.
+
+A series' sign-change time is the `endTime` of the first reading NGED stored with the correct sign.
+The ingest negates every reading of the series stamped before its sign-change time.
 
 Series 28 is a grid supply point (Bicker Fen 132kV). NGED confirmed that the series has the correct
 sign from 08:30 UTC on 25 November 2026, the reading whose `endTime` in NGED's JSON is
-`2026-11-25 08:30:00 UTC`, and that every earlier value has the wrong sign. The instant comes from
-NGED's report, and the stored values agree with it: they change sign between the readings with
-`endTime` 08:00 and 08:30 that day. NGED produced the readings before the instant with one query and
-the readings from the instant onwards with a new query, which fixed the sign. NGED's archive still
-carries the wrong sign: the earlier readings have not been republished. Should NGED republish them
-with the correct sign, the entry for series 28 has to be removed before the next rebuild, or our
-ingest will negate readings NGED has already corrected.
+`2026-11-25 08:30:00 UTC`, and that every earlier value has the wrong sign. The sign-change time
+comes from NGED's report, and the stored values agree with it: they change sign between the readings
+with `endTime` 08:00 and 08:30 that day. NGED produced the readings before the sign-change time with
+one query and the readings from the sign-change time onwards with a new query, which fixed the sign.
+NGED's archive still carries the wrong sign: the earlier readings have not been republished. Should
+NGED republish them with the correct sign, the entry for series 28 has to be removed before the next
+rebuild, or our ingest will negate readings NGED has already corrected.
+
+The Dagster check ``power_sign_repair_matches_expected_readings`` warns when series 28's stored
+readings around its sign-change time differ from a hard-coded copy of the correctly signed readings.
+The check covers series 28 only, so a new entry needs its own expected readings in that check.
 """
 
 

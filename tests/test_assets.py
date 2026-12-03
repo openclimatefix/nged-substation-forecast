@@ -1788,6 +1788,7 @@ def test_definitions_resolve(env: Path) -> None:
     assert "nwp_has_no_unexpected_nulls" in check_keys
     assert "nwp_run_is_complete" in check_keys
     assert "cleaned_power_keeps_up_with_raw" in check_keys
+    assert "power_sign_repair_matches_expected_readings" in check_keys
 
     # A job whose AssetSelection names a missing asset resolves to an empty/wrong key set.
     for job_name, expected_assets in [

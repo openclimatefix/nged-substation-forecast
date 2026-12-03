@@ -1,9 +1,11 @@
 # Setting up Sentry telemetry
 
-How to point this project's error telemetry and power-freshness warnings at a Sentry.io project —
-first testing it from your laptop, then turning it on in production. This is the operational recipe;
-the design rationale (why an explicit failure hook rather than log capture, how the freshness
-warning models recovery) is on the [Send telemetry to
+How to point this project's error telemetry, power-freshness warnings, and the warnings of the check
+on series 28's [sign
+repair](../roadmap/data-cleaning.md#nged-stored-one-grid-supply-point-with-the-wrong-sign-and-our-ingest-repairs-it)
+at a Sentry.io project — first testing it from your laptop, then turning it on in production. This is
+the operational recipe; the design rationale (why an explicit failure hook rather than log capture,
+how the freshness warning models recovery) is on the [Send telemetry to
 Sentry](../architecture/production-deployment.md#send-telemetry-to-sentry) design page.
 
 Everything here is **opt-in**: with no `SENTRY_DSN` configured, every Sentry code path is a no-op,
@@ -133,6 +135,14 @@ Dagster on your laptop does **not** forward everything to Sentry:
   Delta table *will* emit one. The warning can't pollute production's issue, though: the event is
   fingerprinted per environment, so your `<name>-laptop` staleness forms its own Sentry issue,
   separate from production's. Resolve or ignore that Sentry issue as you like.
+- **The sign-repair warning *is* sent — if your local raw power table was stored before the
+  ingest began negating series 28's wrong-signed readings
+  ([why](../roadmap/data-cleaning.md#nged-stored-one-grid-supply-point-with-the-wrong-sign-and-our-ingest-repairs-it)).**
+  The `power_sign_repair_matches_expected_readings` asset check sends a `warning`-level event at
+  every ingest run until the raw power table is rebuilt, as [Operating the live
+  service](operations.md#degraded-input-data-nwp-feed-down-or-telemetry-stalled) explains under
+  "Reading the sign-repair check". The event is fingerprinted per
+  environment, so it forms its own Sentry issue, separate from production's.
 
 The failure hook's scope is the same in production. The [design
 page](../architecture/production-deployment.md#send-telemetry-to-sentry) explains why the failure
@@ -156,15 +166,17 @@ Two one-time console steps complete the setup:
    recovers, the code simply stops sending, so the Sentry issue's "last seen" timestamp stops
    advancing but the issue stays open until someone resolves it. Resolve it once you've confirmed
    recovery. Match the rule on the freshness event's message, not on `level:warning` alone, because
-   `retrying_asset:*` events are warnings too. Firing on regressions (plus a short project-level
+   `retrying_asset:*` events and an `asset_check:*` event from a check that found a fault in the
+   stored data are warnings too. Firing on regressions (plus a short project-level
    auto-resolve window) means a *new* stall after a recovery re-pages instead of silently appending
    to the old, unresolved issue.
 2. **Route events by their tags.** `fault_category:run_failed` means a scheduled job failed, so that
    cycle did not run — notify whoever is on for the next business day. Everything else belongs in a
    digest rather than a notification: `degraded_asset:*` (an asset carried on with reduced
-   function), `asset_check:*` (a check could not evaluate its own inputs, so one signal is unknown
-   rather than bad), and `retrying_asset:*` (a warning that an asset failed and will retry, sent on
-   the first failed attempt and followed by a `run_failed` event if every retry fails). Nothing here
+   function), `asset_check:*` (at `error` level, a check could not evaluate its own inputs, so one
+   signal is unknown rather than bad; at `warning` level, a check found a fault in the stored
+   data), and `retrying_asset:*` (a warning that an asset failed and will retry, sent on the first
+   failed attempt and followed by a `run_failed` event if every retry fails). Nothing here
    warrants waking anyone — see [Inherent stability](../design-philosophy/inherent-stability.md) for
    the uptime posture that makes that the right call.
 
