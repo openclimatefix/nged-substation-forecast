@@ -817,6 +817,11 @@ def _read_readings_near_repair_instants(
     of rows, and a cast or a ``select`` of a derived column ahead of the filter would make Polars
     read the whole table.
 
+    Args:
+        raw_path: The raw ``power_time_series`` Delta table.
+        storage_options: Object-store options for ``raw_path``, or ``None`` for a local path.
+        corrected_before: Per ``time_series_id``, the series' repair instant. Must not be empty.
+
     Returns:
         Columns ``time_series_id``, ``time`` and ``power`` as stored, for the readings in
         ``[instant - _SIGN_REPAIR_SEARCH_WINDOW, instant + _SIGN_REPAIR_SEARCH_WINDOW)`` of each
