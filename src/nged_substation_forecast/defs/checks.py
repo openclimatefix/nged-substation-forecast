@@ -632,6 +632,11 @@ def _differing_readings(
 ) -> list[str]:
     """Describe each expected reading that ``stored`` lacks or holds off by over ``tolerance``.
 
+    Args:
+        stored: Stored power, in MW, keyed by ``time``. Times absent from ``expected`` are ignored.
+        expected: Expected power, in MW, keyed by ``time``.
+        tolerance: The largest absolute difference, in MW, that still counts as a match.
+
     Returns:
         One phrase per differing reading, in time order, such as
         ``"06:30 stored -73.191 MW, expected +73.191 MW"``. Empty when every reading matches.
