@@ -139,8 +139,8 @@ for the "bouncing off zero" behaviour apparent-power metering produces.
   `PowerTimeSeries.correct_late_timestamps()` moves every reading stamped before that instant back
   by 30 minutes. The `correct_late_timestamps` docstring says why the repair has to run before
   `drop_implausible_rows()`.
-- **Repair a known wrong sign at the ingestion boundary**: NGED stored series 28 with the wrong
-  sign until 08:30 UTC on 25 November 2026 (`POWER_SIGN_CORRECTED_BEFORE`), so
+- **Repair a known wrong sign at the ingestion boundary**: NGED stored series 28's power with the
+  wrong sign until 08:30 UTC on 25 November 2026 (`POWER_SIGN_CORRECTED_BEFORE`), so
   `PowerTimeSeries.correct_wrong_signs()` negates the readings stamped before that instant.
 - **No lookahead bias**: `AllFeatures` carries `power_fcst_init_time` (when we make the forecast) as
   a distinct field from `nwp_init_time` (when the NWP model ran). Power lag features are nullified

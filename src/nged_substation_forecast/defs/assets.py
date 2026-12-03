@@ -159,9 +159,12 @@ def power_time_series_and_metadata(context: AssetExecutionContext) -> None:
     republish them, ``correct_late_timestamps`` must be removed before the next rebuild, or the
     ingest will move readings NGED has already realigned, putting them 30 minutes early.
 
-    One series also has its early readings negated. NGED stored series 28 with the wrong sign until
-    ``POWER_SIGN_CORRECTED_BEFORE``. Should NGED republish those readings with the correct sign, the
-    entry for series 28 must be removed before the next rebuild.
+    The stored power values are not always NGED's own either. NGED's feed carried the wrong sign for
+    series 28 until the instant that ``POWER_SIGN_CORRECTED_BEFORE`` lists for that series (08:30
+    UTC on 25 November 2026), so the ingest negates every series 28 reading stamped before that
+    instant. Should NGED republish those readings with the correct sign, the entry for series 28
+    must be removed before the next rebuild, or the ingest will negate readings NGED has already
+    corrected.
 
     WHAT IS DOWNLOADED. The downloaded-files list (``list_of_downloaded_files.parquet``, beside the
     metadata parquet) holds the path and ``LastModified`` of every file in the bucket listing that
