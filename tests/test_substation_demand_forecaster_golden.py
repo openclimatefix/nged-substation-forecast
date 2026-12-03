@@ -5,13 +5,8 @@ The tests read the bundle at `Settings().primary_substation_bundle_path`, which
 under the local artifacts folder. They skip when that directory holds no fixtures. The fixtures
 hold NGED telemetry, so they are not committed and the tests run on the workstation only. The
 tests read the weather and the cleaned power from production's own `nwp` and
-`cleaned_power_time_series` Delta tables, so they test the real read path. The fixtures are the
-expected values only.
-
-The paths come from a `Settings` built once when this module is imported, never from the shared
-`get_settings()` cache. Another test that points `DATA_PATH_INTERNAL` at a temporary folder can
-fill that cache while its environment is patched, and under pytest-xdist the golden tests could then
-run in the same worker and read an empty `nwp` table.
+`cleaned_power_time_series` Delta tables (through `get_settings()`), so they test the real read
+path. The fixtures are the expected values only.
 """
 
 import json
@@ -23,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
-from contracts.settings import Settings
+from contracts.settings import get_settings
 from nged_data.storage import scan_cleaned_power
 from substation_demand_forecaster.bundle import Bundle, load_bundle
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, summarise_runs
@@ -37,8 +32,7 @@ from substation_demand_forecaster.features import (
 )
 from substation_demand_forecaster.neural_network import QuantileForecast, forecast
 
-SETTINGS = Settings()
-BUNDLE_PATH = Path(SETTINGS.primary_substation_bundle_path)
+BUNDLE_PATH = Path(get_settings().primary_substation_bundle_path)
 HISTORY_DAYS = 13
 CAMS_COLUMNS = ("cams_prev_day_mean", "cams_prev_day_csi")
 
@@ -81,7 +75,7 @@ def _levels(columns: list[str], *, suffix: str) -> tuple[float, ...]:
 
 def _build(*, fixture: Path, bundle: Bundle) -> Run:
     day = datetime.fromisoformat(fixture.name.removeprefix("origin=")).replace(tzinfo=UTC)
-    settings = SETTINGS
+    settings = get_settings()
     cells = bundle.primaries["h3_index"].unique().to_list()
     nwp = pl.scan_delta(settings.nwp_data_path).filter(
         pl.col("nwp_model_id") == "ECMWF_ENS_0_25_degree",
