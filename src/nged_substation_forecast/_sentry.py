@@ -303,51 +303,35 @@ class AssetCheckWarning(Exception):
     """
 
 
-POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT: Final[str] = "power-sign-repair-mismatch"
-"""Stable fingerprint root for the ``power_sign_continuous_at_repair_instants`` warning.
-
-Combined with ``Settings.sentry_environment`` for the reason `POWER_DATA_STALE_FINGERPRINT`
-gives: every deployment then gets its own ongoing Sentry issue, and the hourly re-reports of one
-fault collapse into that issue rather than opening a fresh issue each hour."""
-
-
-def report_check_warning(
-    settings: Settings, check_name: str, message: str, fingerprint_root: str
-) -> None:
-    """Send an asset check's warning to Sentry as a warning-level event, or do nothing.
+def report_check_warning(settings: Settings, check_name: str, message: str) -> None:
+    """Send an asset check's warning to Sentry as a warning-level event.
 
     `report_check_degradation` reports a check that could not evaluate its inputs. This sender
     reports a check that did evaluate them and found a fault in the data. The event carries the
     same ``asset_check`` tag, so an alert rule routes both kinds of event to the same digest. The
     event's exception is an `AssetCheckWarning` built to carry ``message``. A synthesised
     exception has no stack trace for Sentry to group on, so the event is fingerprinted
-    ``[fingerprint_root, settings.sentry_environment]``.
+    ``[check_name, settings.sentry_environment]``: every deployment gets its own ongoing Sentry
+    issue, and the hourly re-reports of one fault collapse into that issue.
 
-    A no-op when ``settings.sentry_dsn`` is empty. Never raises: the caller is a check whose
-    whole body runs under a catch-all, and a raise here would discard the check's evaluation and
-    turn its warning into "could not evaluate".
+    A no-op when Sentry is uninitialised (empty DSN), like every other path here, and never raises:
+    the caller is a check whose whole body runs under a catch-all, and a raise here would discard
+    the check's evaluation and turn its warning into "could not evaluate".
 
     Args:
-        settings: The project settings carrying the Sentry DSN and environment.
-        check_name: The Dagster asset-check name, attached as the ``asset_check`` tag.
+        settings: The project settings carrying the Sentry environment.
+        check_name: The Dagster asset-check name, attached as the ``asset_check`` tag and used as
+            the first element of the event's fingerprint.
         message: The warning the check reports, naming the series and the readings at fault.
-        fingerprint_root: The first element of the event's fingerprint, constant for one kind of
-            warning, such as `POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT`.
     """
-    if not settings.sentry_dsn:
-        return
-    try:
-        _capture_tagged(
-            tag="asset_check",
-            value=check_name,
-            exc=AssetCheckWarning(message),
-            failure_note=f"Failed to report the {check_name} check's warning to Sentry",
-            fingerprint=[fingerprint_root, settings.sentry_environment],
-            level="warning",
-        )
-    except Exception:
-        # `_capture_tagged` already guards the send. This guard covers building its arguments.
-        logger.exception("Failed to report the %s check's warning to Sentry", check_name)
+    _capture_tagged(
+        tag="asset_check",
+        value=check_name,
+        exc=AssetCheckWarning(message),
+        failure_note=f"Failed to report the {check_name} check's warning to Sentry",
+        fingerprint=[check_name, settings.sentry_environment],
+        level="warning",
+    )
 
 
 POWER_DATA_STALE_FINGERPRINT: Final[str] = "nged-power-data-stale"

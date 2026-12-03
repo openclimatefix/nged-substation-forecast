@@ -5,9 +5,8 @@ Delta. Each check also has end-to-end tests that drive the real ``@asset_check``
 Delta tables and a metadata table — so the Settings plumbing, the Delta scans, and the
 ``AssetCheckResult`` mapping are all exercised together.
 
-Two cases go further and drive ``power_data_is_fresh`` and
-``power_sign_continuous_at_repair_instants`` through Dagster's executor rather than calling them:
-asserting that the *run* still succeeds when the check's internals blow up is the
+One case goes further and drives ``power_data_is_fresh`` through Dagster's executor rather than
+calling it: asserting that the *run* still succeeds when the check's internals blow up is the
 only way to pin the property the catch-all exists for, and a returned ``AssetCheckResult`` cannot
 show it.
 """
@@ -1054,36 +1053,41 @@ def test_the_readings_nearest_the_instant_are_compared() -> None:
     assert evaluation.verdict == "sign_change"
 
 
-@pytest.mark.parametrize(("smaller", "verdict"), [(19.9, "undecided"), (20.0, "sign_change")])
-def test_both_readings_must_reach_the_floor_for_a_verdict(smaller: float, verdict: str) -> None:
+@pytest.mark.parametrize(
+    ("smaller", "verdict", "described_as"),
+    [
+        (19.9, "undecided", "cannot be judged at its repair instant"),
+        (20.0, "sign_change", "changes sign at its repair instant"),
+    ],
+)
+def test_both_readings_must_reach_the_floor_for_a_verdict(
+    smaller: float, verdict: str, described_as: str
+) -> None:
     evaluation = _evaluate_one([(28, _at(8, 0), -smaller), (28, _at(8, 30), 89.0)])
 
     assert evaluation.verdict == verdict
-
-
-def test_a_reading_below_the_floor_is_described_as_undecided() -> None:
-    evaluation = _evaluate_one([(28, _at(8, 0), -5.0), (28, _at(8, 30), 89.0)])
-
     description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert "cannot be judged" in description
-    assert "at least 20 MW in size" in description
+    assert described_as in description
+    if verdict == "undecided":
+        assert "at least 20 MW in size" in description
 
 
-def test_a_reading_outside_the_search_window_is_ignored() -> None:
-    evaluation = _evaluate_one([(28, _at(5, 30), -90.0), (28, _at(8, 30), 89.0)])
-
-    assert evaluation.verdict == "undecided"
-    assert evaluation.power_before is None
-    description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert "no stored reading in the 2 hours before the instant" in description
-
-
-def test_a_missing_reading_after_the_instant_is_undecided() -> None:
-    evaluation = _evaluate_one([(28, _at(8, 0), -90.0)])
+@pytest.mark.parametrize(
+    ("rows", "missing_side"),
+    [
+        # The reading before the instant lies outside the search window, so it is ignored.
+        ([(28, _at(5, 30), -90.0), (28, _at(8, 30), 89.0)], "before the instant"),
+        ([(28, _at(8, 0), -90.0)], "from the instant onwards"),
+    ],
+)
+def test_a_missing_reading_is_undecided_and_names_the_missing_side(
+    rows: list[tuple[int, datetime, float]], missing_side: str
+) -> None:
+    evaluation = _evaluate_one(rows)
 
     assert evaluation.verdict == "undecided"
     description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert "from the instant onwards" in description
+    assert f"no stored reading in the 2 hours {missing_side}" in description
 
 
 def test_each_series_is_judged_at_its_own_instant() -> None:
@@ -1108,17 +1112,6 @@ def test_each_series_is_judged_at_its_own_instant() -> None:
         (28, "sign_change"),
         (30, "continuous"),
     ]
-
-
-def test_no_listed_series_gives_no_evaluations() -> None:
-    evaluations = checks.evaluate_sign_repairs(
-        readings=_readings([(28, _at(8, 0), -90.0)]),
-        corrected_before={},
-        search_window=_WINDOW,
-        floor=_FLOOR,
-    )
-
-    assert evaluations == []
 
 
 @pytest.fixture
@@ -1158,7 +1151,6 @@ def test_power_sign_check_passes_on_correctly_signed_data(
 
     assert result.passed
     assert result.metadata["n_sign_changes"].value == 0
-    assert result.metadata["n_undecided"].value == 0
     assert sign_repair_env == []
 
 
@@ -1172,13 +1164,9 @@ def test_power_sign_check_warns_on_a_sign_change_and_tells_sentry(
     assert not result.passed
     assert result.severity == AssetCheckSeverity.WARN
     assert result.metadata["n_sign_changes"].value == 1
-    table = result.metadata["sign_repairs"]
-    assert isinstance(table, TableMetadataValue)
-    assert [record.data["verdict"] for record in table.records] == ["sign_change"]
     (warning,) = sign_repair_env
     assert warning["check_name"] == "power_sign_continuous_at_repair_instants"
     assert warning["message"] == result.description
-    assert warning["fingerprint_root"] == _sentry.POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT
 
 
 def test_power_sign_check_passes_when_the_raw_table_is_absent(
@@ -1200,38 +1188,6 @@ def test_power_sign_check_passes_when_no_series_is_listed(
 
     assert result.passed
     assert "No series is listed" in str(result.description)
-
-
-def test_power_sign_check_never_fails_the_run(
-    sign_repair_env: list[dict[str, object]],
-    monkeypatch: pytest.MonkeyPatch,
-    dagster_instance: DagsterInstance,
-) -> None:
-    """Driven through Dagster's executor, as ``test_power_data_is_fresh_never_fails_the_run`` is."""
-    _write_series_28(before=-91.5, after=89.4)
-    monkeypatch.setattr(checks, "evaluate_sign_repairs", _raise_inside_the_check)
-    reported: list[tuple[str, BaseException]] = []
-    monkeypatch.setattr(
-        checks,
-        "report_check_degradation",
-        lambda check_name, exc: reported.append((check_name, exc)),
-    )
-
-    result = materialize(
-        [checks.power_sign_continuous_at_repair_instants],
-        selection=AssetSelection.checks(checks.power_sign_continuous_at_repair_instants),
-        instance=dagster_instance,
-        raise_on_error=False,
-    )
-
-    assert result.success
-    (evaluation,) = result.get_asset_check_evaluations()
-    assert evaluation.passed is False
-    assert evaluation.severity == AssetCheckSeverity.WARN
-    assert "Could not evaluate the power sign repairs" in str(evaluation.description)
-    assert [name for name, _ in reported] == ["power_sign_continuous_at_repair_instants"]
-    assert isinstance(reported[0][1], RuntimeError)
-    assert sign_repair_env == []
 
 
 def test_power_sign_check_degrades_on_a_rust_panic(

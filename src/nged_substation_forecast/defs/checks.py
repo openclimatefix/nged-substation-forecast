@@ -28,11 +28,7 @@ report per-series staleness from inside Dagster, so they need the Dagster daemon
 
 ``power_sign_continuous_at_repair_instants`` warns when a series listed in
 ``POWER_SIGN_CORRECTED_BEFORE`` has raw stored power that changes sign at the series' repair
-instant. Either the raw table was stored before the repair existed, or NGED has republished the
-readings with the correct sign and the repair negated them a second time. The stored values cannot
-tell the two causes apart, so the warning names both. ``evaluate_sign_repairs`` is the pure
-judgement, unit-testable without Dagster or Delta, and ``report_check_warning`` sends the warning
-to Sentry.
+instant.
 
 All three checks are ``AssetCheckSeverity.WARN`` and ``blocking=False``, and nothing any one's
 *body* does can fail its own step: each sits under a catch-all which logs the traceback, reports
@@ -81,7 +77,6 @@ from deltalake import DeltaTable
 from nged_data.storage import time_series_coverage
 
 from nged_substation_forecast._sentry import (
-    POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT,
     report_check_degradation,
     report_check_warning,
     report_power_freshness,
@@ -614,8 +609,8 @@ few missing readings still leaves a pair to compare. The window is kept short be
 compares only the two readings next to the instant: a series' power drifts further from its value
 at the instant the longer the gap, and series 28, a grid supply point, flows in both directions.
 Over a 7-day mean window either side, a sign change was found at 25.7% of instants chosen at random
-from series 28's history, where no fault exists, against 0.1% for the two readings next to the
-instant with the floor in `_SIGN_REPAIR_MIN_MAGNITUDE_MW`.
+from series 28's history, where no fault exists. `_SIGN_REPAIR_MIN_MAGNITUDE_MW` gives the rate
+for the two readings next to the instant.
 """
 
 _SIGN_REPAIR_MIN_MAGNITUDE_MW: Final[float] = 20.0
@@ -731,15 +726,19 @@ def _describe_sign_repair(evaluation: SignRepairEvaluation, floor: float) -> str
     """
     series_id = evaluation.time_series_id
     instant = f"{evaluation.corrected_before:%Y-%m-%d %H:%M} UTC"
-    if evaluation.power_before is None or evaluation.time_before is None:
-        return (
-            f"Series {series_id} cannot be judged at its repair instant, {instant}: no stored"
-            f" reading in the {_hours(_SIGN_REPAIR_SEARCH_WINDOW)} before the instant."
+    if (
+        evaluation.power_before is None
+        or evaluation.time_before is None
+        or evaluation.power_after is None
+        or evaluation.time_after is None
+    ):
+        missing_side = (
+            "before the instant" if evaluation.power_before is None else "from the instant onwards"
         )
-    if evaluation.power_after is None or evaluation.time_after is None:
+        window_hours = int(_SIGN_REPAIR_SEARCH_WINDOW.total_seconds() // 3600)
         return (
             f"Series {series_id} cannot be judged at its repair instant, {instant}: no stored"
-            f" reading in the {_hours(_SIGN_REPAIR_SEARCH_WINDOW)} from the instant onwards."
+            f" reading in the {window_hours} hours {missing_side}."
         )
     readings = (
         f"{evaluation.power_before:+.1f} MW at {evaluation.time_before:%H:%M}, then"
@@ -764,45 +763,6 @@ def _describe_sign_repair(evaluation: SignRepairEvaluation, floor: float) -> str
         f" negated them a second time: remove series {series_id}'s entry from"
         " `POWER_SIGN_CORRECTED_BEFORE`, then rebuild the raw power table."
     )
-
-
-def _hours(duration: timedelta) -> str:
-    """Spell a whole number of hours, such as ``2 hours``."""
-    return f"{duration.total_seconds() / 3600:.0f} hours"
-
-
-_SIGN_REPAIR_TABLE_SCHEMA: Final[TableSchema] = TableSchema(
-    columns=[
-        TableColumn("time_series_id", "int"),
-        TableColumn("corrected_before", "string", description="The series' repair instant."),
-        TableColumn("power_before", "float", description="Last reading before the instant."),
-        TableColumn("power_after", "float", description="First reading from the instant on."),
-        TableColumn("verdict", "string", description="'continuous', 'sign_change' or 'undecided'."),
-    ]
-)
-"""Fixed schema for the per-series metadata table (required so an empty table still renders)."""
-
-
-def _round_power(power: float | None) -> float | None:
-    """Round a ``Float32`` reading to 0.1 MW, so the table shows 89.4 rather than 89.40000152."""
-    return None if power is None else round(power, 1)
-
-
-def _sign_repair_table_metadata(evaluations: list[SignRepairEvaluation]) -> MetadataValue:
-    """Render the evaluations as a Dagster table for the check's UI metadata."""
-    records = [
-        TableRecord(
-            {
-                "time_series_id": evaluation.time_series_id,
-                "corrected_before": evaluation.corrected_before.isoformat(),
-                "power_before": _round_power(evaluation.power_before),
-                "power_after": _round_power(evaluation.power_after),
-                "verdict": evaluation.verdict,
-            }
-        )
-        for evaluation in evaluations
-    ]
-    return MetadataValue.table(records, schema=_SIGN_REPAIR_TABLE_SCHEMA)
 
 
 def _read_readings_near_repair_instants(
@@ -883,17 +843,12 @@ def _check_power_sign_continuity() -> AssetCheckResult:
             settings=settings,
             check_name="power_sign_continuous_at_repair_instants",
             message=description,
-            fingerprint_root=POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT,
         )
     return AssetCheckResult(
         passed=n_sign_changes == 0,
         severity=AssetCheckSeverity.WARN,
         description=description,
-        metadata={
-            "n_sign_changes": n_sign_changes,
-            "n_undecided": sum(evaluation.verdict == "undecided" for evaluation in evaluations),
-            "sign_repairs": _sign_repair_table_metadata(evaluations),
-        },
+        metadata={"n_sign_changes": n_sign_changes},
     )
 
 

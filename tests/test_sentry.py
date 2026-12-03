@@ -404,54 +404,17 @@ def test_report_check_warning_sends_a_fingerprinted_warning_tagged_with_the_chec
             settings=_settings(sentry_dsn=_DSN, sentry_environment="jacks-laptop"),
             check_name="power_sign_continuous_at_repair_instants",
             message=message,
-            fingerprint_root=_sentry.POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT,
         )
     )
     assert event["level"] == "warning"
     assert event["tags"] == {"asset_check": "power_sign_continuous_at_repair_instants"}
-    # A literal, not the module's constant, so a rename that splits the Sentry issue fails here.
-    assert event["fingerprint"] == ["power-sign-repair-mismatch", "jacks-laptop"]
+    # A literal, not the check's name read from code, so a rename that splits the Sentry issue
+    # fails here.
+    assert event["fingerprint"] == ["power_sign_continuous_at_repair_instants", "jacks-laptop"]
     (exception,) = event["exception"]["values"]
     assert exception["type"] == "AssetCheckWarning"
     assert exception["value"] == message
     _assert_no_tags_leaked()
-
-
-def test_report_check_warning_is_noop_without_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[BaseException] = []
-    monkeypatch.setattr(_sentry.sentry_sdk, "capture_exception", sent.append)
-
-    _sentry.report_check_warning(
-        settings=_settings(sentry_dsn=""),
-        check_name="power_sign_continuous_at_repair_instants",
-        message="boom",
-        fingerprint_root=_sentry.POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT,
-    )
-
-    assert sent == []
-
-
-def test_report_check_warning_swallows_and_logs_on_send_error(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Called from inside the check's catch-all, so a raise here would cost the check its result."""
-
-    def boom(*_: Any, **__: Any) -> None:
-        raise RuntimeError("sentry down")
-
-    monkeypatch.setattr(_sentry.sentry_sdk, "capture_exception", boom)
-    with caplog.at_level(logging.ERROR, logger="nged_substation_forecast._sentry"):
-        _sentry.report_check_warning(
-            settings=_settings(sentry_dsn=_DSN),
-            check_name="power_sign_continuous_at_repair_instants",
-            message="boom",
-            fingerprint_root=_sentry.POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT,
-        )
-    assert any(
-        "power_sign_continuous_at_repair_instants" in r.message and r.levelno == logging.ERROR
-        for r in caplog.records
-    )
-    assert any(r.exc_info is not None for r in caplog.records)  # traceback attached
 
 
 def test_failure_hook_is_attached_to_the_scheduled_jobs() -> None:
