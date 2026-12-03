@@ -299,6 +299,24 @@ def test_correct_wrong_signs_negates_only_the_wrong_readings(
     assert corrected["time"].to_list() == [time]
 
 
+def test_correct_wrong_signs_handles_several_series(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each listed series is negated before its own instant, and an unlisted series is left alone.
+
+    A loop that overwrote the mask instead of ORing one condition per series passes the
+    single-entry cases above and fails here.
+    """
+    monkeypatch.setitem(POWER_SIGN_CORRECTED_BEFORE, 30, datetime(2026, 6, 1, tzinfo=UTC))
+    time = datetime(2026, 1, 1, 0, 30, tzinfo=UTC)
+    frame = pl.DataFrame(
+        {"time_series_id": [28, 30, 31], "time": [time] * 3, "power": [5.0, 5.0, 5.0]},
+        schema_overrides={"time": PowerTimeSeries.dtypes["time"]},
+    )
+
+    corrected = PowerTimeSeries.correct_wrong_signs(frame)
+
+    assert corrected["power"].to_list() == [-5.0, -5.0, 5.0]
+
+
 def _cleaned_frame(rows: list[tuple[int, datetime, float, str | None]]) -> pl.DataFrame:
     return pl.DataFrame(
         {

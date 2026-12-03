@@ -141,8 +141,9 @@ another series with the same fault takes one more entry in that mapping.
 rebuilt from NGED's bucket.** Our ingest skips readings it has already stored, so the repair changes
 only readings the ingest has not yet stored. NGED's files still carry the wrong sign, so a rebuild
 with the repair in place stores the corrected values. Rebuilding is the same maintenance route as
-for the timestamp repair above. The `cleaned_power_time_series` table has to be rebuilt after the
-raw table.
+for the timestamp repair above. The `clean_nged_power_data` asset recomputes `cleaned_power_time_series`
+whenever the raw table's identity or version changes, so a rebuilt raw table is followed by a
+recomputed cleaned table.
 
 **Should NGED republish history with the correct sign, the series 28 entry in
 `POWER_SIGN_CORRECTED_BEFORE` has to be removed before the next rebuild, or our ingest would negate
