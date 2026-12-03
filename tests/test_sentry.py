@@ -398,19 +398,19 @@ def test_report_check_warning_sends_a_fingerprinted_warning_tagged_with_the_chec
     hourly re-reports into one issue per deployment. Asserted on the built event — see
     ``_build_one_event``.
     """
-    message = "Series 28's stored power changes sign at its repair instant."
+    message = "Series 28's stored power differs from the expected correctly signed readings."
     event = _build_one_event(
         lambda: _sentry.report_check_warning(
             settings=_settings(sentry_dsn=_DSN, sentry_environment="jacks-laptop"),
-            check_name="power_sign_continuous_at_repair_instants",
+            check_name="power_sign_repair_matches_expected_readings",
             message=message,
         )
     )
     assert event["level"] == "warning"
-    assert event["tags"] == {"asset_check": "power_sign_continuous_at_repair_instants"}
+    assert event["tags"] == {"asset_check": "power_sign_repair_matches_expected_readings"}
     # A literal, not the check's name read from code, so a rename that splits the Sentry issue
     # fails here.
-    assert event["fingerprint"] == ["power_sign_continuous_at_repair_instants", "jacks-laptop"]
+    assert event["fingerprint"] == ["power_sign_repair_matches_expected_readings", "jacks-laptop"]
     (exception,) = event["exception"]["values"]
     assert exception["type"] == "AssetCheckWarning"
     assert exception["value"] == message

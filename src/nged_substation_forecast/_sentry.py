@@ -30,8 +30,8 @@ laptops and CI need no Sentry configuration:
   one direction of a two-way state (stale vs recovered), recovery is signalled by the events
   *stopping* and is resolved by the operator — see the design page's freshness section.
   `report_check_warning` sends another asset check's warning the same way, tagged ``asset_check``
-  with the check's name: today, ``power_sign_continuous_at_repair_instants`` when a series' stored
-  power changes sign at the instant its sign repair stops.
+  with the check's name: today, ``power_sign_repair_matches_expected_readings`` when series 28's
+  stored power around its sign-change time differs from the correctly signed readings.
 
 The ``environment`` tag (``Settings.sentry_environment``) separates deployments: ``production``
 on the always-on box, ``<name>-laptop`` on each developer's machine. An alert rule scoped to

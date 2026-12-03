@@ -25,7 +25,7 @@ defs = Definitions(
     asset_checks=[
         checks.power_data_is_fresh,
         checks.cleaned_power_keeps_up_with_raw,
-        checks.power_sign_continuous_at_repair_instants,
+        checks.power_sign_repair_matches_expected_readings,
     ],
     jobs=[jobs.register_experiment_job],
     schedules=[

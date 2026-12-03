@@ -1,6 +1,6 @@
 """Tests for the three data-health asset checks and their pure evaluation cores.
 
-The pure ``evaluate_power_freshness`` and ``evaluate_sign_repairs`` cases need neither Dagster nor
+The pure ``evaluate_power_freshness`` and ``_differing_readings`` cases need neither Dagster nor
 Delta. Each check also has end-to-end tests that drive the real ``@asset_check`` — writing temp
 Delta tables and a metadata table — so the Settings plumbing, the Delta scans, and the
 ``AssetCheckResult`` mapping are all exercised together.
@@ -964,239 +964,101 @@ def test_read_expected_ids_and_fault_notes_copes_with_no_metadata_table(tmp_path
     )
 
 
-# --- power_sign_continuous_at_repair_instants ----------------------------------------------------
+# --- power_sign_repair_matches_expected_readings -------------------------------------------------
 
-_REPAIR_INSTANT = datetime(2026, 11, 25, 8, 30, tzinfo=UTC)
-_WINDOW = timedelta(hours=2)
-_FLOOR = 20.0
-
-
-def _at(hour: int, minute: int) -> datetime:
-    """A time on the day of ``_REPAIR_INSTANT``."""
-    return datetime(2026, 11, 25, hour, minute, tzinfo=UTC)
+_EXPECTED = checks._SERIES_28_EXPECTED_POWER_MW
+_TIMES = sorted(_EXPECTED)
 
 
-def _readings(rows: list[tuple[int, datetime, float]]) -> pl.DataFrame:
-    """Build a raw-power frame from ``(time_series_id, time, power)`` rows, with stored dtypes."""
-    ids, times, powers = zip(*rows, strict=True)
-    return pl.DataFrame(
-        {
-            "time_series_id": pl.Series(ids, dtype=pl.Int32),
-            "time": pl.Series(times).cast(UTC_DATETIME_DTYPE),
-            "power": pl.Series(powers, dtype=pl.Float32),
-        }
-    )
+def _negated(times: list[datetime]) -> dict[datetime, float]:
+    """The expected readings, with those at ``times`` negated."""
+    return {time: -power if time in times else power for time, power in _EXPECTED.items()}
 
 
-def _evaluate_one(
-    rows: list[tuple[int, datetime, float]],
-) -> checks.SignRepairEvaluation:
-    """Evaluate series 28 alone, repaired before ``_REPAIR_INSTANT``."""
-    (evaluation,) = checks.evaluate_sign_repairs(
-        readings=_readings(rows),
-        corrected_before={28: _REPAIR_INSTANT},
-        search_window=_WINDOW,
-        floor=_FLOOR,
-    )
-    return evaluation
+def _differing(stored: dict[datetime, float]) -> list[str]:
+    return checks._differing_readings(stored=stored, expected=_EXPECTED, tolerance=0.01)
 
 
-def test_a_series_that_keeps_its_sign_across_the_instant_is_continuous() -> None:
-    evaluation = _evaluate_one([(28, _at(8, 0), 91.5), (28, _at(8, 30), 89.4)])
-
-    assert evaluation.verdict == "continuous"
-    description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert "keeps its sign" in description
-    assert "+91.5 MW at 08:00, then +89.4 MW at 08:30" in description
+def test_matching_readings_differ_nowhere() -> None:
+    assert _differing(dict(_EXPECTED)) == []
 
 
-@pytest.mark.parametrize(("before", "after"), [(-91.5, 89.4), (91.5, -89.4)])
-def test_a_sign_change_at_the_instant_is_flagged_and_names_both_causes(
-    before: float, after: float
-) -> None:
-    evaluation = _evaluate_one([(28, _at(8, 0), before), (28, _at(8, 30), after)])
-
-    assert evaluation.verdict == "sign_change"
-    description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert description.startswith(
-        "Series 28's stored power changes sign at its repair instant, 2026-11-25 08:30 UTC:"
-    )
-    assert f"{before:+.1f} MW at 08:00, then {after:+.1f} MW at 08:30" in description
-    # Both causes, and the fix for each.
-    assert "stored before the repair in `POWER_SIGN_CORRECTED_BEFORE` existed" in description
-    assert "remove series 28's entry from `POWER_SIGN_CORRECTED_BEFORE`" in description
-
-
-def test_a_reading_stamped_exactly_at_the_instant_counts_as_after_the_instant() -> None:
-    """The same ``<`` as ``correct_wrong_signs``: the reading at the instant was never negated."""
-    evaluation = _evaluate_one(
-        [(28, _at(8, 0), -90.0), (28, _at(8, 30), 89.0), (28, _at(9, 0), 85.0)]
-    )
-
-    assert evaluation.verdict == "sign_change"
-    assert evaluation.time_before == _at(8, 0)
-    assert evaluation.time_after == _REPAIR_INSTANT
-
-
-def test_the_readings_nearest_the_instant_are_compared() -> None:
-    """The last reading before the instant and the first after it, not the window's ends."""
-    evaluation = _evaluate_one(
-        [
-            (28, _at(7, 0), 50.0),
-            (28, _at(8, 0), -90.0),
-            (28, _at(8, 30), 89.0),
-            (28, _at(9, 30), -60.0),
-        ]
-    )
-
-    assert (evaluation.power_before, evaluation.power_after) == (-90.0, 89.0)
-    assert (evaluation.time_before, evaluation.time_after) == (_at(8, 0), _at(8, 30))
-    assert evaluation.verdict == "sign_change"
-
-
-def test_the_fix_for_a_sign_change_names_the_series_at_fault() -> None:
-    (evaluation,) = checks.evaluate_sign_repairs(
-        readings=_readings([(30, _at(8, 0), -90.0), (30, _at(8, 30), 89.0)]),
-        corrected_before={30: _REPAIR_INSTANT},
-        search_window=_WINDOW,
-        floor=_FLOOR,
-    )
-
-    description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert description.startswith("Series 30's stored power changes sign")
-    assert "remove series 30's entry from `POWER_SIGN_CORRECTED_BEFORE`" in description
-
-
-@pytest.mark.parametrize(
-    ("smaller", "verdict", "described_as"),
-    [
-        (19.9, "undecided", "cannot be judged at its repair instant"),
-        (20.0, "sign_change", "changes sign at its repair instant"),
-    ],
-)
-def test_both_readings_must_reach_the_floor_for_a_verdict(
-    smaller: float, verdict: str, described_as: str
-) -> None:
-    evaluation = _evaluate_one([(28, _at(8, 0), -smaller), (28, _at(8, 30), 89.0)])
-
-    assert evaluation.verdict == verdict
-    description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert described_as in description
-    if verdict == "undecided":
-        assert "at least 20 MW in size" in description
-
-
-@pytest.mark.parametrize(
-    ("rows", "missing_side"),
-    [
-        # The reading before the instant lies outside the search window, so it is ignored.
-        ([(28, _at(5, 30), -90.0), (28, _at(8, 30), 89.0)], "before the instant"),
-        ([(28, _at(8, 0), -90.0)], "from the instant onwards"),
-    ],
-)
-def test_a_missing_reading_is_undecided_and_names_the_missing_side(
-    rows: list[tuple[int, datetime, float]], missing_side: str
-) -> None:
-    evaluation = _evaluate_one(rows)
-
-    assert evaluation.verdict == "undecided"
-    description = checks._describe_sign_repair(evaluation=evaluation, floor=_FLOOR)
-    assert f"no stored reading in the 2 hours {missing_side}" in description
-
-
-def test_the_search_window_includes_its_lower_edge_and_excludes_its_upper_edge() -> None:
-    """The window is ``[instant - 2 h, instant)`` before and ``[instant, instant + 2 h)`` after."""
-    evaluation = _evaluate_one([(28, _at(6, 30), -90.0), (28, _at(10, 30), 89.0)])
-
-    assert (evaluation.time_before, evaluation.power_before) == (_at(6, 30), -90.0)
-    assert (evaluation.time_after, evaluation.power_after) == (None, None)
-
-
-def test_rows_out_of_time_order_give_the_same_evaluation() -> None:
-    """Reversed rows put the window's far ends where the readings nearest the instant belong."""
-    rows = [
-        (28, _at(7, 0), 50.0),
-        (28, _at(8, 0), -90.0),
-        (28, _at(8, 30), 89.0),
-        (28, _at(9, 30), -60.0),
-    ]
-
-    reversed_evaluation = _evaluate_one(rows[::-1])
-
-    assert reversed_evaluation == _evaluate_one(rows)
-    assert (reversed_evaluation.power_before, reversed_evaluation.power_after) == (-90.0, 89.0)
-
-
-def test_each_series_is_judged_at_its_own_instant() -> None:
-    other_instant = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
-    readings = _readings(
-        [
-            (28, _at(8, 0), -90.0),
-            (28, _at(8, 30), 89.0),
-            (30, other_instant - timedelta(minutes=30), 40.0),
-            (30, other_instant, 41.0),
-        ]
-    )
-
-    evaluations = checks.evaluate_sign_repairs(
-        readings=readings,
-        corrected_before={30: other_instant, 28: _REPAIR_INSTANT},
-        search_window=_WINDOW,
-        floor=_FLOOR,
-    )
-
-    assert [(e.time_series_id, e.verdict) for e in evaluations] == [
-        (28, "sign_change"),
-        (30, "continuous"),
+def test_the_unrepaired_sign_names_the_four_readings_before_the_sign_change() -> None:
+    assert _differing(_negated(_TIMES[:4])) == [
+        "06:30 stored -73.191 MW, expected +73.191 MW",
+        "07:00 stored -77.437 MW, expected +77.437 MW",
+        "07:30 stored -83.715 MW, expected +83.715 MW",
+        "08:00 stored -91.483 MW, expected +91.483 MW",
     ]
 
 
-def test_series_sharing_one_instant_are_judged_on_their_own_readings() -> None:
-    """Series 30's readings sit between series 28's, inside the same search window."""
-    readings = _readings(
-        [
-            (28, _at(8, 0), -90.0),
-            (30, _at(8, 15), 50.0),
-            (28, _at(8, 30), 89.0),
-            (30, _at(8, 45), 51.0),
-        ]
-    )
-
-    evaluations = checks.evaluate_sign_repairs(
-        readings=readings,
-        corrected_before={28: _REPAIR_INSTANT, 30: _REPAIR_INSTANT},
-        search_window=_WINDOW,
-        floor=_FLOOR,
-    )
-
-    assert [(e.time_series_id, e.verdict) for e in evaluations] == [
-        (28, "sign_change"),
-        (30, "continuous"),
+def test_a_double_negation_names_the_four_readings_from_the_sign_change() -> None:
+    assert [phrase[:5] for phrase in _differing(_negated(_TIMES[4:]))] == [
+        "08:30",
+        "09:00",
+        "09:30",
+        "10:00",
     ]
+
+
+def test_a_missing_reading_differs() -> None:
+    stored = dict(_EXPECTED)
+    del stored[_TIMES[5]]
+
+    assert _differing(stored) == ["09:00 missing, expected +84.788 MW"]
+
+
+def test_a_reading_outside_the_tolerance_differs() -> None:
+    stored = dict(_EXPECTED)
+    stored[_TIMES[3]] += 0.02
+
+    assert _differing(stored) == ["08:00 stored +91.503 MW, expected +91.483 MW"]
+
+
+@pytest.mark.parametrize(("stored_power", "n_differing"), [(1.25, 0), (1.375, 1)])
+def test_a_reading_exactly_at_the_tolerance_matches(stored_power: float, n_differing: int) -> None:
+    """Values exact in binary, so the boundary is not blurred by rounding."""
+    time = _TIMES[0]
+    differing = checks._differing_readings(
+        stored={time: stored_power}, expected={time: 1.0}, tolerance=0.25
+    )
+
+    assert len(differing) == n_differing
 
 
 @pytest.fixture
 def sign_repair_env(env: Path, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
-    """List only series 28, repaired before ``_REPAIR_INSTANT``, and record Sentry warnings.
-
-    Returns the list each ``report_check_warning`` call is appended to, as its keyword arguments.
-    """
-    monkeypatch.setattr(checks, "POWER_SIGN_CORRECTED_BEFORE", {28: _REPAIR_INSTANT})
+    """Record each ``report_check_warning`` call, as its keyword arguments."""
     warnings: list[dict[str, object]] = []
     monkeypatch.setattr(checks, "report_check_warning", lambda **kwargs: warnings.append(kwargs))
     return warnings
 
 
-def _write_series_28(before: float, after: float) -> None:
-    """Write series 28's readings either side of ``_REPAIR_INSTANT`` to the raw power table."""
-    _readings(
-        [(28, _at(7, 30), before), (28, _at(8, 0), before), (28, _at(8, 30), after)]
+def _write_raw_power(series_28: dict[datetime, float]) -> None:
+    """Write ``series_28`` to the raw power table as stored, with distractors the read must skip.
+
+    Series 29 holds the negated readings at the same times, and series 28 holds a negated reading
+    half an hour after the window.
+    """
+    after_window = _TIMES[-1] + timedelta(minutes=30)
+    rows = (
+        [(28, time, power) for time, power in series_28.items()]
+        + [(29, time, -power) for time, power in _EXPECTED.items()]
+        + [(28, after_window, -60.0)]
+    )
+    ids, times, powers = zip(*rows, strict=True)
+    pl.DataFrame(
+        {
+            "time_series_id": pl.Series(ids, dtype=pl.Int32),
+            "time": pl.Series(times).cast(UTC_DATETIME_DTYPE),
+            "power": pl.Series(powers, dtype=pl.Float32),
+        }
     ).write_delta(Settings().power_time_series_data_path)
 
 
 def _run_sign_check() -> AssetCheckResult:
     with DagsterInstance.ephemeral() as instance:
-        result = checks.power_sign_continuous_at_repair_instants(
+        result = checks.power_sign_repair_matches_expected_readings(
             build_asset_check_context(instance=instance)
         )
     assert isinstance(result, AssetCheckResult)
@@ -1206,64 +1068,29 @@ def _run_sign_check() -> AssetCheckResult:
 def test_power_sign_check_passes_on_correctly_signed_data(
     sign_repair_env: list[dict[str, object]],
 ) -> None:
-    _write_series_28(before=91.5, after=89.4)
+    """Also pins that the tolerance covers the ``Float32`` rounding of the stored values."""
+    _write_raw_power(dict(_EXPECTED))
 
     result = _run_sign_check()
 
     assert result.passed
-    assert result.metadata["n_sign_changes"].value == 0
     assert sign_repair_env == []
 
 
-def test_power_sign_check_warns_on_a_sign_change_and_tells_sentry(
+def test_power_sign_check_warns_on_the_unrepaired_sign_and_tells_sentry(
     sign_repair_env: list[dict[str, object]],
 ) -> None:
-    _write_series_28(before=-91.5, after=89.4)
+    _write_raw_power(_negated(_TIMES[:4]))
 
     result = _run_sign_check()
 
     assert not result.passed
     assert result.severity == AssetCheckSeverity.WARN
-    assert result.metadata["n_sign_changes"].value == 1
+    assert "06:30 stored -73.191 MW, expected +73.191 MW" in str(result.description)
+    assert "ask NGED which cause applies" in str(result.description)
     (warning,) = sign_repair_env
-    assert warning["check_name"] == "power_sign_continuous_at_repair_instants"
+    assert warning["check_name"] == "power_sign_repair_matches_expected_readings"
     assert warning["message"] == result.description
-
-
-def test_power_sign_check_passes_as_undecided_when_a_reading_is_below_the_floor(
-    sign_repair_env: list[dict[str, object]],
-) -> None:
-    _write_series_28(before=-15.0, after=15.0)
-
-    result = _run_sign_check()
-
-    assert result.passed
-    assert result.metadata["n_sign_changes"].value == 0
-    assert sign_repair_env == []
-    assert "at least 20 MW in size" in str(result.description)
-
-
-def test_power_sign_check_reads_a_reading_at_the_search_window_s_lower_edge(
-    sign_repair_env: list[dict[str, object]],
-) -> None:
-    """The only reading before the instant is stamped exactly 2 hours before the instant."""
-    _readings([(28, _REPAIR_INSTANT - _WINDOW, -90.0), (28, _at(8, 30), 89.0)]).write_delta(
-        Settings().power_time_series_data_path
-    )
-
-    result = _run_sign_check()
-
-    assert not result.passed
-    assert result.metadata["n_sign_changes"].value == 1
-    assert len(sign_repair_env) == 1
-
-
-def test_power_sign_check_spec_never_blocks_and_has_a_description() -> None:
-    """Only the spec's description reaches the Checks view before any run has happened."""
-    (spec,) = checks.power_sign_continuous_at_repair_instants.check_specs
-
-    assert spec.blocking is False
-    assert spec.description
 
 
 def test_power_sign_check_passes_when_the_raw_table_is_absent(
@@ -1272,26 +1099,37 @@ def test_power_sign_check_passes_when_the_raw_table_is_absent(
     result = _run_sign_check()
 
     assert result.passed
-    assert "does not exist yet" in str(result.description)
+    assert str(result.description).startswith("Nothing stored yet")
 
 
-def test_power_sign_check_passes_when_no_series_is_listed(
-    sign_repair_env: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+def test_power_sign_check_passes_when_series_28_is_not_stored(
+    sign_repair_env: list[dict[str, object]],
 ) -> None:
-    monkeypatch.setattr(checks, "POWER_SIGN_CORRECTED_BEFORE", {})
-    _write_series_28(before=-91.5, after=89.4)
+    _write_raw_power({})
 
     result = _run_sign_check()
 
     assert result.passed
-    assert "No series is listed" in str(result.description)
+    assert str(result.description).startswith("Nothing stored yet")
+    assert sign_repair_env == []
 
 
-def test_power_sign_check_degrades_on_a_rust_panic(
+def test_power_sign_check_spec_never_blocks_and_has_a_description() -> None:
+    """Only the spec's description reaches the Checks view before any run has happened."""
+    (spec,) = checks.power_sign_repair_matches_expected_readings.check_specs
+
+    assert spec.blocking is False
+    assert spec.description
+
+
+def test_power_sign_check_degrades_when_the_read_fails(
     sign_repair_env: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _write_series_28(before=-91.5, after=89.4)
-    monkeypatch.setattr(checks, "evaluate_sign_repairs", _panic_inside_the_check)
+    def _unreadable(**_kwargs: object) -> dict[datetime, float]:
+        raise OSError("simulated unreadable table")
+
+    _write_raw_power(dict(_EXPECTED))
+    monkeypatch.setattr(checks, "_read_series_28_readings", _unreadable)
     reported: list[str] = []
     monkeypatch.setattr(
         checks, "report_check_degradation", lambda check_name, exc: reported.append(check_name)
@@ -1301,18 +1139,35 @@ def test_power_sign_check_degrades_on_a_rust_panic(
 
     assert not result.passed
     assert result.severity == AssetCheckSeverity.WARN
+    assert "simulated unreadable table" in str(result.description)
+    assert reported == ["power_sign_repair_matches_expected_readings"]
+
+
+def test_power_sign_check_degrades_on_a_rust_panic(
+    sign_repair_env: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_raw_power(dict(_EXPECTED))
+    monkeypatch.setattr(checks, "_differing_readings", _panic_inside_the_check)
+    reported: list[str] = []
+    monkeypatch.setattr(
+        checks, "report_check_degradation", lambda check_name, exc: reported.append(check_name)
+    )
+
+    result = _run_sign_check()
+
+    assert not result.passed
     assert "simulated rust panic inside the check" in str(result.description)
-    assert reported == ["power_sign_continuous_at_repair_instants"]
+    assert reported == ["power_sign_repair_matches_expected_readings"]
 
 
 def test_power_sign_check_re_raises_a_cancelled_run(
     sign_repair_env: list[dict[str, object]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def _cancel(**_kwargs: object) -> list[checks.SignRepairEvaluation]:
+    def _cancel(**_kwargs: object) -> dict[datetime, float]:
         raise DagsterExecutionInterruptedError
 
-    _write_series_28(before=-91.5, after=89.4)
-    monkeypatch.setattr(checks, "evaluate_sign_repairs", _cancel)
+    _write_raw_power(dict(_EXPECTED))
+    monkeypatch.setattr(checks, "_read_series_28_readings", _cancel)
     monkeypatch.setattr(checks, "report_check_degradation", _never_called)
 
     with pytest.raises(DagsterExecutionInterruptedError):

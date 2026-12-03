@@ -312,19 +312,20 @@ def test_downloaded_files_list_round_trip_over_s3(s3_endpoint: str) -> None:
 
 
 def test_sign_repair_reader_reads_the_raw_power_table_over_s3(s3_endpoint: str) -> None:
-    """``_read_readings_near_repair_instants`` passes the store's options to its Delta scan.
+    """``_read_series_28_readings`` passes the store's options to its Delta scan.
 
     The check itself is not driven here, because it checks the raw table's existence with the
     ``DeltaTable`` client that hangs against moto (see the module docstring).
     """
     settings = _s3_settings(s3_endpoint, "raw-power")
     uri = settings.power_time_series_data_path
-    instant = datetime(2026, 11, 25, 8, 30, tzinfo=UTC)
+    sign_change = datetime(2026, 11, 25, 8, 30, tzinfo=UTC)
+    before = sign_change - timedelta(minutes=30)
     readings = pl.DataFrame(
         {
-            "time_series_id": pl.Series([28, 28], dtype=pl.Int32),
-            "time": [instant - timedelta(minutes=30), instant],
-            "power": pl.Series([-90.0, 89.0], dtype=pl.Float32),
+            "time_series_id": pl.Series([28, 28, 29], dtype=pl.Int32),
+            "time": [before, sign_change, sign_change],
+            "power": pl.Series([-90.0, 89.0, 5.0], dtype=pl.Float32),
         }
     )
     write_deltalake(
@@ -333,8 +334,6 @@ def test_sign_repair_reader_reads_the_raw_power_table_over_s3(s3_endpoint: str) 
         storage_options=typeddict_to_dict(settings.storage_options),
     )
 
-    back = checks._read_readings_near_repair_instants(
-        raw_path=uri, storage_options=settings.storage_options, corrected_before={28: instant}
-    )
+    back = checks._read_series_28_readings(raw_path=uri, storage_options=settings.storage_options)
 
-    assert_frame_equal(back.sort("time"), readings)
+    assert back == {before: -90.0, sign_change: 89.0}
