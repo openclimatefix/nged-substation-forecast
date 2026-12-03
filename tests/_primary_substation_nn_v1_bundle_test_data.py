@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import Any, Final, TypedDict
 
 import numpy as np
-from substation_demand_forecaster.features import B1_COLUMNS, PRIMARY_SUBSTATION_NN_V1_COLUMNS
+from substation_demand_forecaster.features import (
+    PRIMARY_SUBSTATION_NN_V1_COLUMNS,
+    TRAILING_WEATHER_COLUMNS,
+)
 
 N_PRIMARIES = 2
 N_KNOTS = 4
@@ -60,8 +63,8 @@ SHARED = {
     "publication_delay_hours": 9.0,
     "max_lead_hours_trained_and_stored": 339.0,
     "max_lead_hours_ens_summaries": 351.0,
-    "grid_start_utc": "2019-09-01T00:00:00+00:00",
-    "grid_step_minutes": 30,
+    "half_hour_index_start_utc": "2019-09-01T00:00:00+00:00",
+    "half_hour_index_step_minutes": 30,
     "calendar_timezone": "Europe/London",
     "holidays": {
         "calendar": "holidays.country_holidays('GB', subdiv='ENG')",
@@ -90,18 +93,18 @@ PRIMARY_SUBSTATION_NN_V1_CONFIG: Final[dict[str, Any]] = {
         "lead": [35, 37],
         "day_lag": [37, 40],
         "week_lag": [40, 43],
-        "b1": [46, 60],
+        "trailing_weather": [46, 60],
     },
-    "lag_grid_index_columns": [43, 44],
+    "lag_half_hour_index_columns": [43, 44],
     "knot_position_column": 45,
-    "n_b1": 14,
+    "n_trailing_weather": 14,
     "mixture_components": 3,
     "log_std_clamp": [-3.0, 3.0],
     "quantile_levels": [0.01, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 0.95, 0.98, 0.99],
     "bisection_range": 40.0,
     "bisection_steps": 40,
     "expected_weather": {"x37_positions": [*range(7), *range(14, 35)]},
-    "b1_constants": {
+    "trailing_weather_constants": {
         "cold_snap_threshold_c": 5.0,
         "cold_snap_cap_days": 10.0,
         "lookback_steps": 576,
@@ -188,10 +191,12 @@ def write_bundle(
         "shared_files": {"config": "config.json", "primaries": "primaries.json"},
     } | (manifest_overrides or {})
     _write_json(root / "manifest.json", manifest)
-    b1 = PRIMARY_SUBSTATION_NN_V1_CONFIG["b1_constants"] | {
+    trailing_weather = PRIMARY_SUBSTATION_NN_V1_CONFIG["trailing_weather_constants"] | {
         "cams_columns_source": cams_columns_source
     }
-    primary_substation_nn_v1_config = PRIMARY_SUBSTATION_NN_V1_CONFIG | {"b1_constants": b1}
+    primary_substation_nn_v1_config = PRIMARY_SUBSTATION_NN_V1_CONFIG | {
+        "trailing_weather_constants": trailing_weather
+    }
     _write_json(
         root / "config.json",
         {
@@ -209,7 +214,10 @@ def write_bundle(
         component_dir / "standardisers.json",
         {
             "x37": {"mean": [0.0] * LAG_FREE, "std": [1.0] * LAG_FREE},
-            "b1": {"mean": [0.0] * len(B1_COLUMNS), "std": [1.0] * len(B1_COLUMNS)},
+            "trailing_weather": {
+                "mean": [0.0] * len(TRAILING_WEATHER_COLUMNS),
+                "std": [1.0] * len(TRAILING_WEATHER_COLUMNS),
+            },
             "lag": {"day": {"mean": 0.5, "std": 0.25}, "week": {"mean": 0.5, "std": 0.25}},
             "target": {
                 "primary_index": list(range(N_PRIMARIES)),

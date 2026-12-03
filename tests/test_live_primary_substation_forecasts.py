@@ -45,7 +45,7 @@ from substation_demand_forecaster.bundle import load_bundle
 from substation_demand_forecaster.features import (
     INPUT_STEPS,
     STEPS_PER_DAY,
-    grid_index,
+    half_hour_index,
     lag_indices,
     native_origin,
 )
@@ -551,12 +551,12 @@ def test_describe_run_faults_finds_a_lead_missing_from_one_cell_only(tmp_path: P
 def test_the_cleaned_power_read_reaches_every_week_lag(env: dict[str, Path]) -> None:
     bundle = load_bundle(env["bundle"])
     power = module._read_cleaned_power(settings=Settings(), bundle=bundle, nwp_init_time=_DAY)
-    origin = grid_index(_us(native_origin(_DAY)))[0]
+    origin = half_hour_index(_us(native_origin(_DAY)))[0]
     target = origin + 1 + np.arange(INPUT_STEPS)
     _, week = lag_indices(
         target_index=target, origin_index=np.full(INPUT_STEPS, origin), lags=bundle.lags
     )
-    read = set(grid_index(power["time"].dt.epoch("us").to_numpy()).tolist())
+    read = set(half_hour_index(power["time"].dt.epoch("us").to_numpy()).tolist())
     # The earliest week lag is about 8 days before the origin.
     assert origin - week.min() > 7 * STEPS_PER_DAY
     assert set(week.tolist()) <= read

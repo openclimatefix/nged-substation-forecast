@@ -127,7 +127,7 @@ def _input_matrix(
         nwp_init_time=day,
         weather_init_time=day,
     )
-    if bundle.b1.cams_columns_source != "arm drop":
+    if bundle.trailing_weather.cams_columns_source != "arm drop":
         # Production has no CAMS columns; this bundle's fixtures hold real values, so feed them in.
         stored = pl.read_parquet(fixture / "input_matrix.parquet")
         keyed = matrix.keys.join(
@@ -147,7 +147,9 @@ def _input_matrix(
             keys=matrix.keys,
             raw=raw,
             standardised=standardise_input_matrix(
-                raw=raw, target_index=matrix.keys["target_grid_index"].to_numpy(), bundle=bundle
+                raw=raw,
+                target_index=matrix.keys["target_half_hour_index"].to_numpy(),
+                bundle=bundle,
             ),
         )
     return matrix
@@ -226,12 +228,12 @@ def test_expected_rows(run: Run) -> None:
     mine = pl.DataFrame(
         {
             "primary_index": rows.primary_index,
-            "grid_index": rows.grid_index,
+            "half_hour_index": rows.half_hour_index,
             "run_init_time": pl.Series(rows.run_init_time).cast(pl.Datetime("us", "UTC")),
         }
     ).with_row_index("row")
     joined = stored.with_columns(pl.col("primary_index").cast(pl.Int64)).join(
-        mine, on=["primary_index", "grid_index"], how="left", maintain_order="left"
+        mine, on=["primary_index", "half_hour_index"], how="left", maintain_order="left"
     )
     assert joined["row"].is_not_null().all()
     expected_init = joined["run_origin_time"] - timedelta(hours=9)

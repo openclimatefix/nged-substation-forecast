@@ -44,10 +44,10 @@ whole local day of the last input row, so the summary reaches 12 hours further.
 INPUT_HORIZON: Final[timedelta] = timedelta(hours=339)
 """The last input row's lead after the native origin."""
 
-GRID_START: Final[datetime] = datetime(2019, 9, 1, tzinfo=UTC)
-"""Index 0 of research's half-hourly grid, which the lag grid-index columns count from."""
+HALF_HOUR_INDEX_START: Final[datetime] = datetime(2019, 9, 1, tzinfo=UTC)
+"""Half-hour 0, 00:00 UTC on 1 September 2019, which the lag half-hour-index columns count from."""
 
-GRID_STEP: Final[timedelta] = timedelta(minutes=30)
+HALF_HOUR_INDEX_STEP: Final[timedelta] = timedelta(minutes=30)
 
 CALENDAR_TIMEZONE: Final[str] = "Europe/London"
 
@@ -57,8 +57,9 @@ LAG_CAP_STEPS: Final[int] = 48
 WEEK_STEPS: Final[int] = 336
 """Half-hours in a week: the week lag's period, and the length of the window the lags read."""
 
-B1_TRAILING_WINDOW_STEPS: Final[tuple[int, int, int]] = (6, 12, 48)
-"""The 3-hour, 6-hour, and 24-hour windows of the B1 trailing means, in half-hours."""
+# nged-ml-research calls the trailing-weather columns "B1".
+TRAILING_WEATHER_WINDOW_STEPS: Final[tuple[int, int, int]] = (6, 12, 48)
+"""The 3-hour, 6-hour, and 24-hour windows of the trailing means, in half-hours."""
 
 SERVABLE_CAMS_COLUMNS_SOURCE: Final[str] = "arm drop"
 """The `cams_columns_source` of a bundle the live service can serve.
@@ -87,8 +88,11 @@ class LagConfig:
 
 
 @dataclass(frozen=True)
-class B1Config:
-    """The constants of the thermal-lag and solar-gain ("B1") columns."""
+class TrailingWeatherConfig:
+    """The constants of the 14 trailing-weather columns.
+
+    nged-ml-research calls these thermal-lag and solar-gain columns "B1".
+    """
 
     cold_snap_threshold_c: float
     cold_snap_cap_days: float
@@ -114,11 +118,11 @@ class NetworkConfig:
     """The layout of the 60 input columns and the read-out constants of the neural network."""
 
     column_slices: dict[str, tuple[int, int]]
-    """Group name (`weather`, `spread`, `datetime`, `lead`, `day_lag`, `week_lag`, `b1`) to the
-    half-open column range of that group."""
-    lag_grid_index_columns: tuple[int, int]
+    """Group name (`weather`, `spread`, `datetime`, `lead`, `day_lag`, `week_lag`,
+    `trailing_weather`) to the half-open column range of that group."""
+    lag_half_hour_index_columns: tuple[int, int]
     knot_position_column: int
-    n_b1: int
+    n_trailing_weather: int
     mixture_components: int
     log_std_clamp: tuple[float, float]
     bisection_range: float
@@ -139,9 +143,9 @@ class Standardisers:
     x37_mean: np.ndarray
     """Float32 mean of the 37 lag-free columns."""
     x37_std: np.ndarray
-    b1_mean: np.ndarray
-    """Float32 mean of the 14 B1 columns."""
-    b1_std: np.ndarray
+    trailing_weather_mean: np.ndarray
+    """Float32 mean of the 14 trailing-weather columns."""
+    trailing_weather_std: np.ndarray
     lag_mean: tuple[float, float]
     """Float64 mean of the day and the week lag value (fraction of effective capacity)."""
     lag_std: tuple[float, float]
@@ -169,7 +173,7 @@ class Bundle:
     """The 60 input columns in the neural network's order."""
     network: NetworkConfig
     lags: LagConfig
-    b1: B1Config
+    trailing_weather: TrailingWeatherConfig
     calendar: CalendarConfig
     standardisers: Standardisers
     seeds: tuple[int, ...]
@@ -210,14 +214,14 @@ def _check_shared_constants(*, shared: dict[str, Any]) -> None:
         expected=INPUT_HORIZON / timedelta(hours=1),
     )
     _check(
-        name="grid_start_utc",
-        found=datetime.fromisoformat(shared["grid_start_utc"]),
-        expected=GRID_START,
+        name="half_hour_index_start_utc",
+        found=datetime.fromisoformat(shared["half_hour_index_start_utc"]),
+        expected=HALF_HOUR_INDEX_START,
     )
     _check(
-        name="grid_step_minutes",
-        found=shared["grid_step_minutes"],
-        expected=GRID_STEP / timedelta(minutes=1),
+        name="half_hour_index_step_minutes",
+        found=shared["half_hour_index_step_minutes"],
+        expected=HALF_HOUR_INDEX_STEP / timedelta(minutes=1),
     )
     _check(name="calendar_timezone", found=shared["calendar_timezone"], expected=CALENDAR_TIMEZONE)
     _check(
@@ -260,12 +264,12 @@ def _network_config(*, component_config: dict[str, Any], n_knots: int) -> Networ
             name: (int(bounds[0]), int(bounds[1]))
             for name, bounds in component_config["column_slices"].items()
         },
-        lag_grid_index_columns=(
-            int(component_config["lag_grid_index_columns"][0]),
-            int(component_config["lag_grid_index_columns"][1]),
+        lag_half_hour_index_columns=(
+            int(component_config["lag_half_hour_index_columns"][0]),
+            int(component_config["lag_half_hour_index_columns"][1]),
         ),
         knot_position_column=int(component_config["knot_position_column"]),
-        n_b1=int(component_config["n_b1"]),
+        n_trailing_weather=int(component_config["n_trailing_weather"]),
         mixture_components=int(component_config["mixture_components"]),
         log_std_clamp=(
             float(component_config["log_std_clamp"][0]),
@@ -297,19 +301,19 @@ def _lag_config(*, lags: dict[str, Any]) -> LagConfig:
     )
 
 
-def _b1_config(*, b1: dict[str, Any]) -> B1Config:
+def _trailing_weather_config(*, trailing_weather: dict[str, Any]) -> TrailingWeatherConfig:
     _check(
-        name="b1_constants.trailing_windows_steps",
-        found=b1["trailing_windows_steps"],
-        expected=list(B1_TRAILING_WINDOW_STEPS),
+        name="trailing_weather_constants.trailing_windows_steps",
+        found=trailing_weather["trailing_windows_steps"],
+        expected=list(TRAILING_WEATHER_WINDOW_STEPS),
     )
-    return B1Config(
-        cold_snap_threshold_c=float(b1["cold_snap_threshold_c"]),
-        cold_snap_cap_days=float(b1["cold_snap_cap_days"]),
-        lookback_steps=int(b1["lookback_steps"]),
-        min_clear_sky_w_m2=float(b1["min_clear_sky_w_m2"]),
-        max_clear_sky_index=float(b1["max_clear_sky_index"]),
-        cams_columns_source=str(b1["cams_columns_source"]),
+    return TrailingWeatherConfig(
+        cold_snap_threshold_c=float(trailing_weather["cold_snap_threshold_c"]),
+        cold_snap_cap_days=float(trailing_weather["cold_snap_cap_days"]),
+        lookback_steps=int(trailing_weather["lookback_steps"]),
+        min_clear_sky_w_m2=float(trailing_weather["min_clear_sky_w_m2"]),
+        max_clear_sky_index=float(trailing_weather["max_clear_sky_index"]),
+        cams_columns_source=str(trailing_weather["cams_columns_source"]),
     )
 
 
@@ -330,8 +334,8 @@ def _standardisers(*, stored: dict[str, Any], n_primaries: int) -> Standardisers
     return Standardisers(
         x37_mean=np.asarray(stored["x37"]["mean"], dtype=np.float32),
         x37_std=np.asarray(stored["x37"]["std"], dtype=np.float32),
-        b1_mean=np.asarray(stored["b1"]["mean"], dtype=np.float32),
-        b1_std=np.asarray(stored["b1"]["std"], dtype=np.float32),
+        trailing_weather_mean=np.asarray(stored["trailing_weather"]["mean"], dtype=np.float32),
+        trailing_weather_std=np.asarray(stored["trailing_weather"]["std"], dtype=np.float32),
         lag_mean=(float(stored["lag"]["day"]["mean"]), float(stored["lag"]["week"]["mean"])),
         lag_std=(float(stored["lag"]["day"]["std"]), float(stored["lag"]["week"]["std"])),
         target_mean=np.asarray(target["mean"], dtype=np.float64),
@@ -409,7 +413,9 @@ def load_bundle(path: Path) -> Bundle:
         column_names=tuple(column["name"] for column in columns),
         network=_network_config(component_config=component_config, n_knots=int(knots["n_knots"])),
         lags=_lag_config(lags=component_config["lags"]),
-        b1=_b1_config(b1=component_config["b1_constants"]),
+        trailing_weather=_trailing_weather_config(
+            trailing_weather=component_config["trailing_weather_constants"]
+        ),
         calendar=_calendar_config(holidays=shared["holidays"]),
         standardisers=_standardisers(
             stored=_read_json(path / files["standardisers"]), n_primaries=primaries.height
@@ -435,7 +441,7 @@ def require_servable_bundle(bundle: Bundle) -> None:
             reproduce.
     """
     _check(
-        name="b1_constants.cams_columns_source",
-        found=bundle.b1.cams_columns_source,
+        name="trailing_weather_constants.cams_columns_source",
+        found=bundle.trailing_weather.cams_columns_source,
         expected=SERVABLE_CAMS_COLUMNS_SOURCE,
     )

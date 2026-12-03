@@ -12,37 +12,39 @@ from substation_demand_forecaster.bundle import PUBLICATION_DELAY, Bundle
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, WEATHER_VARIABLES
 from substation_demand_forecaster.features import (
     ANALYSIS_PROXY_LEADS,
-    B1_COLUMNS,
     CALENDAR_COLUMNS,
     PRIMARY_SUBSTATION_NN_V1_COLUMNS,
     STEPS_PER_DAY,
     SUMMARY_STEPS,
+    TRAILING_WEATHER_COLUMNS,
     ExpectedRows,
     InputMatrix,
     analysis_proxy,
-    b1_columns,
     build_expected_rows,
     build_input_matrix,
     calendar_columns,
-    grid_index,
+    half_hour_index,
     lag_columns,
     lag_indices,
     standardise_input_matrix,
     sun_columns,
+    trailing_weather_columns,
 )
 
 _LOOKBACK = 576
 _WINDOW = _LOOKBACK + 1 + SUMMARY_STEPS
 _AT = np.arange(_LOOKBACK + 1, _WINDOW)
-_COLD_SNAP = B1_COLUMNS.index("t_cold_snap_days")
+_COLD_SNAP = TRAILING_WEATHER_COLUMNS.index("t_cold_snap_days")
 
 
 def _us(*stamps: datetime) -> np.ndarray:
     return np.array([int(stamp.timestamp() * 1_000_000) for stamp in stamps], dtype=np.int64)
 
 
-def _b1(*, bundle: Bundle, temperature: np.ndarray, at: np.ndarray = _AT) -> np.ndarray:
-    return b1_columns(
+def _trailing_weather(
+    *, bundle: Bundle, temperature: np.ndarray, at: np.ndarray = _AT
+) -> np.ndarray:
+    return trailing_weather_columns(
         temperature=temperature,
         shortwave=np.full(len(temperature), 100.0),
         clear_sky=np.full(len(temperature), 200.0),
@@ -72,24 +74,29 @@ def test_cold_snap_days_caps_at_ten(bundle: Bundle, days_back: float, expected: 
     at = _AT[-1]
     last_warm = at - int(days_back * STEPS_PER_DAY)
     temperature = np.where(np.arange(_WINDOW) <= last_warm, 10.0, -1000.0)
-    out = _b1(bundle=bundle, temperature=temperature, at=np.array([at]))
+    out = _trailing_weather(bundle=bundle, temperature=temperature, at=np.array([at]))
     assert out[0, _COLD_SNAP] == expected
 
 
-def test_b1_with_a_missing_history_day_is_finite_except_the_daily_extremes(bundle: Bundle) -> None:
+def test_trailing_weather_with_a_missing_history_day_is_finite_except_the_daily_extremes(
+    bundle: Bundle,
+) -> None:
     rng = np.random.default_rng(1)
     temperature = 5.0 + 3.0 * rng.standard_normal(_WINDOW)
     # The last whole history day before the origin, on the test's local dates.
     first = _LOOKBACK - STEPS_PER_DAY
     temperature[first:_LOOKBACK] = np.nan
     at = np.arange(first + 12, _LOOKBACK)
-    out = _b1(bundle=bundle, temperature=temperature, at=at)
-    extremes = [B1_COLUMNS.index("t_min_day"), B1_COLUMNS.index("t_max_day")]
-    others = [k for k in range(len(B1_COLUMNS)) if k not in extremes]
+    out = _trailing_weather(bundle=bundle, temperature=temperature, at=at)
+    extremes = [
+        TRAILING_WEATHER_COLUMNS.index("t_min_day"),
+        TRAILING_WEATHER_COLUMNS.index("t_max_day"),
+    ]
+    others = [k for k in range(len(TRAILING_WEATHER_COLUMNS)) if k not in extremes]
     assert np.isfinite(out[:, others]).all()
     assert np.isnan(out[:, extremes]).all()
     # The trailing 3-hour mean over a stretch of no finite value is 0.
-    assert (out[:, B1_COLUMNS.index("t_mean_3h")] == 0.0).all()
+    assert (out[:, TRAILING_WEATHER_COLUMNS.index("t_mean_3h")] == 0.0).all()
     # The standardiser maps an all-NaN daily extreme to 0.
     raw = np.zeros((len(at), 60), dtype=np.float32)
     raw[:, 46:] = out
@@ -104,11 +111,11 @@ def test_cold_snap_days_with_a_missing_day_matches_a_plain_loop(
     hours = np.arange(_WINDOW) / 2.0
     temperature = 4.0 + 3.0 * np.sin(2 * np.pi * hours / 24.0) + np.sin(2 * np.pi * hours / 170.0)
     temperature[missing_day * STEPS_PER_DAY : (missing_day + 1) * STEPS_PER_DAY] = np.nan
-    out = _b1(bundle=bundle, temperature=temperature)
+    out = _trailing_weather(bundle=bundle, temperature=temperature)
     reference = _cold_snap_reference(
         temperature=temperature,
-        threshold=bundle.b1.cold_snap_threshold_c,
-        cap=bundle.b1.cold_snap_cap_days,
+        threshold=bundle.trailing_weather.cold_snap_threshold_c,
+        cap=bundle.trailing_weather.cold_snap_cap_days,
     )
     np.testing.assert_allclose(out[:, _COLD_SNAP], reference[_AT], rtol=0, atol=1e-12)
 
@@ -232,8 +239,8 @@ def _summary(bundle: Bundle, *, run_days_back: list[int]) -> pl.DataFrame:
 
 
 def _row_at(rows: ExpectedRows, *, primary: int, stamp: datetime) -> int:
-    index = grid_index(_us(stamp))[0]
-    return int(np.flatnonzero((rows.primary_index == primary) & (rows.grid_index == index))[0])
+    index = half_hour_index(_us(stamp))[0]
+    return int(np.flatnonzero((rows.primary_index == primary) & (rows.half_hour_index == index))[0])
 
 
 def test_expected_rows_come_from_the_freshest_run_strictly_before(bundle: Bundle) -> None:
@@ -241,7 +248,7 @@ def test_expected_rows_come_from_the_freshest_run_strictly_before(bundle: Bundle
         bundle=bundle, summary=_summary(bundle, run_days_back=list(range(14))), nwp_init_time=_DAY
     )
     origin = _DAY + PUBLICATION_DELAY
-    assert len(rows.grid_index) == bundle.primaries.height * 7 * STEPS_PER_DAY
+    assert len(rows.half_hour_index) == bundle.primaries.height * 7 * STEPS_PER_DAY
     temperature = 2  # mean_temperature_2m's position in the expected-weather row
     # The run 1 day back has its native origin at O - 1 day, which is not strictly before that
     # half-hour.
@@ -297,7 +304,7 @@ _EMPTY_POWER: Final[pl.DataFrame] = pl.DataFrame(
 )
 
 
-def test_a_primary_with_no_readings_keeps_its_lag_grid_indices(bundle: Bundle) -> None:
+def test_a_primary_with_no_readings_keeps_its_lag_half_hour_indices(bundle: Bundle) -> None:
     matrix = build_input_matrix(
         bundle=bundle,
         summary=_summary(bundle, run_days_back=list(range(14))),
@@ -305,8 +312,8 @@ def test_a_primary_with_no_readings_keeps_its_lag_grid_indices(bundle: Bundle) -
         nwp_init_time=_DAY,
         weather_init_time=_DAY,
     )
-    target = matrix.keys["target_grid_index"].to_numpy()
-    origin = grid_index(_us(_DAY + PUBLICATION_DELAY))[0]
+    target = matrix.keys["target_half_hour_index"].to_numpy()
+    origin = half_hour_index(_us(_DAY + PUBLICATION_DELAY))[0]
     day, week = lag_indices(
         target_index=target, origin_index=np.full(len(target), origin), lags=bundle.lags
     )
@@ -314,8 +321,8 @@ def test_a_primary_with_no_readings_keeps_its_lag_grid_indices(bundle: Bundle) -
     x = matrix.standardised
     assert (x[:, columns.index("day_lag_missing")] == 1).all()
     assert (x[:, columns.index("week_lag_missing")] == 1).all()
-    assert (x[:, columns.index("day_lag_grid_index")] == day).all()
-    assert (x[:, columns.index("week_lag_grid_index")] == week).all()
+    assert (x[:, columns.index("day_lag_half_hour_index")] == day).all()
+    assert (x[:, columns.index("week_lag_half_hour_index")] == week).all()
 
 
 # Research's `holiday_gaps()` in experiment 87's `e00087_common.py` (nged-ml-research), run with
@@ -443,7 +450,7 @@ def test_an_older_weather_run_fills_the_weather_columns_up_to_its_last_valid_tim
     assert (matrix.standardised[~covered, _column("mean_temperature_2m")] == 0.0).all()
 
 
-def test_an_older_weather_run_fills_the_b1_series_from_its_own_native_origin(
+def test_an_older_weather_run_fills_the_trailing_weather_series_from_its_own_native_origin(
     bundle: Bundle,
 ) -> None:
     # The run 2 days back is 10 C up to the day's native origin and 2 C after it.
@@ -460,7 +467,7 @@ def test_an_older_weather_run_fills_the_b1_series_from_its_own_native_origin(
     assert matrix.raw[first_row, _column("t_mean_24h")] == pytest.approx((47 * 10.0 + 2.0) / 48)
 
 
-def test_b1_columns_take_the_training_mean_past_the_weather_runs_last_valid_time(
+def test_trailing_weather_columns_take_the_training_mean_past_the_weather_runs_last_valid_time(
     bundle: Bundle,
 ) -> None:
     matrix = _matrix(bundle, summary=_summary(bundle, run_days_back=[2]), weather_days_back=2)
@@ -469,25 +476,27 @@ def test_b1_columns_take_the_training_mean_past_the_weather_runs_last_valid_time
         (_DAY + timedelta(days=13)).replace(tzinfo=None)
     )
     assert uncovered.any()
-    b1 = [_column(name) for name in B1_COLUMNS]
-    assert (matrix.standardised[np.ix_(uncovered, b1)] == 0.0).all()
+    trailing_weather = [_column(name) for name in TRAILING_WEATHER_COLUMNS]
+    assert (matrix.standardised[np.ix_(uncovered, trailing_weather)] == 0.0).all()
     last_covered = _valid_times(matrix) == np.datetime64(
         (_DAY + timedelta(days=13)).replace(tzinfo=None)
     )
     assert last_covered.sum() == bundle.primaries.height
-    assert np.isfinite(matrix.raw[np.ix_(last_covered, b1)]).all()
+    assert np.isfinite(matrix.raw[np.ix_(last_covered, trailing_weather)]).all()
 
 
-_B1_TEMPERATURE: Final[list[int]] = [
-    PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name) for name in B1_COLUMNS if name.startswith("t_")
+_TRAILING_WEATHER_TEMPERATURE: Final[list[int]] = [
+    PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name)
+    for name in TRAILING_WEATHER_COLUMNS
+    if name.startswith("t_")
 ]
-_B1_SHORTWAVE: Final[list[int]] = [
+_TRAILING_WEATHER_SHORTWAVE: Final[list[int]] = [
     PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name)
     for name in ("sw_mean_3h", "sw_mean_6h", "sw_mean_24h")
 ]
 
 
-def test_a_primary_missing_from_the_weather_run_gets_the_training_mean_in_every_b1_column(
+def test_a_primary_missing_from_the_weather_run_gets_the_training_mean_in_trailing_weather_columns(
     bundle: Bundle,
 ) -> None:
     summary = _summary(bundle, run_days_back=[2]).filter(pl.col("time_series_id") != 101)
@@ -496,12 +505,12 @@ def test_a_primary_missing_from_the_weather_run_gets_the_training_mean_in_every_
     covered = _valid_times(matrix) <= np.datetime64(
         (_DAY + timedelta(days=13)).replace(tzinfo=None)
     )
-    b1 = [_column(name) for name in B1_COLUMNS]
-    assert (matrix.standardised[np.ix_(missing, b1)] == 0.0).all()
-    assert np.isfinite(matrix.raw[np.ix_(~missing & covered, b1)]).all()
+    trailing_weather = [_column(name) for name in TRAILING_WEATHER_COLUMNS]
+    assert (matrix.standardised[np.ix_(missing, trailing_weather)] == 0.0).all()
+    assert np.isfinite(matrix.raw[np.ix_(~missing & covered, trailing_weather)]).all()
 
 
-_B1_CAMS: Final[list[int]] = [
+_TRAILING_WEATHER_CAMS: Final[list[int]] = [
     PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(name)
     for name in ("cams_prev_day_mean", "cams_prev_day_csi")
 ]
@@ -510,8 +519,16 @@ _B1_CAMS: Final[list[int]] = [
 @pytest.mark.parametrize(
     ("variable", "masked", "kept"),
     [
-        ("mean_temperature_2m", _B1_TEMPERATURE, [*_B1_SHORTWAVE, _column("csi_change_3h")]),
-        ("mean_shortwave", [*_B1_SHORTWAVE, _column("csi_change_3h")], _B1_TEMPERATURE),
+        (
+            "mean_temperature_2m",
+            _TRAILING_WEATHER_TEMPERATURE,
+            [*_TRAILING_WEATHER_SHORTWAVE, _column("csi_change_3h")],
+        ),
+        (
+            "mean_shortwave",
+            [*_TRAILING_WEATHER_SHORTWAVE, _column("csi_change_3h")],
+            _TRAILING_WEATHER_TEMPERATURE,
+        ),
     ],
     ids=["temperature", "shortwave"],
 )
@@ -532,13 +549,13 @@ def test_a_null_tail_masks_only_that_primarys_columns_from_that_variable_and_cam
     after = primary_101 & covered & (valid > np.datetime64(end.replace(tzinfo=None)))
     at_end = primary_101 & (valid == np.datetime64(end.replace(tzinfo=None)))
     assert after.any()
-    assert np.isnan(matrix.raw[np.ix_(after, [*masked, *_B1_CAMS])]).all()
+    assert np.isnan(matrix.raw[np.ix_(after, [*masked, *_TRAILING_WEATHER_CAMS])]).all()
     assert np.isfinite(matrix.raw[np.ix_(after, kept)]).all()
     assert np.isfinite(matrix.raw[np.ix_(at_end, masked)]).all()
-    # The other Primary keeps every B1 column.
+    # The other Primary keeps every trailing-weather column.
     other = ~primary_101 & covered
-    b1 = [_column(name) for name in B1_COLUMNS]
-    assert np.isfinite(matrix.raw[np.ix_(other, b1)]).all()
+    trailing_weather = [_column(name) for name in TRAILING_WEATHER_COLUMNS]
+    assert np.isfinite(matrix.raw[np.ix_(other, trailing_weather)]).all()
 
 
 @pytest.mark.parametrize(
@@ -551,7 +568,7 @@ def test_a_null_tail_masks_only_that_primarys_columns_from_that_variable_and_cam
     ],
     ids=["weather_run_first_value", "history_last_value"],
 )
-def test_the_b1_series_joins_the_history_and_the_weather_run_at_its_native_origin(
+def test_the_trailing_weather_series_joins_the_history_and_the_weather_run_at_its_native_origin(
     bundle: Bundle, warm_run_days_back: int, warm_lead: timedelta, half_hours_since_warm: int
 ) -> None:
     # Every run is -10 C but one warm half-hour, which resets the cold-snap count. The count on the
@@ -571,19 +588,19 @@ def test_a_weather_run_absent_from_the_summary_raises(bundle: Bundle) -> None:
         _matrix(bundle, summary=_summary(bundle, run_days_back=[3]), weather_days_back=2)
 
 
-def test_a_weather_run_14_days_old_fills_the_b1_series_from_the_window_start(
+def test_a_weather_run_14_days_old_fills_the_trailing_weather_series_from_the_window_start(
     bundle: Bundle,
 ) -> None:
     matrix = _matrix(bundle, summary=_summary(bundle, run_days_back=[14]), weather_days_back=14)
     assert matrix.raw[0, _column("t_mean_3h")] == 14.0
 
 
-def test_no_weather_run_gives_the_training_mean_in_every_weather_and_b1_column(
+def test_no_weather_run_gives_the_training_mean_in_every_weather_and_trailing_weather_column(
     bundle: Bundle,
 ) -> None:
     matrix = _matrix(
         bundle, summary=_summary(bundle, run_days_back=list(range(1, 14))), weather_days_back=None
     )
-    columns = [_column(name) for name in (*SUMMARY_COLUMNS, *B1_COLUMNS)]
+    columns = [_column(name) for name in (*SUMMARY_COLUMNS, *TRAILING_WEATHER_COLUMNS)]
     assert (matrix.standardised[:, columns] == 0.0).all()
-    assert np.isnan(matrix.raw[:, [_column(name) for name in B1_COLUMNS]]).all()
+    assert np.isnan(matrix.raw[:, [_column(name) for name in TRAILING_WEATHER_COLUMNS]]).all()

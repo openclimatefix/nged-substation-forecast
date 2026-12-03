@@ -52,7 +52,7 @@ def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle:
     matrix[:, 45] = rng.uniform(-1.0, 5.0, rows)  # knot position, beyond both ends of the knots
     no_rows = ExpectedRows(
         primary_index=np.zeros(0, dtype=np.int64),
-        grid_index=np.zeros(0, dtype=np.int64),
+        half_hour_index=np.zeros(0, dtype=np.int64),
         run_init_time=np.zeros(0, dtype="datetime64[us]"),
         raw=np.zeros((0, 28), dtype=np.float32),
         standardised=np.zeros((0, 28), dtype=np.float16),
@@ -81,7 +81,7 @@ def test_forecast_raises_when_a_lag_has_no_expected_row(bundle: Bundle) -> None:
     matrix[0, 43] = 7
     empty = ExpectedRows(
         primary_index=np.zeros(0, dtype=np.int64),
-        grid_index=np.zeros(0, dtype=np.int64),
+        half_hour_index=np.zeros(0, dtype=np.int64),
         run_init_time=np.zeros(0, dtype="datetime64[us]"),
         raw=np.zeros((0, 28), dtype=np.float32),
         standardised=np.zeros((0, 28), dtype=np.float16),
@@ -120,12 +120,17 @@ def test_load_bundle_rejects_a_bundle_it_cannot_serve(
         (("shared", "publication_delay_hours"), 6.0),
         (("shared", "max_lead_hours_ens_summaries"), 360.0),
         (("shared", "max_lead_hours_trained_and_stored"), 336.0),
-        (("shared", "grid_start_utc"), "2019-09-01T00:30:00+00:00"),
-        (("shared", "grid_step_minutes"), 60),
+        (("shared", "half_hour_index_start_utc"), "2019-09-01T00:30:00+00:00"),
+        (("shared", "half_hour_index_step_minutes"), 60),
         (("shared", "calendar_timezone"), "UTC"),
         (("shared", "holidays", "calendar"), "holidays.country_holidays('GB', subdiv='SCT')"),
         (
-            ("components", "primary_substation_nn_v1", "b1_constants", "cams_columns_source"),
+            (
+                "components",
+                "primary_substation_nn_v1",
+                "trailing_weather_constants",
+                "cams_columns_source",
+            ),
             "arm replay",
         ),
         (("components", "primary_substation_nn_v1", "lags", "cap_steps"), 96),

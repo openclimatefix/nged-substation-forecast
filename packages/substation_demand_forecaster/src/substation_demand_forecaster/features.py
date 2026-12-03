@@ -2,16 +2,17 @@
 
 Every rule here reproduces the research code the neural network was trained on, value for value:
 the golden tests compare each column against the bundle's fixtures. Times are period-ending
-half-hour stamps on research's grid (`GRID_START`, 30-minute steps). The native origin O is the
-initialisation time of the 00Z run of the ECMWF ensemble (ENS) plus 9 hours, and one forecast holds
-the valid times from O + 30 minutes to O + 339 hours.
+half-hour stamps, counted as a half-hour index (half-hours since 00:00 UTC on 1 September 2019,
+`HALF_HOUR_INDEX_START`). The native origin O is the initialisation time of the 00Z run of the
+ECMWF ensemble (ENS) plus 9 hours, and one forecast holds the valid times from O + 30 minutes to
+O + 339 hours.
 
-The weather run is the ENS run whose forecast fills the weather and B1 columns. On a normal day the
-weather run is the day's 00Z run. When the day's run is missing, the weather run is an older run.
-The input rows after that run's last valid time then take the training mean in every weather and
-B1 column. With no usable run at all, the weather run is `None` and every weather and B1 column
-takes the training mean. The lead, calendar, sun, and lag columns are always keyed on the day's
-run.
+The weather run is the ENS run whose forecast fills the weather and trailing-weather columns. On a
+normal day the weather run is the day's 00Z run. When the day's run is missing, the weather run is
+an older run. The input rows after that run's last valid time then take the training mean in every
+weather and trailing-weather column. With no usable run at all, the weather run is `None` and every
+weather and trailing-weather column takes the training mean. The lead, calendar, sun, and lag
+columns are always keyed on the day's run.
 
 The input matrix has five groups of columns:
 
@@ -19,10 +20,10 @@ The input matrix has five groups of columns:
   `log1p` of the value clipped at zero;
 - 21 date-time columns (`sun_columns` and `calendar_columns`) and 2 lead columns;
 - 8 lag columns (`lag_columns`): the day and week lag of cleaned power, at least 24 hours before
-  O, each as a value, a missing flag, and an age code, then the two lags' grid indices, which
+  O, each as a value, a missing flag, and an age code, then the two lags' half-hour indices, which
   pick each lag's expected-weather row (`build_expected_rows`);
 - the knot position of the per-Primary offset (`knot_position`);
-- 14 thermal-lag and solar-gain ("B1") columns (`b1_columns`), trailing aggregates over a series
+- 14 trailing-weather columns (`trailing_weather_columns`), trailing aggregates over a series
   that holds the analysis proxy (`analysis_proxy`) up to the weather run's native origin and the
   weather run after it.
 """
@@ -38,13 +39,13 @@ from pvlib import spa
 from weather_utils import NWP_ANALYSIS_MEMBER, select_analysis_proxy
 
 from substation_demand_forecaster.bundle import (
-    B1_TRAILING_WINDOW_STEPS,
     CALENDAR_TIMEZONE,
-    GRID_START,
-    GRID_STEP,
+    HALF_HOUR_INDEX_START,
+    HALF_HOUR_INDEX_STEP,
     INPUT_HORIZON,
     PUBLICATION_DELAY,
     SUMMARY_HORIZON,
+    TRAILING_WEATHER_WINDOW_STEPS,
     Bundle,
     CalendarConfig,
     LagConfig,
@@ -52,11 +53,11 @@ from substation_demand_forecaster.bundle import (
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, WEATHER_VARIABLES
 
 STEPS_PER_DAY: Final[int] = 48
-GRID_START_US: Final[int] = int(GRID_START.timestamp() * 1_000_000)
-STEP_US: Final[int] = int(GRID_STEP / timedelta(microseconds=1))
-INPUT_STEPS: Final[int] = int(INPUT_HORIZON / GRID_STEP)
+HALF_HOUR_INDEX_START_US: Final[int] = int(HALF_HOUR_INDEX_START.timestamp() * 1_000_000)
+STEP_US: Final[int] = int(HALF_HOUR_INDEX_STEP / timedelta(microseconds=1))
+INPUT_STEPS: Final[int] = int(INPUT_HORIZON / HALF_HOUR_INDEX_STEP)
 """Input rows per Primary: 678 half-hours from O + 30 minutes to O + 339 hours."""
-SUMMARY_STEPS: Final[int] = int(SUMMARY_HORIZON / GRID_STEP)
+SUMMARY_STEPS: Final[int] = int(SUMMARY_HORIZON / HALF_HOUR_INDEX_STEP)
 """Summary rows per Primary and run: 702 half-hours from O + 30 minutes to O + 351 hours."""
 
 ANALYSIS_PROXY_LEADS: Final[tuple[timedelta, timedelta]] = (
@@ -88,7 +89,8 @@ than the year's estimate.
 _HAURWITZ_W_M2: Final[float] = 1098.0
 _HAURWITZ_EXPONENT: Final[float] = -0.059
 
-B1_COLUMNS: Final[tuple[str, ...]] = (
+# nged-ml-research calls these 14 thermal-lag and solar-gain columns "B1".
+TRAILING_WEATHER_COLUMNS: Final[tuple[str, ...]] = (
     "t_mean_3h", "t_mean_6h", "t_mean_24h", "t_change_3h", "t_change_6h", "t_min_day",
     "t_max_day", "t_cold_snap_days", "sw_mean_3h", "sw_mean_6h", "sw_mean_24h", "csi_change_3h",
     "cams_prev_day_mean", "cams_prev_day_csi",
@@ -103,24 +105,26 @@ LEAD_COLUMNS: Final[tuple[str, ...]] = ("lead", "lead_sqrt")
 LAG_COLUMNS: Final[tuple[str, ...]] = (
     "day_lag_value", "day_lag_missing", "day_lag_age",
     "week_lag_value", "week_lag_missing", "week_lag_age",
-    "day_lag_grid_index", "week_lag_grid_index",
+    "day_lag_half_hour_index", "week_lag_half_hour_index",
 )  # fmt: skip
 PRIMARY_SUBSTATION_NN_V1_COLUMNS: Final[tuple[str, ...]] = (
     *SUMMARY_COLUMNS, *SUN_COLUMNS, *CALENDAR_COLUMNS, *LEAD_COLUMNS, *LAG_COLUMNS,
-    "knot_position", *B1_COLUMNS,
+    "knot_position", *TRAILING_WEATHER_COLUMNS,
 )  # fmt: skip
 """The 60 columns this module builds, in the order `columns.json` of a bundle lists."""
 N_LAG_FREE: Final[int] = 37
 """The first 37 columns, which share one float32 standardiser."""
-_B1_START: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(B1_COLUMNS[0])
-_B1_FROM_TEMPERATURE: Final[tuple[int, ...]] = tuple(
-    k for k, name in enumerate(B1_COLUMNS) if name.startswith("t_")
+_TRAILING_WEATHER_START: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index(
+    TRAILING_WEATHER_COLUMNS[0]
 )
-"""Positions in `B1_COLUMNS` of the columns computed from the temperature series."""
-_B1_FROM_SHORTWAVE: Final[tuple[int, ...]] = tuple(
-    k for k, name in enumerate(B1_COLUMNS) if name.startswith(("sw_", "csi_"))
+_TRAILING_WEATHER_FROM_TEMPERATURE: Final[tuple[int, ...]] = tuple(
+    k for k, name in enumerate(TRAILING_WEATHER_COLUMNS) if name.startswith("t_")
 )
-"""Positions in `B1_COLUMNS` of the columns computed from the shortwave series."""
+"""Positions in `TRAILING_WEATHER_COLUMNS` of the columns computed from the temperature series."""
+_TRAILING_WEATHER_FROM_SHORTWAVE: Final[tuple[int, ...]] = tuple(
+    k for k, name in enumerate(TRAILING_WEATHER_COLUMNS) if name.startswith(("sw_", "csi_"))
+)
+"""Positions in `TRAILING_WEATHER_COLUMNS` of the columns computed from the shortwave series."""
 
 
 @dataclass(frozen=True)
@@ -130,10 +134,10 @@ class InputMatrix:
     keys: pl.DataFrame
     """One row per (Primary, valid half-hour), ordered by `primary_index` then `valid_time`:
     `primary_index` (Int64), `time_series_id` (Int32), `valid_time` (Datetime, UTC),
-    `lead_hours` (Float64), and `target_grid_index` (Int64)."""
+    `lead_hours` (Float64), and `target_half_hour_index` (Int64)."""
     raw: np.ndarray
     """Float32 (rows, 60). A lag's value is its power as a fraction of effective capacity, NaN
-    when missing. Every other column of the lag block, the knot position, and the grid indices
+    when missing. Every other column of the lag block, the knot position, and the half-hour indices
     already hold the values the neural network reads."""
     standardised: np.ndarray
     """Float32 (rows, 60): what the neural network reads."""
@@ -145,7 +149,7 @@ class ExpectedRows:
 
     primary_index: np.ndarray
     """Int64 (rows,)."""
-    grid_index: np.ndarray
+    half_hour_index: np.ndarray
     """Int64 (rows,)."""
     run_init_time: np.ndarray
     """`datetime64[us]` (rows,): the 00Z initialisation of the ENS run behind the row; NaT where
@@ -160,13 +164,13 @@ class ExpectedRows:
 # --- time helpers ---------------------------------------------------------------------------
 
 
-def grid_index(us: np.ndarray) -> np.ndarray:
-    """Return research's grid index of UTC microsecond stamps (Int64)."""
-    return ((us - GRID_START_US) // STEP_US).astype(np.int64)
+def half_hour_index(us: np.ndarray) -> np.ndarray:
+    """Return research's half-hour index of UTC microsecond stamps (Int64)."""
+    return ((us - HALF_HOUR_INDEX_START_US) // STEP_US).astype(np.int64)
 
 
-def _stamps_us(grid: np.ndarray) -> np.ndarray:
-    return GRID_START_US + grid.astype(np.int64) * STEP_US
+def _stamps_us(half_hour_index: np.ndarray) -> np.ndarray:
+    return HALF_HOUR_INDEX_START_US + half_hour_index.astype(np.int64) * STEP_US
 
 
 def _series_of_us(us: np.ndarray) -> pl.Series:
@@ -179,11 +183,11 @@ def native_origin(nwp_init_time: datetime) -> datetime:
 
 
 def _origin_index(nwp_init_time: datetime) -> int:
-    return int((native_origin(nwp_init_time) - GRID_START) / GRID_STEP)
+    return int((native_origin(nwp_init_time) - HALF_HOUR_INDEX_START) / HALF_HOUR_INDEX_STEP)
 
 
 def _stamp_us(index: int) -> int:
-    return GRID_START_US + index * STEP_US
+    return HALF_HOUR_INDEX_START_US + index * STEP_US
 
 
 # --- sun, calendar, lead, and knot columns --------------------------------------------------
@@ -361,7 +365,7 @@ def knot_position(*, valid_us: np.ndarray, first_knot_month: str) -> np.ndarray:
 def lag_indices(
     *, target_index: np.ndarray, origin_index: np.ndarray, lags: LagConfig
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return the day and week lag grid indices of each target.
+    """Return the day and week lag half-hour indices of each target.
 
     The day lag is the latest same-half-hour-of-day reading at least `cap_steps` before the
     origin; the week lag the latest same-half-hour-of-week reading.
@@ -384,8 +388,8 @@ def lag_columns(
 
     Args:
         power: The lag's cleaned power as a fraction of effective capacity, NaN when missing.
-        lag_index: The lag's grid index.
-        target_index: The target's grid index.
+        lag_index: The lag's half-hour index.
+        target_index: The target's half-hour index.
         which: 0 for the day lag, 1 for the week lag.
         bundle: The bundle's lag rule and statistics.
 
@@ -406,19 +410,19 @@ def lag_columns(
     return out
 
 
-def _power_on_grid(
+def _power_on_half_hour_window(
     *, cleaned_power: pl.DataFrame, bundle: Bundle, first: int, length: int
 ) -> np.ndarray:
-    """Return each Primary's cleaned power over effective capacity on a grid window, NaN if absent.
+    """Return each Primary's cleaned power over effective capacity on a half-hour window.
 
     Args:
         cleaned_power: `time_series_id`, `time`, and `power` of the cleaned readings.
         bundle: The bundle's Primaries and their effective capacities.
-        first: The window's first grid index.
+        first: The window's first half-hour index.
         length: The window's length in half-hours.
 
     Returns:
-        Float32 (primaries, length), covering grid indices `first` to `first + length - 1`.
+        Float32 (primaries, length), covering half-hour indices `first` to `first + length - 1`.
     """
     frame = (
         cleaned_power.select("time_series_id", "time", "power")
@@ -429,7 +433,7 @@ def _power_on_grid(
         )
         .with_columns(position=pl.col("time").dt.epoch("us"))
     )
-    position = grid_index(frame["position"].to_numpy()) - first
+    position = half_hour_index(frame["position"].to_numpy()) - first
     inside = (position >= 0) & (position < length)
     out = np.full((bundle.primaries.height, length), np.nan, dtype=np.float32)
     fraction = frame["power"].cast(pl.Float64) / frame["effective_capacity_mw"]
@@ -437,7 +441,7 @@ def _power_on_grid(
     return out
 
 
-# --- B1 columns -----------------------------------------------------------------------------
+# --- trailing-weather columns ("B1" in nged-ml-research) ------------------------------
 
 
 def trailing_mean(*, a: np.ndarray, n: int, at: np.ndarray) -> np.ndarray:
@@ -454,18 +458,20 @@ def trailing_mean(*, a: np.ndarray, n: int, at: np.ndarray) -> np.ndarray:
     return (total[at + 1] - total[start]) / np.maximum(n_found, 1)
 
 
-def b1_columns(
+def trailing_weather_columns(
     *, temperature: np.ndarray, shortwave: np.ndarray, clear_sky: np.ndarray,
     local_date_codes: np.ndarray, at: np.ndarray, bundle: Bundle,
 ) -> np.ndarray:  # fmt: skip
-    """Return the 14 `B1_COLUMNS` at positions `at` of one Primary's window, float64 (len(at), 14).
+    """Return the 14 `TRAILING_WEATHER_COLUMNS` at positions `at` of one Primary's window.
+
+    The result is float64, shaped (len(at), 14).
 
     The window starts `lookback_steps` (12 days) before the native origin and holds the analysis
     proxy up to the origin and the day's run after it, with NaN where neither has a value. Every
     aggregate skips the NaN values: a trailing mean of no finite value is 0, a change across a NaN
-    is 0, and a daily minimum or maximum of no finite value stays NaN, which the B1 standardiser
-    maps to 0. The two previous-day CAMS columns are 0, as the CAMS-free bundle (arm `drop`) was
-    trained.
+    is 0, and a daily minimum or maximum of no finite value stays NaN, which the
+    trailing-weather standardiser maps to 0. The two previous-day CAMS columns are 0, as the
+    CAMS-free bundle (arm `drop`) was trained.
 
     Args:
         temperature: Mean 2 m temperature over the window, degrees C.
@@ -474,15 +480,15 @@ def b1_columns(
         local_date_codes: The Europe/London date of the half-hour ending at each stamp, as days
             since 1970-01-01.
         at: Window positions of the forecast's valid times; each at least 12 steps in.
-        bundle: The bundle's B1 constants.
+        bundle: The bundle's trailing-weather constants.
 
     Returns:
         Float64 (len(at), 14).
     """
-    b1 = bundle.b1
+    trailing_weather = bundle.trailing_weather
     positions = np.arange(len(temperature))
-    out = np.zeros((len(at), len(B1_COLUMNS)))
-    for k, n_steps in enumerate(B1_TRAILING_WINDOW_STEPS):
+    out = np.zeros((len(at), len(TRAILING_WEATHER_COLUMNS)))
+    for k, n_steps in enumerate(TRAILING_WEATHER_WINDOW_STEPS):
         out[:, k] = trailing_mean(a=temperature, n=n_steps, at=at)
         out[:, 8 + k] = trailing_mean(a=shortwave, n=n_steps, at=at)
     out[:, 3] = np.nan_to_num(temperature[at] - temperature[at - 6], nan=0.0)
@@ -493,13 +499,15 @@ def b1_columns(
     out[:, 5] = np.fmin.reduceat(temperature, group_starts)[group[at]]
     out[:, 6] = np.fmax.reduceat(temperature, group_starts)[group[at]]
     mean_24h = trailing_mean(a=temperature, n=STEPS_PER_DAY, at=positions)
-    warm = np.nan_to_num(mean_24h, nan=-99.0) > b1.cold_snap_threshold_c
+    warm = np.nan_to_num(mean_24h, nan=-99.0) > trailing_weather.cold_snap_threshold_c
     last_warm = np.maximum.accumulate(np.where(warm, positions, -1))
-    days = np.where(last_warm >= 0, (positions - last_warm) / STEPS_PER_DAY, b1.cold_snap_cap_days)
-    out[:, 7] = np.minimum(days, b1.cold_snap_cap_days)[at]
+    days = np.where(
+        last_warm >= 0, (positions - last_warm) / STEPS_PER_DAY, trailing_weather.cold_snap_cap_days
+    )
+    out[:, 7] = np.minimum(days, trailing_weather.cold_snap_cap_days)[at]
     csi = np.where(
-        (clear_sky > b1.min_clear_sky_w_m2) & np.isfinite(shortwave),
-        np.clip(shortwave / np.maximum(clear_sky, 1.0), 0.0, b1.max_clear_sky_index),
+        (clear_sky > trailing_weather.min_clear_sky_w_m2) & np.isfinite(shortwave),
+        np.clip(shortwave / np.maximum(clear_sky, 1.0), 0.0, trailing_weather.max_clear_sky_index),
         np.nan,
     )
     held = csi[np.maximum.accumulate(np.where(np.isfinite(csi), positions, 0))]
@@ -536,16 +544,16 @@ def analysis_proxy(summary: pl.LazyFrame) -> pl.LazyFrame:
     )
 
 
-def _values_on_grid(
+def _values_on_half_hour_window(
     *, frame: pl.DataFrame, columns: tuple[str, ...], bundle: Bundle, first: int, length: int
 ) -> np.ndarray:
-    """Return `columns` of a (`time_series_id`, `valid_time`) frame on a grid window, NaN if absent.
+    """Return `columns` of a (`time_series_id`, `valid_time`) frame on a half-hour window.
 
     Args:
         frame: Rows keyed by `time_series_id` and `valid_time`.
-        columns: The columns to place on the grid.
+        columns: The columns to place on the half-hour window.
         bundle: The bundle's Primaries.
-        first: The window's first grid index.
+        first: The window's first half-hour index.
         length: The window's length in half-hours.
 
     Returns:
@@ -554,7 +562,7 @@ def _values_on_grid(
     joined = frame.join(
         bundle.primaries.select("time_series_id", "primary_index"), on="time_series_id"
     )
-    position = grid_index(joined["valid_time"].dt.epoch("us").to_numpy()) - first
+    position = half_hour_index(joined["valid_time"].dt.epoch("us").to_numpy()) - first
     inside = (position >= 0) & (position < length)
     primary = joined["primary_index"].to_numpy()[inside]
     out = np.full((len(columns), bundle.primaries.height, length), np.nan)
@@ -576,35 +584,36 @@ def _weather_run(*, summary: pl.DataFrame, weather_init_time: datetime | None) -
     return summary.filter(pl.col("nwp_init_time") == weather_init_time)
 
 
-def _run_b1(
+def _run_trailing_weather(
     *,
     summary: pl.DataFrame,
     weather_init_time: datetime | None,
     origin_index: int,
     bundle: Bundle,
 ) -> np.ndarray:
-    """Return the B1 columns of every Primary at the day's 702 summary valid times.
+    """Return the trailing-weather columns of every Primary at the day's 702 summary valid times.
 
     The trailing series holds the analysis proxy of the runs initialised before the weather run,
     then the weather run's own forecast after the weather run's native origin. An older
     weather run starts at its own, earlier native origin, because the history runs'
     analysis-proxy windows stop there.
 
-    For each Primary, the B1 columns computed from temperature are NaN, which standardises to the
-    training mean, at the valid times after that Primary's last finite temperature in the weather
-    run. The columns computed from shortwave follow the Primary's last finite shortwave in the same
-    way, and the two CAMS columns are NaN past either last finite value. A Primary with no finite
-    value of a variable in the weather run therefore gets NaN in that variable's columns at every
-    valid time, and every B1 column is NaN when there is no weather run. A trailing mean over a
-    window with no finite value is 0, so without this rule an uncovered valid time would read as a
-    0 °C trailing temperature, and the cold-snap count would keep rising there.
+    For each Primary, the trailing-weather columns computed from temperature are NaN, which
+    standardises to the training mean, at the valid times after that Primary's last finite
+    temperature in the weather run. The columns computed from shortwave follow the Primary's last
+    finite shortwave in the same way, and the two CAMS columns are NaN past either last finite
+    value. A Primary with no finite value of a variable in the weather run therefore gets NaN in
+    that variable's columns at every valid time, and every trailing-weather column is NaN when
+    there is no weather run. A trailing mean over a window with no finite value is 0, so without
+    this rule an uncovered valid time would read as a 0 °C trailing temperature, and the
+    cold-snap count would keep rising there.
 
     Args:
         summary: `summarise_runs`' output for the weather run and the runs before it.
         weather_init_time: The ENS run whose forecast fills the series after its native origin, or
             `None` when no run is usable.
-        origin_index: The grid index of the day's native origin.
-        bundle: The bundle's Primaries and B1 constants.
+        origin_index: The half-hour index of the day's native origin.
+        bundle: The bundle's Primaries and trailing-weather constants.
 
     Returns:
         Float64 (primaries, SUMMARY_STEPS, 14).
@@ -612,7 +621,7 @@ def _run_b1(
     Raises:
         ValueError: If `weather_init_time` is not `None` and is not a run in `summary`.
     """
-    shape = (bundle.primaries.height, SUMMARY_STEPS, len(B1_COLUMNS))
+    shape = (bundle.primaries.height, SUMMARY_STEPS, len(TRAILING_WEATHER_COLUMNS))
     run = _weather_run(summary=summary, weather_init_time=weather_init_time)
     if weather_init_time is None:
         return np.full(shape, np.nan)
@@ -620,17 +629,17 @@ def _run_b1(
         # Reusable-package input validation: the asset takes the weather run from the summary.
         msg = f"weather_init_time {weather_init_time} is not a run in the summary"
         raise ValueError(msg)
-    lookback = bundle.b1.lookback_steps
+    lookback = bundle.trailing_weather.lookback_steps
     first = origin_index - lookback
     length = lookback + 1 + SUMMARY_STEPS
     history = analysis_proxy(
         summary.lazy().filter(pl.col("nwp_init_time") < weather_init_time)
     ).collect()
     weather = ("mean_temperature_2m", "mean_shortwave")
-    series = _values_on_grid(
+    series = _values_on_half_hour_window(
         frame=history, columns=weather, bundle=bundle, first=first, length=length
     )
-    forecast = _values_on_grid(
+    forecast = _values_on_half_hour_window(
         frame=run, columns=weather, bundle=bundle, first=first, length=length
     )
     # A weather run 13 or 14 days old has its native origin before the window starts.
@@ -645,7 +654,7 @@ def _run_b1(
         clear = clear_sky_w_m2(
             valid_us=window_us, latitude=primary["latitude"], longitude=primary["longitude"]
         )
-        out[index] = b1_columns(
+        out[index] = trailing_weather_columns(
             temperature=series[0, index],
             shortwave=series[1, index],
             clear_sky=clear,
@@ -657,10 +666,10 @@ def _run_b1(
         forecast=forecast, start=start, at=at
     )
     beyond_either = beyond_temperature | beyond_shortwave
-    for k in range(len(B1_COLUMNS)):
-        if k in _B1_FROM_TEMPERATURE:
+    for k in range(len(TRAILING_WEATHER_COLUMNS)):
+        if k in _TRAILING_WEATHER_FROM_TEMPERATURE:
             beyond = beyond_temperature
-        elif k in _B1_FROM_SHORTWAVE:
+        elif k in _TRAILING_WEATHER_FROM_SHORTWAVE:
             beyond = beyond_shortwave
         else:
             beyond = beyond_either
@@ -737,7 +746,7 @@ def build_expected_rows(
         nwp_init_time: The day's 00Z run.
 
     Returns:
-        One row per Primary and half-hour, ordered by `primary_index` then `grid_index`.
+        One row per Primary and half-hour, ordered by `primary_index` then `half_hour_index`.
     """
     origin_index = _origin_index(nwp_init_time)
     last = origin_index - EXPECTED_WEATHER_DAYS[1] * STEPS_PER_DAY
@@ -754,18 +763,18 @@ def build_expected_rows(
         .collect()
     )
     means = tuple(f"mean_{variable}" for variable in WEATHER_VARIABLES)
-    weather = _values_on_grid(
+    weather = _values_on_half_hour_window(
         frame=freshest, columns=means, bundle=bundle, first=first, length=length
     )
-    init = _values_on_grid(
+    init = _values_on_half_hour_window(
         frame=freshest.with_columns(pl.col("nwp_init_time").dt.epoch("us").cast(pl.Float64)),
         columns=("nwp_init_time",),
         bundle=bundle,
         first=first,
         length=length,
     )[0]
-    grid = np.arange(first, first + length)
-    valid_us = _stamps_us(grid)
+    half_hour_index = np.arange(first, first + length)
+    valid_us = _stamps_us(half_hour_index)
     rows = []
     for primary in bundle.primaries.iter_rows(named=True):
         date_time = _date_time_columns(
@@ -788,7 +797,7 @@ def build_expected_rows(
     n = bundle.primaries.height
     return ExpectedRows(
         primary_index=np.repeat(np.arange(n, dtype=np.int64), length),
-        grid_index=np.tile(grid, n),
+        half_hour_index=np.tile(half_hour_index, n),
         run_init_time=init.reshape(-1).astype("datetime64[us]"),
         raw=raw,
         standardised=np.nan_to_num(z, nan=0.0).astype(np.float16),
@@ -823,10 +832,10 @@ def raw_input_matrix(
             It must hold no run initialised after `nwp_init_time`.
         cleaned_power: `time_series_id`, `time`, and `power` of the Primaries' cleaned readings
             over the lag window, the 7 days ending 1 day before the native origin.
-        nwp_init_time: The day's 00Z run, which keys the native origin, the grid indices, and the
-            lead, calendar, sun, and lag columns.
-        weather_init_time: The ENS run whose forecast fills the weather and B1 columns: the day's
-            run, an older run, or `None` for the training mean.
+        nwp_init_time: The day's 00Z run, which keys the native origin, the half-hour
+            indices, and the lead, calendar, sun, and lag columns.
+        weather_init_time: The ENS run whose forecast fills the weather and trailing-weather
+            columns: the day's run, an older run, or `None` for the training mean.
 
     Returns:
         The keys and the raw columns, as `InputMatrix.keys` and `InputMatrix.raw` describe them.
@@ -836,7 +845,7 @@ def raw_input_matrix(
     origin_us = _stamp_us(origin_index)
     n_primaries = bundle.primaries.height
     run = _weather_run(summary=summary, weather_init_time=weather_init_time)
-    summary_values = _values_on_grid(
+    summary_values = _values_on_half_hour_window(
         frame=run, columns=SUMMARY_COLUMNS, bundle=bundle, first=origin_index + 1,
         length=SUMMARY_STEPS,
     )[:, :, :INPUT_STEPS]  # fmt: skip
@@ -850,10 +859,10 @@ def raw_input_matrix(
     day, week = lag_indices(target_index=target, origin_index=origin, lags=bundle.lags)
     lag_window = bundle.lags.week_steps
     lag_first = origin_index - bundle.lags.cap_steps - lag_window + 1
-    power = _power_on_grid(
+    power = _power_on_half_hour_window(
         cleaned_power=cleaned_power, bundle=bundle, first=lag_first, length=lag_window
     )
-    b1 = _run_b1(
+    trailing_weather = _run_trailing_weather(
         summary=summary,
         weather_init_time=weather_init_time,
         origin_index=origin_index,
@@ -883,7 +892,7 @@ def raw_input_matrix(
                 *lag_block,
                 np.stack([day, week], axis=1),
                 knots[:, None],
-                b1[p, :INPUT_STEPS],
+                trailing_weather[p, :INPUT_STEPS],
             ],
             axis=1,
         )
@@ -893,7 +902,7 @@ def raw_input_matrix(
             "time_series_id": np.repeat(bundle.primaries["time_series_id"].to_numpy(), INPUT_STEPS),
             "valid_time": _series_of_us(np.tile(valid_us, n_primaries)),
             "lead_hours": np.tile(lead_hours, n_primaries),
-            "target_grid_index": np.tile(target, n_primaries),
+            "target_half_hour_index": np.tile(target, n_primaries),
         }
     )
     return keys, raw.reshape(n_primaries * INPUT_STEPS, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS))
@@ -906,12 +915,12 @@ def standardise_input_matrix(
 
     The 37 lag-free columns use float32 arithmetic, a clip at the bundle's input clip, and NaN as
     0. Each lag value is standardised in float64 and clipped, and a missing lag gets the missing
-    encoding. The grid indices and the knot position pass through. The B1 columns use float32
-    arithmetic, no clip, and a non-finite result as 0.
+    encoding. The half-hour indices and the knot position pass through. The trailing-weather columns
+    use float32 arithmetic, no clip, and a non-finite result as 0.
 
     Args:
         raw: `InputMatrix.raw`.
-        target_index: The grid index of each row's valid time.
+        target_index: The half-hour index of each row's valid time.
         bundle: The bundle's standardisers.
 
     Returns:
@@ -927,7 +936,7 @@ def standardise_input_matrix(
     slices = bundle.network.column_slices
     for which, name in enumerate(("day_lag", "week_lag")):
         start, stop = slices[name]
-        index_column = bundle.network.lag_grid_index_columns[which]
+        index_column = bundle.network.lag_half_hour_index_columns[which]
         lag_index = raw[:, index_column].astype(np.int64)
         x[:, start:stop] = lag_columns(
             power=raw[:, start], lag_index=lag_index, target_index=target_index, which=which,
@@ -936,8 +945,10 @@ def standardise_input_matrix(
         x[:, index_column] = raw[:, index_column]
     knot = bundle.network.knot_position_column
     x[:, knot] = raw[:, knot]
-    b1 = (raw[:, _B1_START:] - standardisers.b1_mean) / standardisers.b1_std
-    x[:, _B1_START:] = np.where(np.isfinite(b1), b1, 0.0)
+    trailing_weather = (
+        raw[:, _TRAILING_WEATHER_START:] - standardisers.trailing_weather_mean
+    ) / standardisers.trailing_weather_std
+    x[:, _TRAILING_WEATHER_START:] = np.where(np.isfinite(trailing_weather), trailing_weather, 0.0)
     return x
 
 
@@ -957,8 +968,8 @@ def build_input_matrix(
         cleaned_power: `time_series_id`, `time`, and `power` of the Primaries' cleaned readings
             over the lag window.
         nwp_init_time: The day's 00Z run.
-        weather_init_time: The ENS run whose forecast fills the weather and B1 columns: the day's
-            run, an older run, or `None` for the training mean.
+        weather_init_time: The ENS run whose forecast fills the weather and trailing-weather
+            columns: the day's run, an older run, or `None` for the training mean.
 
     Returns:
         The keys, the raw columns, and the standardised columns.
@@ -975,6 +986,6 @@ def build_input_matrix(
         weather_init_time=weather_init_time,
     )
     standardised = standardise_input_matrix(
-        raw=raw, target_index=keys["target_grid_index"].to_numpy(), bundle=bundle
+        raw=raw, target_index=keys["target_half_hour_index"].to_numpy(), bundle=bundle
     )
     return InputMatrix(keys=keys, raw=raw, standardised=standardised)

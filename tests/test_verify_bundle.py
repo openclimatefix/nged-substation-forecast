@@ -79,9 +79,9 @@ def test_each_kind_of_fault_is_reported(bundle_dir: Path) -> None:
 
 def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> None:
     config = json.loads((bundle_dir / "config.json").read_text())
-    config["components"]["primary_substation_nn_v1"]["b1_constants"]["cams_columns_source"] = (
-        "arm replay"
-    )
+    config["components"]["primary_substation_nn_v1"]["trailing_weather_constants"][
+        "cams_columns_source"
+    ] = "arm replay"
     (bundle_dir / "config.json").write_text(json.dumps(config))
     _seal(bundle_dir)
     assert verify_bundle.bundle_faults(bundle_dir) == []

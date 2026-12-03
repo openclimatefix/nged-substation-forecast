@@ -65,7 +65,11 @@ def forward(
     n = len(x)
     emb = w["embedding.weight"][primary]
     weather_in = torch.cat(
-        [x[:, cols["weather"][0] : cols["weather"][1]], emb, x[:, cols["b1"][0] : cols["b1"][1]]],
+        [
+            x[:, cols["weather"][0] : cols["weather"][1]],
+            emb,
+            x[:, cols["trailing_weather"][0] : cols["trailing_weather"][1]],
+        ],
         dim=-1,
     )
     hw = F.gelu(mlp(w=w, prefix="weather", x=weather_in, layers=(0, 3)))
@@ -81,7 +85,7 @@ def forward(
     outs = []
     for j, name in enumerate(_LAG_NAMES):
         rows = expected[j].float()
-        pad = torch.zeros(n, config.n_b1)
+        pad = torch.zeros(n, config.n_trailing_weather)
         ehw = F.gelu(
             mlp(
                 w=w,
@@ -161,10 +165,10 @@ def _expected_for_lags(
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return the expected-weather row each row's day lag and week lag read, float16 (rows, 28).
 
-    A missing lag (grid index below 0) reads a zero row.
+    A missing lag (half-hour index below 0) reads a zero row.
 
     Args:
-        x: Float32 (rows, 60) standardised inputs, holding the lags' grid indices.
+        x: Float32 (rows, 60) standardised inputs, holding the lags' half-hour indices.
         primary: Int64 (rows,) Primary index of each row.
         expected_rows: `build_expected_rows`' output.
         config: The bundle's column layout.
@@ -178,24 +182,24 @@ def _expected_for_lags(
     lookup = {
         (int(p), int(g)): i
         for i, (p, g) in enumerate(
-            zip(expected_rows.primary_index, expected_rows.grid_index, strict=True)
+            zip(expected_rows.primary_index, expected_rows.half_hour_index, strict=True)
         )
     }
     width = expected_rows.standardised.shape[1]
     padded = np.concatenate([expected_rows.standardised, np.zeros((1, width), dtype=np.float16)])
     out = []
-    for column in config.lag_grid_index_columns:
-        grid = x[:, column].astype(np.int64)
+    for column in config.lag_half_hour_index_columns:
+        half_hour_index = x[:, column].astype(np.int64)
         try:
             index = np.array(
                 [
                     lookup[(int(p), int(g))] if g >= 0 else len(padded) - 1
-                    for p, g in zip(primary, grid, strict=True)
+                    for p, g in zip(primary, half_hour_index, strict=True)
                 ],
                 dtype=np.int64,
             )
         except KeyError as missing:
-            msg = f"no expected-weather row for (primary, grid index) {missing.args[0]}"
+            msg = f"no expected-weather row for (primary, half-hour index) {missing.args[0]}"
             raise ValueError(msg) from missing
         out.append(torch.from_numpy(padded[index]))
     return out[0], out[1]
