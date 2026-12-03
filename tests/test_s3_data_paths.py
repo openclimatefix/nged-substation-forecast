@@ -45,7 +45,7 @@ from nged_data.storage import (
 )
 from polars.testing import assert_frame_equal
 
-from nged_substation_forecast.defs import checks
+from nged_substation_forecast.defs import sign_repair_check
 from nged_substation_forecast.defs.cv_assets import PopulationFilter
 
 pytestmark = pytest.mark.integration
@@ -334,6 +334,8 @@ def test_sign_repair_reader_reads_the_raw_power_table_over_s3(s3_endpoint: str) 
         storage_options=typeddict_to_dict(settings.storage_options),
     )
 
-    back = checks._read_series_28_readings(raw_path=uri, storage_options=settings.storage_options)
+    back = sign_repair_check._read_series_28_readings(
+        raw_path=uri, storage_options=settings.storage_options
+    )
 
     assert back == {before: -90.0, sign_change: 89.0}

@@ -1,0 +1,258 @@
+"""The temporary Dagster asset check on series 28's sign repair.
+
+``power_sign_repair_matches_expected_readings`` warns when series 28's raw stored power around its
+sign-change time differs from a hard-coded table of the correctly signed readings. NGED's files
+hold series 28's readings with the wrong sign before 08:30 UTC on 25 November 2026, and the ingest
+negates those readings, as the series 28 entry in ``POWER_SIGN_CORRECTED_BEFORE`` (in
+``contracts.power_schemas``) records. The check covers series 28 only, and only the 8 readings
+from 06:30 to 10:00 UTC that day.
+
+The check lives in its own module because it is temporary. The check guards one repair to NGED's
+old files, so the check has a job only while the ingest still reads files that carry the wrong
+sign and NGED might still republish those files with the correct sign. Delete the check once
+either of two conditions holds:
+
+- NGED will never republish history for series 28 with the correct sign, so the repair in
+  ``POWER_SIGN_CORRECTED_BEFORE`` can never negate a reading a second time; or
+- the ingest of NGED's old files is removed, so no wrong-signed reading is read any more.
+
+Removal is tracked in issue #NNNN.
+
+Deleting the check means deleting all of the following:
+
+- this file, ``src/nged_substation_forecast/defs/sign_repair_check.py``;
+- ``tests/test_sign_repair_check.py``, and
+  ``test_sign_repair_reader_reads_the_raw_power_table_over_s3`` in
+  ``tests/test_s3_data_paths.py``;
+- the check's registration in ``src/nged_substation_forecast/definitions.py``, and its assertion in
+  ``test_definitions_resolve`` in ``tests/test_assets.py``;
+- in ``packages/contracts/src/contracts/power_schemas.py``, the series 28 entry in
+  ``POWER_SIGN_CORRECTED_BEFORE`` and ``PowerTimeSeries.correct_wrong_signs``, together with the
+  call to ``correct_wrong_signs`` in ``packages/nged_data/src/nged_data/read_nged_json.py`` and the
+  ``correct_wrong_signs`` tests in ``packages/contracts/tests/test_power_time_series.py``;
+- ``report_check_warning`` in ``src/nged_substation_forecast/_sentry.py`` and its test in
+  ``tests/test_sentry.py``, unless another check has started to call ``report_check_warning``;
+- the doc paragraphs that name the check:
+
+    - ``docs/live_service/operations.md``: "Reading the sign-repair check", with its two bullets
+      and the paragraph after them;
+    - ``docs/live_service/sentry.md``: the bullet "The sign-repair warning *is* sent";
+    - ``docs/architecture/production-deployment.md``: the bullet "Check warnings" under "Send
+      telemetry to Sentry";
+    - ``docs/roadmap/data-cleaning.md``: the paragraph opening "The
+      ``power_sign_repair_matches_expected_readings`` Dagster check warns";
+    - ``docs/design-philosophy/inherent-stability.md``: the series 28 row of the degradation
+      table, and the check's name in rule 7, whose count of standalone checks drops from three to
+      two;
+    - ``docs/live_service/aws.md``: the check's name in the "Check the asset checks" step;
+    - the docstrings that name the check: ``power_time_series_and_metadata`` in
+      ``src/nged_substation_forecast/defs/assets.py``, ``clean_nged_power_data`` in
+      ``src/nged_substation_forecast/defs/cleaning_assets.py``, the module docstring of
+      ``src/nged_substation_forecast/_sentry.py``, and the module docstring of
+      ``packages/contracts/src/contracts/power_schemas.py``.
+
+Like the checks in ``nged_substation_forecast.defs.checks``, the check is
+``AssetCheckSeverity.WARN`` and ``blocking=False``, and its whole body sits under a catch-all that
+re-raises only cancellation, so nothing the body does can fail the hourly production run. The
+module docstring of ``nged_substation_forecast.defs.checks`` gives the reasons.
+"""
+
+import logging
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Final
+
+import polars as pl
+from contracts.settings import Settings
+from contracts.typing_utils import typeddict_to_dict
+from contracts.uri import ObjectStoreOptions, delta_table_exists
+from dagster import (
+    AssetCheckResult,
+    AssetCheckSeverity,
+    DagsterExecutionInterruptedError,
+    asset_check,
+)
+
+from nged_substation_forecast._sentry import report_check_degradation, report_check_warning
+from nged_substation_forecast.defs.assets import power_time_series_and_metadata
+
+logger = logging.getLogger(__name__)
+
+_SERIES_28_EXPECTED_POWER_MW: Final[Mapping[datetime, float]] = {
+    datetime(2026, 11, 25, 6, 30, tzinfo=UTC): 73.191,
+    datetime(2026, 11, 25, 7, 0, tzinfo=UTC): 77.437,
+    datetime(2026, 11, 25, 7, 30, tzinfo=UTC): 83.715,
+    datetime(2026, 11, 25, 8, 0, tzinfo=UTC): 91.483,
+    datetime(2026, 11, 25, 8, 30, tzinfo=UTC): 89.436,
+    datetime(2026, 11, 25, 9, 0, tzinfo=UTC): 84.788,
+    datetime(2026, 11, 25, 9, 30, tzinfo=UTC): 72.371,
+    datetime(2026, 11, 25, 10, 0, tzinfo=UTC): 64.205,
+}
+"""Series 28's correctly signed power, in MW, for the 8 readings around its sign-change time.
+
+Keyed by ``time``, the reading's ``endTime`` in NGED's JSON. The sign-change time is 08:30 UTC on
+25 November 2026, the ``endTime`` of the first reading NGED stored with the correct sign. The four
+readings stamped before it have the wrong sign in NGED's files, and the ingest negates them, as
+``POWER_SIGN_CORRECTED_BEFORE`` records. The values are the stored values after that repair, and
+they agree with NGED's report that the sign is correct from the 08:30 reading onwards: the power
+keeps its sign across 08:30. A stored reading that is missing, or differs from its value here by
+more than ``_SIGN_REPAIR_TOLERANCE_MW``, means the raw table does not hold the repaired readings.
+"""
+
+_SIGN_REPAIR_TOLERANCE_MW: Final[float] = 0.01
+"""How far, in MW, a stored reading may differ from its expected value and still match.
+
+Stored power is ``Float32``, which rounds these values by about 0.000004 MW, and a wrong sign moves
+a reading by at least 128 MW.
+"""
+
+
+def _differing_readings(
+    stored: Mapping[datetime, float], expected: Mapping[datetime, float], tolerance: float
+) -> list[str]:
+    """Describe each expected reading that ``stored`` lacks or holds off by over ``tolerance``.
+
+    Args:
+        stored: Stored power, in MW, keyed by ``time``. Times absent from ``expected`` are ignored.
+        expected: Expected power, in MW, keyed by ``time``.
+        tolerance: The largest absolute difference, in MW, that still counts as a match.
+
+    Returns:
+        One phrase per differing reading, in time order, such as
+        ``"06:30 stored -73.191 MW, expected +73.191 MW"``. Empty when every reading matches.
+    """
+    differing = []
+    for time, expected_power in sorted(expected.items()):
+        stored_power = stored.get(time)
+        if stored_power is None:
+            differing.append(f"{time:%H:%M} missing, expected {expected_power:+.3f} MW")
+        elif abs(stored_power - expected_power) > tolerance:
+            differing.append(
+                f"{time:%H:%M} stored {stored_power:+.3f} MW, expected {expected_power:+.3f} MW"
+            )
+    return differing
+
+
+def _read_series_28_readings(
+    raw_path: str, storage_options: ObjectStoreOptions | None
+) -> dict[datetime, float]:
+    """Read series 28's stored power for the times in ``_SERIES_28_EXPECTED_POWER_MW``.
+
+    The filter is the scan's first operation, so it pushes down to the Delta scan and only the 8
+    rows are read from a raw table of billions of rows.
+
+    Args:
+        raw_path: The raw ``power_time_series`` Delta table.
+        storage_options: Object-store options for ``raw_path``, or ``None`` for a local path.
+
+    Returns:
+        The stored ``power`` keyed by ``time``.
+    """
+    stored = (
+        pl.scan_delta(raw_path, storage_options=typeddict_to_dict(storage_options))
+        .filter(
+            pl.col("time_series_id") == 28,
+            pl.col("time").is_between(
+                min(_SERIES_28_EXPECTED_POWER_MW), max(_SERIES_28_EXPECTED_POWER_MW)
+            ),
+        )
+        .select("time", "power")
+        .collect()
+    )
+    return dict(zip(stored["time"], stored["power"], strict=True))
+
+
+def _check_power_sign_repair() -> AssetCheckResult:
+    """Compare series 28's stored readings with the expected ones.
+
+    Split out from the check itself so the check's ``except`` wraps the whole body.
+    """
+    settings = Settings()
+    raw_path = settings.power_time_series_data_path
+    if not delta_table_exists(raw_path, settings.storage_options):
+        return AssetCheckResult(
+            passed=True, description=f"Nothing stored yet: {raw_path} does not exist."
+        )
+    stored = _read_series_28_readings(raw_path=raw_path, storage_options=settings.storage_options)
+    if not stored:
+        return AssetCheckResult(
+            passed=True,
+            description="Nothing stored yet: the raw power table holds no reading of series 28"
+            " from 06:30 to 10:00 UTC on 25 November 2026.",
+        )
+    differing = _differing_readings(
+        stored=stored, expected=_SERIES_28_EXPECTED_POWER_MW, tolerance=_SIGN_REPAIR_TOLERANCE_MW
+    )
+    if not differing:
+        return AssetCheckResult(
+            passed=True,
+            description="Series 28's stored readings from 06:30 to 10:00 UTC on 25 November 2026"
+            " match the expected correctly signed readings.",
+        )
+    message = (
+        "Series 28's stored power differs from the expected correctly signed readings around its"
+        " sign-change time, 08:30 UTC on 25 November 2026: "
+        + "; ".join(differing)
+        + ". One of two causes is at fault. If the raw power table was stored before the sign"
+        " repair existed, rebuild the raw power table. If NGED has republished these readings with"
+        " the correct sign, the repair has negated them a second time: remove series 28's entry"
+        " from `POWER_SIGN_CORRECTED_BEFORE`, then rebuild the raw power table. The stored values"
+        " look the same in both cases, so ask NGED which cause applies."
+    )
+    # report_check_warning never raises, so a telemetry hiccup cannot cost the check its result.
+    report_check_warning(
+        settings=settings, check_name="power_sign_repair_matches_expected_readings", message=message
+    )
+    return AssetCheckResult(passed=False, severity=AssetCheckSeverity.WARN, description=message)
+
+
+@asset_check(
+    asset=power_time_series_and_metadata,
+    blocking=False,
+    description=(
+        "Warn if series 28's stored power from 06:30 to 10:00 UTC on 25 November 2026 differs from"
+        " the hard-coded correctly signed readings: the raw power table was stored before the sign"
+        " repair existed, or NGED has republished the readings with the correct sign and the"
+        " repair negated them a second time."
+    ),
+)
+def power_sign_repair_matches_expected_readings() -> AssetCheckResult:
+    """Report whether series 28's stored power holds its sign-repaired readings.
+
+    Runs alongside every ``power_time_series_and_metadata`` materialisation, hourly in
+    ``power_time_series_and_metadata_job``. NGED's files hold series 28's readings with the wrong
+    sign up to its sign-change time, 08:30 UTC on 25 November 2026, the ``endTime`` of the first
+    reading NGED stored with the correct sign. The ingest negates the readings stamped before that
+    time. The check reads the 8 stored readings of series 28 from 06:30 to 10:00 UTC that day from
+    the raw ``power_time_series`` Delta table and compares them with
+    ``_SERIES_28_EXPECTED_POWER_MW``. When a reading is missing or differs, the check warns, names
+    each differing reading, and sends a Sentry warning tagged
+    ``asset_check:power_sign_repair_matches_expected_readings``. With no raw table, or no stored
+    reading of series 28 in that window, the check passes, because nothing is stored yet.
+
+    Two causes give the same numbers, so the warning names both. In the first cause, the raw
+    table was stored before the repair existed, because the ingest repairs only readings it has
+    not yet stored. The fix is to rebuild the raw table. In the second cause, NGED has
+    republished the readings with the correct sign, and a rebuild with the repair in place
+    negated them a second time. The fix is to remove series 28's entry from
+    ``POWER_SIGN_CORRECTED_BEFORE``, then rebuild the raw table. The check covers series 28 only,
+    and only the readings around its sign-change time, so a republish that changes only older
+    readings goes unnoticed.
+
+    Cannot fail its own step: the whole body is guarded, so an unreadable table degrades to a
+    warning rather than failing the hourly production run.
+    """
+    try:
+        return _check_power_sign_repair()
+    except BaseException as exc:
+        # The same guard as `checks.power_data_is_fresh`, for the same reasons.
+        if isinstance(exc, KeyboardInterrupt | SystemExit | DagsterExecutionInterruptedError):
+            raise  # A cancelled run must cancel.
+        logger.exception("Could not compare series 28's stored power with the expected readings")
+        report_check_degradation(check_name="power_sign_repair_matches_expected_readings", exc=exc)
+        return AssetCheckResult(
+            passed=False,
+            severity=AssetCheckSeverity.WARN,
+            description=f"Could not compare series 28's stored power with the expected readings:"
+            f" {exc!r}",
+        )
