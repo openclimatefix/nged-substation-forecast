@@ -178,8 +178,8 @@ and we still have to hear about it, because only a human can ask Dynamical.org w
 silence is reserved for a healthy service, not for a degraded service. That even-handedness is [rule
 4](../design-philosophy/inherent-stability.md#the-rules), and the two sides of the rule are unevenly
 built: three of the six senders cover the broke side, and the degraded side has only
-`report_power_freshness` and `report_check_warning`, which is why most of the degradation our checks
-detect is invisible from outside Dagster ([#501](https://github.com/openclimatefix/nged-substation-forecast/issues/501)).
+`report_power_freshness`, which is why most of the degradation our checks detect is invisible from
+outside Dagster ([#501](https://github.com/openclimatefix/nged-substation-forecast/issues/501)).
 
 Three independent Sentry mechanisms live in `nged_substation_forecast._sentry`, all active in every
 Dagster process (daemon, webserver, and each Fargate run worker) only when a `SENTRY_DSN` is
@@ -265,15 +265,11 @@ configured — so laptops and CI stay silent by default.
   with it — every late series, in the very hour they went late.
 
 - **Check warnings.** When the `power_sign_continuous_at_repair_instants` asset check finds a
-  series whose stored power changes sign at its repair instant in `POWER_SIGN_CORRECTED_BEFORE`,
-  `report_check_warning` sends the check's description to Sentry as a `warning`-level event. The
-  description names the series, the instant, both readings, and both causes that give those
-  numbers. The event carries an `AssetCheckWarning` exception built to hold the description, and the
-  same `asset_check` tag as `report_check_degradation`, so the routing below sends both kinds of
-  event to the digest. A synthesised exception has no stack trace to group on, so the event is
-  fingerprinted per environment (`["power-sign-repair-mismatch", <environment>]`), and the hourly
-  re-reports of one fault collapse into one issue. `report_check_warning` is gated on the DSN and
-  never raises, for the reasons given for `report_power_freshness`.
+  series whose stored power changes sign at its repair instant, `report_check_warning` sends the
+  check's description to Sentry as a `warning`-level event, tagged `asset_check` with the check's
+  name and fingerprinted per environment, so the hourly re-reports of one fault collapse into one
+  issue. `report_check_warning` never raises, for the reasons the freshness bullet above gives for
+  `report_power_freshness`.
 
 Freshness is a *two-way* state (stale ↔ recovered) modelled with a *one-way* primitive: a warning
 event has no "resolved" counterpart. So **recovery is signalled by the events stopping** — the

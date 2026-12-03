@@ -60,7 +60,8 @@ emergency; all are next-business-day fixes.
 
 **What a Sentry event's tags tell you first.** `fault_category:run_failed` means a scheduled job
 failed outright, so that cycle did not run. An event without that tag is a degradation the service
-kept running through, or a `retrying_asset` warning that an asset failed and will retry. The full
+kept running through, a `retrying_asset` warning that an asset failed and will retry, or an
+`asset_check` warning that a check found a fault in the stored data. The full
 routing is in [Setting up Sentry telemetry](sentry.md#turn-it-on-in-production). Two things send
 nothing at all: a transient failure reading NGED's bucket, which `power_time_series_and_metadata`
 retries twice before reporting, and a run you cancelled yourself.

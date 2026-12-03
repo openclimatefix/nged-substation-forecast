@@ -1,9 +1,9 @@
 # Setting up Sentry telemetry
 
-How to point this project's error telemetry and power-freshness warnings at a Sentry.io project —
-first testing it from your laptop, then turning it on in production. This is the operational recipe;
-the design rationale (why an explicit failure hook rather than log capture, how the freshness
-warning models recovery) is on the [Send telemetry to
+How to point this project's error telemetry, power-freshness warnings, and sign-repair warnings at
+a Sentry.io project — first testing it from your laptop, then turning it on in production. This is
+the operational recipe; the design rationale (why an explicit failure hook rather than log capture,
+how the freshness warning models recovery) is on the [Send telemetry to
 Sentry](../architecture/production-deployment.md#send-telemetry-to-sentry) design page.
 
 Everything here is **opt-in**: with no `SENTRY_DSN` configured, every Sentry code path is a no-op,
@@ -133,6 +133,13 @@ Dagster on your laptop does **not** forward everything to Sentry:
   Delta table *will* emit one. The warning can't pollute production's issue, though: the event is
   fingerprinted per environment, so your `<name>-laptop` staleness forms its own Sentry issue,
   separate from production's. Resolve or ignore that Sentry issue as you like.
+- **The sign-repair warning *is* sent — if your local raw power table was stored before the
+  repair.** Whenever the `power_sign_continuous_at_repair_instants` asset check runs and finds a
+  series listed in `POWER_SIGN_CORRECTED_BEFORE` whose stored power changes sign at its repair
+  instant, it forwards a `warning`-level event to Sentry. A laptop with a DSN whose raw power table
+  was stored before the repair existed therefore sends that warning at every run, until the raw
+  power table is rebuilt. The event is fingerprinted per environment, so it forms its own Sentry
+  issue, separate from production's.
 
 The failure hook's scope is the same in production. The [design
 page](../architecture/production-deployment.md#send-telemetry-to-sentry) explains why the failure

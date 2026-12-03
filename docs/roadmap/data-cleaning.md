@@ -152,14 +152,11 @@ and the readings from the instant onwards with a new query, which fixed the sign
 regenerated with the new query would therefore already carry the correct sign.
 
 **The `power_sign_continuous_at_repair_instants` Dagster check warns when series 28's stored power
-changes sign at the instant, and the warning names both causes that give that result.** The check
-runs hourly on the `power_time_series_and_metadata` asset. It compares the last raw reading before
-the instant with the first raw reading at or after the instant, and warns when both are at least
-20 MW in size and their signs differ. A raw table stored before the repair existed and a rebuild
-that negated republished readings a second time give the same numbers, so the check cannot tell the
-two causes apart. Until the raw table is rebuilt, the check warns every hour, and that warning is
-true. The check compares only the two readings next to the instant, so a republish that changes only
-older readings goes unnoticed. Detecting a republished file in general is
+changes sign at the instant, and the warning names both causes that give that result.** A raw table
+stored before the repair existed and a rebuild that negated republished readings a second time give
+the same numbers, so the check cannot tell the two causes apart. The check compares only the two
+readings next to the instant, so a republish that changes only older readings goes unnoticed.
+Detecting a republished file in general is
 [#804](https://github.com/openclimatefix/nged-substation-forecast/issues/804).
 
 ## Detecting a ramp needs a reference series, not a threshold
