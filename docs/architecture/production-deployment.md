@@ -258,7 +258,7 @@ or of wrong stored data (`report_check_warning`). Most of the degradation our ch
 therefore invisible from
 outside Dagster ([#501](https://github.com/openclimatefix/nged-substation-forecast/issues/501)).
 
-Three independent Sentry mechanisms live in `nged_substation_forecast._sentry`, all active in every
+Four independent Sentry mechanisms live in `nged_substation_forecast._sentry`, all active in every
 Dagster process (daemon, webserver, and each Fargate run worker) only when a `SENTRY_DSN` is
 configured — so laptops and CI stay silent by default.
 

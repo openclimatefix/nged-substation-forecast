@@ -167,9 +167,10 @@ SENTRY_ENVIRONMENT=production
 
 Every scheduled run executes on a Fargate task, which reads its variables from the task
 definition instead — see [Step 9](aws.md#step-9-create-the-ecs-cluster-and-fargate-task-definition).
-The failure hook, the freshness warning, and the forecast check-in all fire inside those runs, so
-the task definition carries `SENTRY_DSN` and `SENTRY_ENVIRONMENT=production` too. The task
-definition also sets `SENTRY_MONITOR_FORECASTS=true`, which no other environment sets.
+The failure hook, the freshness warning, the sign-repair warning, and the forecast check-in all
+fire inside those runs, so the task definition carries `SENTRY_DSN` and
+`SENTRY_ENVIRONMENT=production` too. The task definition also sets `SENTRY_MONITOR_FORECASTS=true`,
+which no other environment sets.
 
 Three one-time console steps complete the setup:
 
