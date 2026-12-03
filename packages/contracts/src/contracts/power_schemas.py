@@ -205,11 +205,16 @@ class PowerTimeSeries(pt.Model):
             `dataframe` with `power` negated for the readings that need it, and every other column
             untouched.
         """
+        # `wrong_sign` is a Polars expression that evaluates to a boolean mask, one value per row:
+        # true where the row belongs to a series in `POWER_SIGN_CORRECTED_BEFORE` and its `time` is
+        # before that series' instant. The loop ORs one condition per listed series onto a mask that
+        # starts all false, so a series not in the mapping is never negated.
         wrong_sign = pl.lit(False)
         for time_series_id, corrected_before in POWER_SIGN_CORRECTED_BEFORE.items():
             wrong_sign = wrong_sign | (
                 (pl.col("time_series_id") == time_series_id) & (pl.col("time") < corrected_before)
             )
+        # Negate `power` where the mask is true. Every other column, and every other row, is kept.
         return dataframe.with_columns(
             power=pl.when(wrong_sign).then(-pl.col("power")).otherwise(pl.col("power"))
         )
