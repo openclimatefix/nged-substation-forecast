@@ -29,6 +29,9 @@ laptops and CI need no Sentry configuration:
   environment so each deployment gets its own ongoing issue. Because a warning event models only
   one direction of a two-way state (stale vs recovered), recovery is signalled by the events
   *stopping* and is resolved by the operator — see the design page's freshness section.
+  `report_check_warning` sends another asset check's warning the same way, tagged ``asset_check``
+  with the check's name: today, ``power_sign_continuous_at_repair_instants`` when a series' stored
+  power changes sign at the instant its sign repair stops.
 
 The ``environment`` tag (``Settings.sentry_environment``) separates deployments: ``production``
 on the always-on box, ``<name>-laptop`` on each developer's machine. An alert rule scoped to
@@ -87,10 +90,11 @@ def init_sentry(settings: Settings) -> None:
     ``ERROR``), so ``ERROR``-level log records no longer become Sentry events. Without this, every
     ``ERROR`` log anywhere in the process — Dagster's startup/step logs, ad-hoc materialisations,
     even the swallowed telemetry error in `report_power_freshness` — would be shipped as an event,
-    defeating the design where *only* the five explicit senders reach Sentry: the failure hook, the
-    freshness ``capture_message``, `report_check_degradation`, `report_asset_degradation`, and
-    `report_asset_retry`. Breadcrumbs (the integration's default ``level=INFO``) are kept, so log
-    context still rides along with the events those senders do send.
+    defeating the design where *only* the six explicit senders reach Sentry: the failure hook, the
+    freshness ``capture_message``, `report_check_degradation`, `report_check_warning`,
+    `report_asset_degradation`, and `report_asset_retry`. Breadcrumbs (the integration's default
+    ``level=INFO``) are kept, so log context still rides along with the events those senders do
+    send.
 
     Args:
         settings: The project settings carrying the Sentry DSN, environment, and sample rate.
@@ -114,7 +118,7 @@ def init_sentry(settings: Settings) -> None:
 FAULT_CATEGORY_TAG: Final[str] = "fault_category"
 """Tag naming what kind of fault an event reports, so an alert rule can route by urgency.
 
-Only `sentry_capture_failure` sets it — the other four senders already carry a mark of their
+Only `sentry_capture_failure` sets it — the other five senders already carry a mark of their
 own. The reasoning is on the design page linked from this module's docstring; the production alert
 rules key off this value, so treat it as a contract rather than a label."""
 
@@ -289,6 +293,61 @@ def report_check_degradation(check_name: str, exc: BaseException) -> None:
         exc=exc,
         failure_note=f"Failed to report the degraded {check_name} check to Sentry",
     )
+
+
+class AssetCheckWarning(Exception):
+    """The exception `report_check_warning` synthesises to carry an asset check's warning.
+
+    Sentry titles an event with its exception's type and message, so the type name tells the
+    operator that a check found a fault in the data, rather than that our code raised.
+    """
+
+
+POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT: Final[str] = "power-sign-repair-mismatch"
+"""Stable fingerprint root for the ``power_sign_continuous_at_repair_instants`` warning.
+
+Combined with ``Settings.sentry_environment`` for the reason `POWER_DATA_STALE_FINGERPRINT`
+gives: every deployment then gets its own ongoing Sentry issue, and the hourly re-reports of one
+fault collapse into that issue rather than opening a fresh issue each hour."""
+
+
+def report_check_warning(
+    settings: Settings, check_name: str, message: str, fingerprint_root: str
+) -> None:
+    """Send an asset check's warning to Sentry as a warning-level event, or do nothing.
+
+    `report_check_degradation` reports a check that could not evaluate its inputs. This sender
+    reports a check that did evaluate them and found a fault in the data. The event carries the
+    same ``asset_check`` tag, so an alert rule routes both kinds of event to the same digest. The
+    event's exception is an `AssetCheckWarning` built to carry ``message``. A synthesised
+    exception has no stack trace for Sentry to group on, so the event is fingerprinted
+    ``[fingerprint_root, settings.sentry_environment]``.
+
+    A no-op when ``settings.sentry_dsn`` is empty. Never raises: the caller is a check whose
+    whole body runs under a catch-all, and a raise here would discard the check's evaluation and
+    turn its warning into "could not evaluate".
+
+    Args:
+        settings: The project settings carrying the Sentry DSN and environment.
+        check_name: The Dagster asset-check name, attached as the ``asset_check`` tag.
+        message: The warning the check reports, naming the series and the readings at fault.
+        fingerprint_root: The first element of the event's fingerprint, constant for one kind of
+            warning, such as `POWER_SIGN_REPAIR_MISMATCH_FINGERPRINT`.
+    """
+    if not settings.sentry_dsn:
+        return
+    try:
+        _capture_tagged(
+            tag="asset_check",
+            value=check_name,
+            exc=AssetCheckWarning(message),
+            failure_note=f"Failed to report the {check_name} check's warning to Sentry",
+            fingerprint=[fingerprint_root, settings.sentry_environment],
+            level="warning",
+        )
+    except Exception:
+        # `_capture_tagged` already guards the send. This guard covers building its arguments.
+        logger.exception("Failed to report the %s check's warning to Sentry", check_name)
 
 
 POWER_DATA_STALE_FINGERPRINT: Final[str] = "nged-power-data-stale"
