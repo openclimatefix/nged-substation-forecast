@@ -3,8 +3,8 @@
 Runs a throwaway pytest session holding two tests in a fixed order. The first patches
 `DATA_PATH_INTERNAL` and reads `get_settings()`. The second asserts that `get_settings()` no longer
 returns the patched path. The session runs in a subprocess so that its two tests share one
-`get_settings()` cache, which is the situation a pytest-xdist worker is in, and so that the
-cache-clearing fixture of the outer session cannot touch it.
+`get_settings()` cache, as two tests in one pytest-xdist worker do, and so that the
+cache-clearing fixture of the outer session cannot touch the subprocess's cache.
 """
 
 import shutil

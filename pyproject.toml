@@ -380,7 +380,8 @@ extra-paths = ["tests"]
 # plugin loaded below — see that module's docstring for why it isn't a plain `addopts` entry, and
 # why it can't be a `pytest_load_initial_conftests` hook in the root conftest.py instead.
 # The `tests/_settings_cache_isolation.py` plugin clears the `get_settings()` cache around every
-# test, so a test that patches a settings variable cannot leave its `Settings` cached for the next.
+# test, so a test that patches a settings variable cannot leave its `Settings` cached for the next
+# test.
 addopts = "--import-mode=importlib -p _pytest_autoinject -p _settings_cache_isolation"
 # The first two patterns are pytest's default, restated because naming any pattern replaces the
 # default list. The notebook is named as well because a marimo notebook is an ordinary Python file

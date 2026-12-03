@@ -4,7 +4,7 @@
 variable such as `DATA_PATH_INTERNAL` with `monkeypatch.setenv`, then calls `get_settings()`, caches
 a `Settings` built from the patched environment. Monkeypatch restores the environment at teardown,
 but not the cache. Without this plugin, a later test in the same pytest-xdist worker would read the
-temporary paths from the cached `Settings` instead of the real ones.
+temporary paths from the cached `Settings` instead of the real paths.
 
 The fixture lives in a plugin loaded by `-p _settings_cache_isolation` in `addopts`, rather than in
 the root `conftest.py`, so that `tests/test_settings_cache_isolation.py` can load the same plugin
