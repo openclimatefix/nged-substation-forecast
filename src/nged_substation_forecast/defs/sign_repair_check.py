@@ -14,9 +14,12 @@ either of two conditions holds:
 
 - NGED will never republish history for series 28 with the correct sign, so the repair in
   ``POWER_SIGN_CORRECTED_BEFORE`` can never negate a reading a second time; or
-- the ingest of NGED's old files is removed, so no wrong-signed reading is read any more.
+- the ingest of NGED's old files is removed, and NGED's new bucket carries the correct sign for
+  series 28 before 08:30 UTC on 25 November 2026. If the new bucket still carries the wrong sign,
+  the repair has to move to the new reader instead of being deleted.
 
-Removal is tracked in issue #NNNN.
+Removal is tracked in
+[issue #1734 (Remove the series 28 sign repair and its check once NGED's history is corrected)](https://github.com/openclimatefix/nged-substation-forecast/issues/1734).
 
 Deleting the check means deleting all of the following:
 
@@ -28,8 +31,12 @@ Deleting the check means deleting all of the following:
   ``test_definitions_resolve`` in ``tests/test_assets.py``;
 - in ``packages/contracts/src/contracts/power_schemas.py``, the series 28 entry in
   ``POWER_SIGN_CORRECTED_BEFORE`` and ``PowerTimeSeries.correct_wrong_signs``, together with the
-  call to ``correct_wrong_signs`` in ``packages/nged_data/src/nged_data/read_nged_json.py`` and the
-  ``correct_wrong_signs`` tests in ``packages/contracts/tests/test_power_time_series.py``;
+  call to ``correct_wrong_signs`` in ``packages/nged_data/src/nged_data/read_nged_json.py``, its
+  test ``test_series_28_readings_before_the_sign_instant_are_negated`` in
+  ``packages/nged_data/tests/test_read_nged_json.py``, and the ``correct_wrong_signs`` tests in
+  ``packages/contracts/tests/test_power_time_series.py``;
+- the bullet "Repair a known wrong sign at the ingestion boundary" in
+  ``packages/contracts/README.md``;
 - ``report_check_warning`` in ``src/nged_substation_forecast/_sentry.py`` and its test in
   ``tests/test_sentry.py``, unless another check has started to call ``report_check_warning``;
 - the doc paragraphs that name the check:
@@ -39,8 +46,8 @@ Deleting the check means deleting all of the following:
     - ``docs/live_service/sentry.md``: the bullet "The sign-repair warning *is* sent";
     - ``docs/architecture/production-deployment.md``: the bullet "Check warnings" under "Send
       telemetry to Sentry";
-    - ``docs/roadmap/data-cleaning.md``: the paragraph opening "The
-      ``power_sign_repair_matches_expected_readings`` Dagster check warns";
+    - ``docs/roadmap/data-cleaning.md``: the whole section "NGED stored one grid supply point
+      with the wrong sign, and our ingest repairs it";
     - ``docs/design-philosophy/inherent-stability.md``: the series 28 row of the degradation
       table, and the check's name in rule 7, whose count of standalone checks drops from three to
       two;
