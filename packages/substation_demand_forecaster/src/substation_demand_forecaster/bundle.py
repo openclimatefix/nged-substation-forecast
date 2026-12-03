@@ -1,9 +1,9 @@
 """Load a bundle of Primary substation neural net v1: weights, standardisers, and constants.
 
-Research exports one bundle per monthly refit. The bundle is a plain directory, described by its
-own `README.md`: `manifest.json` (format version, release number, seeds, file list),
-`config.json` (every constant of the recipe), `primaries.json` (the 16 Primaries), and one
-component folder holding the column order, the standardisers, the offset knots, and each seed's
+The research code in the `nged-ml-research` git repo exports one bundle per monthly refit. The
+bundle is a plain directory, described by its own `README.md`: `manifest.json` (format version,
+release number, seeds, file list), `config.json` (every constant of the recipe), `primaries.json`
+(the 16 Primaries), and one component folder holding the column order, the standardisers, the offset knots, and each seed's
 weights as `seed<N>.npz`. `load_bundle` reads every file of the bundle once and returns a frozen
 `Bundle`, so nothing downstream reads a file.
 """
