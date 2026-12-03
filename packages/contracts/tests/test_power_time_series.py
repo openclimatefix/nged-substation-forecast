@@ -7,6 +7,7 @@ import pytest
 from contracts.common import MAX_PLAUSIBLE_DATETIME, MIN_PLAUSIBLE_DATETIME
 from contracts.power_schemas import (
     DROP_REASONS,
+    POWER_SIGN_CORRECTED_BEFORE,
     POWER_TIMESTAMPS_CORRECTED_BEFORE,
     CleanedPowerTimeSeries,
     PowerTimeSeries,
@@ -266,6 +267,54 @@ def test_correct_late_timestamps_moves_only_the_late_readings(
     corrected = PowerTimeSeries.correct_late_timestamps(_frame([time]))
 
     assert corrected["time"].to_list() == [expected]
+
+
+@pytest.mark.parametrize(
+    ("time_series_id", "time", "expected_power"),
+    [
+        pytest.param(28, datetime(2026, 11, 25, 8, 0, tzinfo=UTC), -5.0, id="last_wrong_reading"),
+        pytest.param(28, datetime(2026, 11, 25, 8, 30, tzinfo=UTC), 5.0, id="instant_stays"),
+        pytest.param(28, datetime(2026, 11, 25, 9, 0, tzinfo=UTC), 5.0, id="after_stays"),
+        pytest.param(28, datetime(2026, 1, 1, 0, 30, tzinfo=UTC), -5.0, id="long_before"),
+        pytest.param(29, datetime(2026, 11, 25, 8, 0, tzinfo=UTC), 5.0, id="other_series_stays"),
+    ],
+)
+def test_correct_wrong_signs_negates_only_the_wrong_readings(
+    time_series_id: int, time: datetime, expected_power: float
+) -> None:
+    """The boundary is exclusive and the repair is per series.
+
+    An implementation using `<=` fails `instant_stays`, and one that ignores `time_series_id`
+    fails `other_series_stays`.
+    """
+    assert 28 in POWER_SIGN_CORRECTED_BEFORE
+    frame = pl.DataFrame(
+        {"time_series_id": [time_series_id], "time": [time], "power": [5.0]},
+        schema_overrides={"time": PowerTimeSeries.dtypes["time"]},
+    )
+
+    corrected = PowerTimeSeries.correct_wrong_signs(frame)
+
+    assert corrected["power"].to_list() == [expected_power]
+    assert corrected["time"].to_list() == [time]
+
+
+def test_correct_wrong_signs_handles_several_series(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each listed series is negated before its own instant, and an unlisted series is left alone.
+
+    A loop that overwrote the mask instead of ORing one condition per series passes the
+    single-entry cases above and fails here.
+    """
+    monkeypatch.setitem(POWER_SIGN_CORRECTED_BEFORE, 30, datetime(2026, 6, 1, tzinfo=UTC))
+    time = datetime(2026, 1, 1, 0, 30, tzinfo=UTC)
+    frame = pl.DataFrame(
+        {"time_series_id": [28, 30, 31], "time": [time] * 3, "power": [5.0, 5.0, 5.0]},
+        schema_overrides={"time": PowerTimeSeries.dtypes["time"]},
+    )
+
+    corrected = PowerTimeSeries.correct_wrong_signs(frame)
+
+    assert corrected["power"].to_list() == [-5.0, -5.0, 5.0]
 
 
 def _cleaned_frame(rows: list[tuple[int, datetime, float, str | None]]) -> pl.DataFrame:

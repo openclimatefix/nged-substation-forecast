@@ -6,7 +6,7 @@ emits, and the ``EffectiveCapacity`` estimate the metrics pipeline divides the m
 error by, to express that error as a fraction of the series' capacity.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, ClassVar, Final, NamedTuple, Self
 
@@ -52,6 +52,23 @@ no equivalent.
 """
 
 
+POWER_SIGN_CORRECTED_BEFORE: Final[Mapping[int, datetime]] = {
+    28: datetime(2026, 11, 25, 8, 30, tzinfo=UTC),
+}
+"""Per `time_series_id`, the instant before which NGED's power values have the wrong sign.
+
+Series 28 is a grid supply point (Bicker Fen 132kV). NGED confirmed that the series has the correct
+sign from 08:30 UTC on 25 November 2026, the reading whose `endTime` in NGED's JSON is
+`2026-11-25 08:30:00 UTC`, and that every earlier value has the wrong sign. The instant comes from
+NGED's report, and the stored values agree with it: they change sign between the readings with
+`endTime` 08:00 and 08:30 that day. NGED produced the readings before the instant with one query and
+the readings from the instant onwards with a new query, which fixed the sign. NGED's archive still
+carries the wrong sign: the earlier readings have not been republished. Should NGED republish them
+with the correct sign, the entry for series 28 has to be removed before the next rebuild, or our
+ingest will negate readings NGED has already corrected.
+"""
+
+
 class PowerTimeSeries(pt.Model):
     """Half-hourly power observations (MW or MVA), one row per (time_series_id, time)."""
 
@@ -84,7 +101,9 @@ class PowerTimeSeries(pt.Model):
             " a direction, so it applies only where `units` is `MW`. A series metered in `MVA`"
             " reports the magnitude of the flow and cannot see direction, so reverse power flow"
             " appears as a rise rather than as a change of sign. A negative value is then a fault"
-            " between the meter and us rather than an export. See the Sign convention section in"
+            " between the meter and us rather than an export. Where `POWER_SIGN_CORRECTED_BEFORE`"
+            " lists a series, each value of that series stamped before the listed instant is NGED's"
+            " value negated by `correct_wrong_signs`. See the Sign convention section in"
             " this package's README.md, also published at"
             " https://openclimatefix.github.io/nged-substation-forecast/roadmap/forecast-building-blocks/#sign-convention."
         ),
@@ -166,6 +185,38 @@ class PowerTimeSeries(pt.Model):
             time=pl.when(pl.col("time") < POWER_TIMESTAMPS_CORRECTED_BEFORE)
             .then(pl.col("time").dt.offset_by("-30m"))
             .otherwise(pl.col("time"))
+        )
+
+    @classmethod
+    def correct_wrong_signs(cls, dataframe: pl.DataFrame) -> pl.DataFrame:
+        """Negate `power` for readings stamped before their series' `POWER_SIGN_CORRECTED_BEFORE`.
+
+        Repairing at ingestion is what lets `power` carry the same sign convention for every row of
+        a series, so no consumer has to know which side of the instant a row was stamped on. Call
+        this after ``correct_late_timestamps``, so that the comparison uses the stored `time`. The
+        two repairs do not interact in practice, because the sign instant falls eight months after
+        the timestamp fault ended.
+
+        Args:
+            dataframe: A frame with `time_series_id`, `time` (cast to ``UTC_DATETIME_DTYPE``) and
+                `power` columns; need not yet be validated.
+
+        Returns:
+            `dataframe` with `power` negated for the readings that need it, and every other column
+            untouched.
+        """
+        # `wrong_sign` is a Polars expression that evaluates to a boolean mask, one value per row:
+        # true where the row belongs to a series in `POWER_SIGN_CORRECTED_BEFORE` and its `time` is
+        # before that series' instant. The loop ORs one condition per listed series onto a mask that
+        # starts all false, so a series not in the mapping is never negated.
+        wrong_sign = pl.lit(False)
+        for time_series_id, corrected_before in POWER_SIGN_CORRECTED_BEFORE.items():
+            wrong_sign = wrong_sign | (
+                (pl.col("time_series_id") == time_series_id) & (pl.col("time") < corrected_before)
+            )
+        # Negate `power` where the mask is true. Every other column, and every other row, is kept.
+        return dataframe.with_columns(
+            power=pl.when(wrong_sign).then(-pl.col("power")).otherwise(pl.col("power"))
         )
 
     @classmethod
