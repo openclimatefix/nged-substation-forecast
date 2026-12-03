@@ -158,9 +158,14 @@ power around the sign-change time differs from a hard-coded copy of the correctl
 readings.** Two causes store the same wrong-signed readings, so the check cannot tell them apart: a
 raw table stored before the repair existed, and a rebuild that negated republished readings a second
 time. The check reads only the 8 readings from 06:30 to 10:00 UTC that day, so a republish that
-changes only older readings goes unnoticed. Detecting a republished file in general is [issue #804
-(Detect a future silent change to NGED's power-stamp
-alignment)](https://github.com/openclimatefix/nged-substation-forecast/issues/804).
+changes only older readings goes unnoticed. The detector proposed in [issue #804 (Detect a future
+silent change to NGED's power-stamp
+alignment)](https://github.com/openclimatefix/nged-substation-forecast/issues/804) looks for a
+republish that changes the readings' timestamps, so it would not see a republish that keeps the
+timestamps and changes only the sign. [Issue #1734 (Remove the series 28 sign repair and its check
+once NGED's history is
+corrected)](https://github.com/openclimatefix/nged-substation-forecast/issues/1734) tracks removing
+the repair once NGED republishes series 28 with the correct sign.
 
 ## Detecting a ramp needs a reference series, not a threshold
 

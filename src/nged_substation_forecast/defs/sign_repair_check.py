@@ -202,8 +202,8 @@ def _check_power_sign_repair() -> AssetCheckResult:
     if not stored:
         return AssetCheckResult(
             passed=True,
-            description="Nothing stored yet: the raw power table holds no reading of series 28"
-            " from 06:30 to 10:00 UTC on 25 November 2026.",
+            description="No reading of series 28 in the window: the raw power table holds no"
+            " reading of series 28 from 06:30 to 10:00 UTC on 25 November 2026.",
         )
     differing = _differing_readings(
         stored=stored, expected=_SERIES_28_EXPECTED_POWER_MW, tolerance=_SIGN_REPAIR_TOLERANCE_MW
@@ -254,7 +254,8 @@ def power_sign_repair_matches_expected_readings() -> AssetCheckResult:
     ``_SERIES_28_EXPECTED_POWER_MW``. When a reading is missing or differs, the check warns, names
     each differing reading, and sends a Sentry warning tagged
     ``asset_check:power_sign_repair_matches_expected_readings``. With no raw table, or no stored
-    reading of series 28 in that window, the check passes, because nothing is stored yet.
+    reading of series 28 in that window, the check passes, because no stored reading in the window
+    can carry the wrong sign.
 
     Two causes give the same numbers, so the warning names both. In the first cause, the raw
     table was stored before the repair existed, because the ingest repairs only readings it has

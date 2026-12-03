@@ -164,9 +164,14 @@ stored values look the same under both causes, so ask NGED which cause applies b
 
 The check keeps warning until the raw power table is rebuilt. Once the check passes, resolve its
 Sentry issue by hand, because a warning event has no "resolved" counterpart. The check reads only
-those eight readings, so a republish that changes only older readings goes unnoticed ([issue #804,
-detecting a republished NGED
-file](https://github.com/openclimatefix/nged-substation-forecast/issues/804)).
+those eight readings, so a republish that changes only older readings goes unnoticed. The detector
+proposed in [issue #804 (Detect a future silent change to NGED's power-stamp
+alignment)](https://github.com/openclimatefix/nged-substation-forecast/issues/804) looks for a
+republish that changes the readings' timestamps, so it would not see a republish that keeps the
+timestamps and changes only the sign. [Issue #1734 (Remove the series 28 sign repair and its check
+once NGED's history is
+corrected)](https://github.com/openclimatefix/nged-substation-forecast/issues/1734) tracks removing
+the repair once NGED republishes series 28 with the correct sign.
 
 **Reading a failed vacuum.** `vacuum_failed: True` in `clean_nged_power_data`'s run metadata means
 the new cleaned table was written and only deleting the superseded files failed. A vacuum failure

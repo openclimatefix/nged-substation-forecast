@@ -75,6 +75,20 @@ def test_a_wrong_sign_from_the_sign_change_onwards_is_caught_too() -> None:
     ]
 
 
+def test_the_readings_from_the_sign_change_onwards_are_pinned() -> None:
+    """Pins the 08:30, 09:30 and 10:00 values, which no other test states as a literal.
+
+    The other tests build their data from the table itself, so a mistyped value there would pass.
+    """
+    by_clock_time = {f"{time:%H:%M}": power for time, power in _EXPECTED.items()}
+
+    assert [by_clock_time[clock] for clock in ("08:30", "09:30", "10:00")] == [
+        89.436,
+        72.371,
+        64.205,
+    ]
+
+
 def test_a_missing_reading_differs() -> None:
     stored = dict(_EXPECTED)
     del stored[_TIMES[5]]
@@ -189,7 +203,7 @@ def test_power_sign_check_passes_when_series_28_is_not_stored(
     result = _run_sign_check()
 
     assert result.passed
-    assert str(result.description).startswith("Nothing stored yet")
+    assert str(result.description).startswith("No reading of series 28 in the window")
     assert sign_repair_env == []
 
 
