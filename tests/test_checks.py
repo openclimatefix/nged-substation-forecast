@@ -1090,6 +1090,29 @@ def test_a_missing_reading_is_undecided_and_names_the_missing_side(
     assert f"no stored reading in the 2 hours {missing_side}" in description
 
 
+def test_the_search_window_includes_its_lower_edge_and_excludes_its_upper_edge() -> None:
+    """The window is ``[instant - 2 h, instant)`` before and ``[instant, instant + 2 h)`` after."""
+    evaluation = _evaluate_one([(28, _at(6, 30), -90.0), (28, _at(10, 30), 89.0)])
+
+    assert (evaluation.time_before, evaluation.power_before) == (_at(6, 30), -90.0)
+    assert (evaluation.time_after, evaluation.power_after) == (None, None)
+
+
+def test_rows_out_of_time_order_give_the_same_evaluation() -> None:
+    """Reversed rows put the window's far ends where the readings nearest the instant belong."""
+    rows = [
+        (28, _at(7, 0), 50.0),
+        (28, _at(8, 0), -90.0),
+        (28, _at(8, 30), 89.0),
+        (28, _at(9, 30), -60.0),
+    ]
+
+    reversed_evaluation = _evaluate_one(rows[::-1])
+
+    assert reversed_evaluation == _evaluate_one(rows)
+    assert (reversed_evaluation.power_before, reversed_evaluation.power_after) == (-90.0, 89.0)
+
+
 def test_each_series_is_judged_at_its_own_instant() -> None:
     other_instant = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
     readings = _readings(
@@ -1104,6 +1127,30 @@ def test_each_series_is_judged_at_its_own_instant() -> None:
     evaluations = checks.evaluate_sign_repairs(
         readings=readings,
         corrected_before={30: other_instant, 28: _REPAIR_INSTANT},
+        search_window=_WINDOW,
+        floor=_FLOOR,
+    )
+
+    assert [(e.time_series_id, e.verdict) for e in evaluations] == [
+        (28, "sign_change"),
+        (30, "continuous"),
+    ]
+
+
+def test_series_sharing_one_instant_are_judged_on_their_own_readings() -> None:
+    """Series 30's readings sit between series 28's, inside the same search window."""
+    readings = _readings(
+        [
+            (28, _at(8, 0), -90.0),
+            (30, _at(8, 15), 50.0),
+            (28, _at(8, 30), 89.0),
+            (30, _at(8, 45), 51.0),
+        ]
+    )
+
+    evaluations = checks.evaluate_sign_repairs(
+        readings=readings,
+        corrected_before={28: _REPAIR_INSTANT, 30: _REPAIR_INSTANT},
         search_window=_WINDOW,
         floor=_FLOOR,
     )
