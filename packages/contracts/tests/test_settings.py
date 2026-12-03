@@ -127,15 +127,10 @@ def test_storage_options_populated_from_dev_credentials():
 
 def test_get_settings_is_cached():
     """get_settings returns a single shared instance; cache_clear forces a rebuild."""
+    assert get_settings() is get_settings()
+    first = get_settings()
     get_settings.cache_clear()
-    try:
-        assert get_settings() is get_settings()
-        first = get_settings()
-        get_settings.cache_clear()
-        assert get_settings() is not first
-    finally:
-        # Don't leak this module's hermetic instance into other test modules' cache.
-        get_settings.cache_clear()
+    assert get_settings() is not first
 
 
 def test_importing_contracts_constructs_no_settings():

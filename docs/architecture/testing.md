@@ -85,6 +85,14 @@ rows, in [Performance and Scale](performance.md#the-other-hard-ceiling-polars-32
   canonical pattern. `moto` can run as a real local HTTP server implementing the S3 API, so the code
   under test makes genuine S3 calls against a fake bucket rather than having its S3 client patched
   out.
+- **A test that patches a settings variable needs no clean-up of the `get_settings()` cache.**
+  `contracts.settings.get_settings` caches one `Settings` per process. A `Settings` holds the
+  environment as it was when the `Settings` was built. The `tests/_settings_cache_isolation.py`
+  plugin, loaded via `-p _settings_cache_isolation` in `addopts`, clears that cache before and after
+  every test in the repo. A `Settings` built while `monkeypatch.setenv` had `DATA_PATH_INTERNAL`
+  pointing at a temporary folder therefore never reaches the next test in the same pytest-xdist
+  worker. A test that changes the environment *after* its own first `get_settings()` call still has
+  to call `get_settings.cache_clear()` itself.
 - **Reset the moto S3 backend per test.** The in-process `moto` server keeps its bucket contents in
   a **process-global backend that outlives the `ThreadedMotoServer` object**, so a module-scoped
   server does not hand each test a clean slate. A test whose write path runs twice against that
