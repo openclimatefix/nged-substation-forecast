@@ -789,10 +789,10 @@ def build_expected_rows(
         values[~np.isfinite(init[primary["primary_index"]])] = np.nan
         rows.append(values)
     raw = np.concatenate(rows).astype(np.float32)
-    positions = list(bundle.network.expected_weather_positions)
+    positions = list(bundle.neural_net.expected_weather_positions)
     mean = bundle.standardisers.x37_mean[positions]
     std = bundle.standardisers.x37_std[positions]
-    clip = bundle.network.input_clip_sd
+    clip = bundle.neural_net.input_clip_sd
     z = np.clip((raw - mean) / std, -clip, clip)
     n = bundle.primaries.height
     return ExpectedRows(
@@ -853,8 +853,8 @@ def raw_input_matrix(
     valid_us = _stamps_us(target)
     lead_hours = (valid_us - origin_us) / 3.6e9
     calendar = calendar_columns(valid_us=valid_us, calendar=bundle.calendar)
-    lead = lead_columns(lead_hours=lead_hours, lead_scale_hours=bundle.network.lead_scale_hours)
-    knots = knot_position(valid_us=valid_us, first_knot_month=bundle.network.first_knot_month)
+    lead = lead_columns(lead_hours=lead_hours, lead_scale_hours=bundle.neural_net.lead_scale_hours)
+    knots = knot_position(valid_us=valid_us, first_knot_month=bundle.neural_net.first_knot_month)
     origin = np.full(INPUT_STEPS, origin_index)
     day, week = lag_indices(target_index=target, origin_index=origin, lags=bundle.lags)
     lag_window = bundle.lags.week_steps
@@ -927,23 +927,23 @@ def standardise_input_matrix(
         Float32 (rows, 60).
     """
     standardisers = bundle.standardisers
-    clip = bundle.network.input_clip_sd
+    clip = bundle.neural_net.input_clip_sd
     x = np.zeros(raw.shape, dtype=np.float32)
     z37 = np.clip(
         (raw[:, :N_LAG_FREE] - standardisers.x37_mean) / standardisers.x37_std, -clip, clip
     )
     x[:, :N_LAG_FREE] = np.nan_to_num(z37, nan=0.0)
-    slices = bundle.network.column_slices
+    slices = bundle.neural_net.column_slices
     for which, name in enumerate(("day_lag", "week_lag")):
         start, stop = slices[name]
-        index_column = bundle.network.lag_half_hour_index_columns[which]
+        index_column = bundle.neural_net.lag_half_hour_index_columns[which]
         lag_index = raw[:, index_column].astype(np.int64)
         x[:, start:stop] = lag_columns(
             power=raw[:, start], lag_index=lag_index, target_index=target_index, which=which,
             bundle=bundle,
         )  # fmt: skip
         x[:, index_column] = raw[:, index_column]
-    knot = bundle.network.knot_position_column
+    knot = bundle.neural_net.knot_position_column
     x[:, knot] = raw[:, knot]
     trailing_weather = (
         raw[:, _TRAILING_WEATHER_START:] - standardisers.trailing_weather_mean

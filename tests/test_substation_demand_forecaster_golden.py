@@ -239,7 +239,7 @@ def test_expected_rows(run: Run) -> None:
     expected_init = joined["run_origin_time"] - timedelta(hours=9)
     assert (joined["run_init_time"] == expected_init).all()
     index = joined["row"].to_numpy()
-    names = [run.bundle.column_names[p] for p in run.bundle.network.expected_weather_positions]
+    names = [run.bundle.column_names[p] for p in run.bundle.neural_net.expected_weather_positions]
     raw = max(
         _max_relative(joined[f"raw__{n}"].to_numpy(), rows.raw[index, k])
         for k, n in enumerate(names)

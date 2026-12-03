@@ -21,7 +21,7 @@ _LEVELS = (0.01, 0.1, 0.5, 0.9, 0.99)
 
 def test_one_component_mixture_gives_the_normal_quantiles(bundle: Bundle) -> None:
     raw = torch.tensor([[60.0, 0.0, 0.0, 0.7, 0.0, 0.0, math.log(1.3), 0.0, 0.0]])
-    out = mixture_quantiles(raw=raw, levels=_LEVELS, config=bundle.network)
+    out = mixture_quantiles(raw=raw, levels=_LEVELS, config=bundle.neural_net)
     expected = [NormalDist(mu=0.7, sigma=1.3).inv_cdf(level) for level in _LEVELS]
     np.testing.assert_allclose(out[0].numpy(), expected, rtol=0, atol=1e-5)
 
@@ -32,7 +32,7 @@ def test_three_component_mixture_clamps_log_std_and_inverts_the_cdf(bundle: Bund
     # The widest component's standard deviation of e^3 puts the outer levels beyond the
     # bisection range of 40, so the test reads the central levels.
     levels = (0.2, 0.35, 0.5, 0.65, 0.8)
-    out = mixture_quantiles(raw=raw, levels=levels, config=bundle.network)[0].numpy()
+    out = mixture_quantiles(raw=raw, levels=levels, config=bundle.neural_net)[0].numpy()
     weights = np.exp(logits) / np.exp(logits).sum()
     stds = np.exp(np.clip(log_stds, -3.0, 3.0))
     for q, level in zip(out, levels, strict=True):
@@ -66,9 +66,9 @@ def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle:
     for seed, weights in enumerate(bundle.weights):
         raw = forward(
             w=weights, x=torch.from_numpy(matrix), primary=torch.from_numpy(primary),
-            expected=(zeros, zeros), config=bundle.network,
+            expected=(zeros, zeros), config=bundle.neural_net,
         )  # fmt: skip
-        standardised = mixture_quantiles(raw=raw, levels=_LEVELS, config=bundle.network).numpy()
+        standardised = mixture_quantiles(raw=raw, levels=_LEVELS, config=bundle.neural_net).numpy()
         expected = np.sort(standardised * std + mean, axis=1)
         np.testing.assert_allclose(out.per_seed[seed], expected, rtol=0, atol=1e-6)
     assert not np.allclose(out.per_seed[0], out.per_seed[1])
@@ -132,6 +132,15 @@ def test_load_bundle_rejects_a_bundle_it_cannot_serve(
                 "cams_columns_source",
             ),
             "arm replay",
+        ),
+        (
+            (
+                "components",
+                "primary_substation_nn_v1",
+                "trailing_weather_constants",
+                "cams_columns_source",
+            ),
+            "arm unknown",
         ),
         (("components", "primary_substation_nn_v1", "lags", "cap_steps"), 96),
         (("components", "primary_substation_nn_v1", "lags", "week_steps"), 672),

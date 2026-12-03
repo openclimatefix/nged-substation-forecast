@@ -14,7 +14,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F  # noqa: N812
 
-from substation_demand_forecaster.bundle import Bundle, NetworkConfig
+from substation_demand_forecaster.bundle import Bundle, NeuralNetConfig
 from substation_demand_forecaster.features import ExpectedRows
 
 _LAG_NAMES: Final[tuple[str, str]] = ("day", "week")
@@ -46,7 +46,7 @@ def mlp(
 
 def forward(
     *, w: dict[str, torch.Tensor], x: torch.Tensor, primary: torch.Tensor,
-    expected: tuple[torch.Tensor, torch.Tensor], config: NetworkConfig,
+    expected: tuple[torch.Tensor, torch.Tensor], config: NeuralNetConfig,
 ) -> torch.Tensor:  # fmt: skip
     """Return the 9 raw outputs: 3 mixture logits, 3 means, and 3 log standard deviations.
 
@@ -128,7 +128,7 @@ def forward(
 
 
 def mixture_quantiles(
-    *, raw: torch.Tensor, levels: tuple[float, ...], config: NetworkConfig
+    *, raw: torch.Tensor, levels: tuple[float, ...], config: NeuralNetConfig
 ) -> torch.Tensor:
     """Return the standardised quantiles of each row's mixture, by bisection on its CDF in float64.
 
@@ -161,7 +161,7 @@ def mixture_quantiles(
 
 
 def _expected_for_lags(
-    *, x: np.ndarray, primary: np.ndarray, expected_rows: ExpectedRows, config: NetworkConfig
+    *, x: np.ndarray, primary: np.ndarray, expected_rows: ExpectedRows, config: NeuralNetConfig
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return the expected-weather row each row's day lag and week lag read, float16 (rows, 28).
 
@@ -225,7 +225,7 @@ def forecast(
     Returns:
         The quantiles of every seed and of the seed average.
     """
-    config = bundle.network
+    config = bundle.neural_net
     expected = _expected_for_lags(
         x=matrix, primary=primary_index, expected_rows=expected_rows, config=config
     )

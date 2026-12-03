@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import numpy as np
 import polars as pl
@@ -61,7 +61,11 @@ WEEK_STEPS: Final[int] = 336
 TRAILING_WEATHER_WINDOW_STEPS: Final[tuple[int, int, int]] = (6, 12, 48)
 """The 3-hour, 6-hour, and 24-hour windows of the trailing means, in half-hours."""
 
-SERVABLE_CAMS_COLUMNS_SOURCE: Final[str] = "arm drop"
+type CamsColumnsSource = Literal["arm drop", "arm replay"]
+"""How a bundle's two previous-day CAMS columns were filled in training: `"arm drop"` (both are 0)
+or `"arm replay"` (real CAMS values)."""
+
+SERVABLE_CAMS_COLUMNS_SOURCE: Final[CamsColumnsSource] = "arm drop"
 """The `cams_columns_source` of a bundle the live service can serve.
 
 Production fills the two previous-day Copernicus Atmosphere Monitoring Service (CAMS) columns with
@@ -99,8 +103,7 @@ class TrailingWeatherConfig:
     lookback_steps: int
     min_clear_sky_w_m2: float
     max_clear_sky_index: float
-    cams_columns_source: str
-    """`"arm drop"` (both previous-day CAMS columns are 0) or `"arm replay"` (real CAMS values)."""
+    cams_columns_source: CamsColumnsSource
 
 
 @dataclass(frozen=True)
@@ -114,7 +117,7 @@ class CalendarConfig:
 
 
 @dataclass(frozen=True)
-class NetworkConfig:
+class NeuralNetConfig:
     """The layout of the 60 input columns and the read-out constants of the neural network."""
 
     column_slices: dict[str, tuple[int, int]]
@@ -171,7 +174,7 @@ class Bundle:
     and `capacity_mw` (Float64), and `unit` (String, `MW` or `MVA`)."""
     column_names: tuple[str, ...]
     """The 60 input columns in the neural network's order."""
-    network: NetworkConfig
+    neural_net: NeuralNetConfig
     lags: LagConfig
     trailing_weather: TrailingWeatherConfig
     calendar: CalendarConfig
@@ -258,8 +261,8 @@ def _primaries(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
     return primaries
 
 
-def _network_config(*, component_config: dict[str, Any], n_knots: int) -> NetworkConfig:
-    return NetworkConfig(
+def _neural_net_config(*, component_config: dict[str, Any], n_knots: int) -> NeuralNetConfig:
+    return NeuralNetConfig(
         column_slices={
             name: (int(bounds[0]), int(bounds[1]))
             for name, bounds in component_config["column_slices"].items()
@@ -313,8 +316,22 @@ def _trailing_weather_config(*, trailing_weather: dict[str, Any]) -> TrailingWea
         lookback_steps=int(trailing_weather["lookback_steps"]),
         min_clear_sky_w_m2=float(trailing_weather["min_clear_sky_w_m2"]),
         max_clear_sky_index=float(trailing_weather["max_clear_sky_index"]),
-        cams_columns_source=str(trailing_weather["cams_columns_source"]),
+        cams_columns_source=_cams_columns_source(trailing_weather["cams_columns_source"]),
     )
+
+
+def _cams_columns_source(value: object) -> CamsColumnsSource:
+    match value:
+        case "arm drop":
+            return "arm drop"
+        case "arm replay":
+            return "arm replay"
+        case _:
+            msg = (
+                f"bundle trailing_weather_constants.cams_columns_source is {value!r}; expected"
+                " 'arm drop' or 'arm replay'"
+            )
+            raise ValueError(msg)
 
 
 def _calendar_config(*, holidays: dict[str, Any]) -> CalendarConfig:
@@ -411,7 +428,9 @@ def load_bundle(path: Path) -> Bundle:
         refit_time_utc=datetime.fromisoformat(manifest["refit_time_utc"]),
         primaries=primaries,
         column_names=tuple(column["name"] for column in columns),
-        network=_network_config(component_config=component_config, n_knots=int(knots["n_knots"])),
+        neural_net=_neural_net_config(
+            component_config=component_config, n_knots=int(knots["n_knots"])
+        ),
         lags=_lag_config(lags=component_config["lags"]),
         trailing_weather=_trailing_weather_config(
             trailing_weather=component_config["trailing_weather_constants"]
