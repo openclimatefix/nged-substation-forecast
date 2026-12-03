@@ -223,7 +223,7 @@ need rewriting.
 | `add_output_metadata` tables, asset catalog, lineage | every asset | Asset-event `extra` JSON (2.10+) in the events list | Partial — raw JSON, no rendered tables or history plots |
 | Asset checks — non-blocking WARN, attached to an asset, dedicated Checks view (`power_data_is_fresh`, `nwp_has_no_unexpected_nulls`) | power ingest, `ecmwf_ens` | Data-quality as ordinary tasks (`common.sql` check operators; Great Expectations / Soda / dbt-test); no first-class check primitive or Checks UI, blocking by default (as of 3.3.0) | Partial — the capability exists as tasks; the non-blocking severity and check-status surface do not |
 | `EcsRunLauncher` (laptop = subprocess, cloud = Fargate, switched by `dagster.yaml`) | control plane | Elastic Container Service executor (Amazon provider, Fargate launch type) | Exists; per-*task* rather than per-run granularity |
-| Data-arrival sensors (planned, [#324](https://github.com/openclimatefix/nged-substation-forecast/issues/324)) | ingest jobs | Asset-triggered DAGs, event-driven scheduling | Parity |
+| Sensors: `rerun_live_primary_substation_forecasts_on_the_day_run` reruns today's forecast when the day's ECMWF ensemble (ENS) run lands late; data-arrival sensors for the ingest jobs are planned in [#324](https://github.com/openclimatefix/nged-substation-forecast/issues/324) | Primary substation forecast; ingest jobs | Asset-triggered DAGs, event-driven scheduling | Parity |
 
 The asset-checks row is worth one extra sentence, because the gap there is architectural rather than
 cosmetic: non-blocking WARN checks are the *mechanism* by which this service stays fail-operational
@@ -263,9 +263,9 @@ The assessment cuts both ways — Airflow would bring some genuine improvements:
   costs](production-deployment.md#running-the-data-ingest-runs-on-the-control-plane-vm) documents
   that `ecmwf_ens`'s `RetryRequested` loop can hold a 16 GB Fargate task idle for up to 4 hours on a
   late-publication day. An Airflow deferrable sensor would wait on the always-on triggerer for free
-  and launch compute only once the run is published. (Dagster sensors, planned in
-  [#324](https://github.com/openclimatefix/nged-substation-forecast/issues/324), close the same gap
-  without a port.)
+  and launch compute only once the run is published. (A Dagster data-arrival sensor for
+  `ecmwf_ens`, planned in [#324](https://github.com/openclimatefix/nged-substation-forecast/issues/324),
+  would close the same gap without a port.)
 - **Per-task compute sizing.** Airflow's ECS executor launches one Fargate task per Airflow task, so
   the hourly telemetry poll would stop inheriting inference's 4 vCPU / 16 GB task definition
   automatically; multi-executor configuration also supports "light tasks local, heavy tasks on

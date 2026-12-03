@@ -1,15 +1,28 @@
-"""Dagster schedules for the NGED Substation Forecast project."""
+"""Dagster schedules and sensors for the NGED Substation Forecast project."""
+
+from datetime import UTC, datetime
 
 from dagster import (
+    AssetKey,
+    AssetRecordsFilter,
     AssetSelection,
+    DagsterInstance,
+    EventLogRecord,
     RunRequest,
     ScheduleDefinition,
     ScheduleEvaluationContext,
+    SensorEvaluationContext,
+    SkipReason,
     define_asset_job,
     schedule,
+    sensor,
 )
 
 from nged_substation_forecast._sentry import sentry_capture_failure
+from nged_substation_forecast.defs.primary_substation_forecast_assets import (
+    ASSET_NAME,
+    partition_nwp_init_time,
+)
 
 # Define a job that targets the power_time_series_and_metadata asset and the clean_nged_power_data
 # asset that cleans its output
@@ -80,3 +93,90 @@ def ecmwf_ens_schedule(context: ScheduleEvaluationContext) -> RunRequest:
     — why an unfinished run is retried rather than failed.
     """
     return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
+
+
+live_primary_substation_forecasts_job = define_asset_job(
+    "live_primary_substation_forecasts_job",
+    selection=AssetSelection.assets("live_primary_substation_forecasts"),
+    hooks={sentry_capture_failure},
+    description=(
+        "Forecast the 16 Primaries for 14 days with Primary substation neural net v1, from the"
+        " freshest usable 00Z ECMWF ENS run (normally the day's own run), or from average weather"
+        " when no run is usable, and write the 13 quantiles to power_forecasts at the 12:00 UTC"
+        " origin."
+    ),
+)
+
+
+@schedule(
+    job=live_primary_substation_forecasts_job, cron_schedule="0 12 * * *", execution_timezone="UTC"
+)
+def live_primary_substation_forecasts_schedule(context: ScheduleEvaluationContext) -> RunRequest:
+    """Materialise today's ``live_primary_substation_forecasts`` partition daily at 12:00 UTC.
+
+    The forecast's origin is 12:00 UTC, and by then ``ecmwf_ens_schedule`` (10:30 UTC) has normally
+    written the day's 00Z run.
+    """
+    return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
+
+
+def _latest_materialization(
+    *, instance: DagsterInstance, asset_name: str, partition_key: str
+) -> EventLogRecord | None:
+    """Return the latest materialisation record of one partition of an asset, or `None`."""
+    result = instance.fetch_materializations(
+        AssetRecordsFilter(asset_key=AssetKey(asset_name), asset_partitions=[partition_key]),
+        limit=1,
+    )
+    return result.records[0] if result.records else None
+
+
+def _forecast_used_the_day_run(*, forecast: EventLogRecord, partition_key: str) -> bool:
+    """Return whether a forecast's materialisation records the partition's own 00Z run."""
+    materialization = forecast.asset_materialization
+    used = None if materialization is None else materialization.metadata.get("nwp_init_time")
+    return used is not None and used.value == str(partition_nwp_init_time(partition_key))
+
+
+@sensor(
+    job=live_primary_substation_forecasts_job,
+    minimum_interval_seconds=600,
+    # `@sensor` does not render the docstring in the Dagster UI, so the operator's summary is here.
+    description=(
+        "Every 10 minutes, for today's partition only: when the latest"
+        " live_primary_substation_forecasts materialisation was written without the day's 00Z ENS"
+        " run (its nwp_init_time metadata names an older run, or 'none' for average weather) and"
+        " ecmwf_ens has materialised today's partition, request one rerun of today's forecast."
+        " The run key carries the ecmwf_ens record's storage id, so each ecmwf_ens"
+        " materialisation triggers at most one rerun. The rerun replaces only today's rows and"
+        " sends a second Sentry check-in. The sensor reads only Dagster's event log, and starts"
+        " stopped."
+    ),
+)
+def rerun_live_primary_substation_forecasts_on_the_day_run(
+    context: SensorEvaluationContext,
+) -> RunRequest | SkipReason:
+    """Rerun today's forecast once the day's ECMWF ENS run lands after the forecast was written.
+
+    ``description=`` above says what the sensor checks and requests. The rerun cannot loop: a
+    forecast run never materialises ``ecmwf_ens``, so a rerun that again finds the day's run
+    unusable creates no new ``ecmwf_ens`` record and repeats the used run key. A later repair of
+    the download is a new ``ecmwf_ens`` materialisation, so it can trigger one more rerun. The
+    sensor never reruns a past partition: an operator materialises a past partition by hand. A
+    failed tick
+    shows on the sensor's page, and the next tick tries again.
+    """
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    forecast = _latest_materialization(
+        instance=context.instance, asset_name=ASSET_NAME, partition_key=today
+    )
+    if forecast is None:
+        return SkipReason(f"No forecast of the {today} partition has been written yet.")
+    if _forecast_used_the_day_run(forecast=forecast, partition_key=today):
+        return SkipReason(f"The {today} forecast already used the day's ENS run.")
+    download = _latest_materialization(
+        instance=context.instance, asset_name="ecmwf_ens", partition_key=today
+    )
+    if download is None:
+        return SkipReason(f"ecmwf_ens has not materialised the {today} partition yet.")
+    return RunRequest(partition_key=today, run_key=f"rerun-{today}-{download.storage_id}")
