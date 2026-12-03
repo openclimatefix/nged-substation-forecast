@@ -142,6 +142,17 @@ only signal for that failure, and sends nothing to Sentry. Fix the cause, then m
 `clean_nged_power_data`. Setting its `force` run config rebuilds the cleaned table even when nothing
 has changed.
 
+**Reading the sign-repair check.** The `power_sign_continuous_at_repair_instants` check on
+`power_time_series_and_metadata` warns when a series listed in `POWER_SIGN_CORRECTED_BEFORE` has
+stored power that changes sign at the series' repair instant, and sends the same text to Sentry
+tagged `asset_check:power_sign_continuous_at_repair_instants`. The warning names two causes. If the
+raw power table was stored before the repair existed, rebuild the raw power table, as described in
+[Running the NGED
+ingest](#running-the-nged-ingest-first-run-rebuilds-and-the-downloaded-files-list). If NGED has
+republished the readings with the correct sign, remove the series' entry from
+`POWER_SIGN_CORRECTED_BEFORE`, deploy the change, and then rebuild the raw power table. Ask NGED
+which cause applies before choosing, because the stored values look the same in both cases.
+
 **Reading a failed vacuum.** `vacuum_failed: True` in `clean_nged_power_data`'s run metadata means
 the new cleaned table was written and only deleting the superseded files failed. A vacuum failure
 also reaches Sentry tagged `degraded_asset:clean_nged_power_data`.

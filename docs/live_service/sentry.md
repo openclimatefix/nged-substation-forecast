@@ -156,15 +156,17 @@ Two one-time console steps complete the setup:
    recovers, the code simply stops sending, so the Sentry issue's "last seen" timestamp stops
    advancing but the issue stays open until someone resolves it. Resolve it once you've confirmed
    recovery. Match the rule on the freshness event's message, not on `level:warning` alone, because
-   `retrying_asset:*` events are warnings too. Firing on regressions (plus a short project-level
+   `retrying_asset:*` events and an `asset_check:*` event from a check that found a fault in the
+   stored data are warnings too. Firing on regressions (plus a short project-level
    auto-resolve window) means a *new* stall after a recovery re-pages instead of silently appending
    to the old, unresolved issue.
 2. **Route events by their tags.** `fault_category:run_failed` means a scheduled job failed, so that
    cycle did not run — notify whoever is on for the next business day. Everything else belongs in a
    digest rather than a notification: `degraded_asset:*` (an asset carried on with reduced
-   function), `asset_check:*` (a check could not evaluate its own inputs, so one signal is unknown
-   rather than bad), and `retrying_asset:*` (a warning that an asset failed and will retry, sent on
-   the first failed attempt and followed by a `run_failed` event if every retry fails). Nothing here
+   function), `asset_check:*` (at `error` level, a check could not evaluate its own inputs, so one
+   signal is unknown rather than bad; at `warning` level, a check found a fault in the stored
+   data), and `retrying_asset:*` (a warning that an asset failed and will retry, sent on the first
+   failed attempt and followed by a `run_failed` event if every retry fails). Nothing here
    warrants waking anyone — see [Inherent stability](../design-philosophy/inherent-stability.md) for
    the uptime posture that makes that the right call.
 
