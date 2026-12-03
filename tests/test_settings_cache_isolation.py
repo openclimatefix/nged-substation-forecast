@@ -70,7 +70,7 @@ def test_3_module_fixture_reads_real_settings(data_path_internal):
 def test_patched_settings_do_not_leak_into_the_next_test(
     pytester: pytest.Pytester, load_plugin: bool, expected_failures: int
 ) -> None:
-    """Without the plugin `test_1` and `test_3` read the patched path; with the plugin neither does."""
+    """Without the plugin, `test_1` and `test_3` read the patched path. With it, neither does."""
     shutil.copy(Path(__file__).parent / "_settings_cache_isolation.py", pytester.path)
     pytester.makeconftest(_INNER_CONFTEST)
     pytester.makepyfile(test_a=_INNER_TEST_A, test_b=_INNER_TEST_B)
