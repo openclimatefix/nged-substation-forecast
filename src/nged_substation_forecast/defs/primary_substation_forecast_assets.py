@@ -55,6 +55,7 @@ from substation_demand_forecaster.ens_summary import (
 )
 from substation_demand_forecaster.features import (
     PRIMARY_SUBSTATION_NN_V1_COLUMNS,
+    ExpectedRows,
     InputMatrix,
     build_expected_rows,
     build_input_matrix,
@@ -707,6 +708,168 @@ def _report_uncovered_expected_weather(
         _report_degradation(kind="expected_weather_uncovered", message=message, settings=settings)
 
 
+def _read_inputs(
+    *, context: AssetExecutionContext, settings: Settings, bundle: Bundle, nwp_init_time: datetime
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Return the native ENS rows and the Primaries' cleaned power, each read retried.
+
+    Both reads come before any report, so a run that retries a read sends each report once.
+    """
+    native = _retry_transient_io(
+        context=context,
+        nwp_init_time=nwp_init_time,
+        what="read the nwp table",
+        retried=TRANSIENT_READ_ERRORS,
+        call=lambda: _read_native_nwp(
+            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
+        ),
+    )
+    cleaned_power = _retry_transient_io(
+        context=context,
+        nwp_init_time=nwp_init_time,
+        what="read the cleaned_power_time_series table",
+        retried=TRANSIENT_READ_ERRORS,
+        call=lambda: _read_cleaned_power(
+            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
+        ),
+    )
+    return native, cleaned_power
+
+
+def _report_weather_degradation(
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    bundle: Bundle,
+    native: pl.DataFrame,
+    nwp_init_time: datetime,
+    weather_init_time: datetime | None,
+) -> tuple[list[datetime], dict[datetime, list[str]]]:
+    """Send the weather and bundle degradation reports, and return what the metadata needs.
+
+    Each report is guarded, so a failing report is logged and never stops the forecast.
+
+    Returns:
+        The missing history runs, and each incomplete history run with its faults.
+    """
+    _guarded(
+        context=context,
+        what="report the missing day's run",
+        report=lambda: _report_day_run_missing(
+            context=context,
+            settings=settings,
+            nwp_init_time=nwp_init_time,
+            weather_init_time=weather_init_time,
+        ),
+    )
+    _guarded(
+        context=context,
+        what="check the bundle's age",
+        report=lambda: _report_stale_bundle(
+            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
+        ),
+    )
+    missing_runs = missing_history_runs(native=native, nwp_init_time=nwp_init_time)
+    _guarded(
+        context=context,
+        what="report the missing history runs",
+        report=lambda: _report_missing_history_runs(
+            context=context, settings=settings, missing=missing_runs, nwp_init_time=nwp_init_time
+        ),
+    )
+    history_faults: dict[datetime, list[str]] = {}
+    _guarded(
+        context=context,
+        what="report the incomplete history runs",
+        report=lambda: _check_history_runs(
+            context=context,
+            settings=settings,
+            native=native,
+            nwp_init_time=nwp_init_time,
+            bundle=bundle,
+            faults=history_faults,
+        ),
+    )
+    # Only the day's run is described here: a fallback run 1 to 13 days old is a history run,
+    # whose faults `history_run_incomplete` already names; a run 14 days old goes unchecked.
+    if weather_init_time == nwp_init_time:
+        _guarded(
+            context=context,
+            what="report the incomplete day's run",
+            report=lambda: _report_incomplete_day_run(
+                context=context,
+                settings=settings,
+                faults=describe_run_faults(native=native, init_time=nwp_init_time, bundle=bundle),
+                nwp_init_time=nwp_init_time,
+            ),
+        )
+    return missing_runs, history_faults
+
+
+def _report_input_gaps(
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    bundle: Bundle,
+    matrix: InputMatrix,
+    expected_rows: ExpectedRows,
+    nwp_init_time: datetime,
+) -> tuple[list[int], int]:
+    """Send the reports that need the built inputs, and return what the metadata needs.
+
+    Returns:
+        The `time_series_id` of each Primary without readings, and the number of
+        expected-weather rows that no ENS run covers.
+    """
+    silent = primaries_without_readings(bundle=bundle, matrix=matrix)
+    _guarded(
+        context=context,
+        what="report the Primaries without readings",
+        report=lambda: _report_primaries_without_readings(
+            context=context, settings=settings, silent=silent, nwp_init_time=nwp_init_time
+        ),
+    )
+    n_uncovered = int(np.isnat(expected_rows.run_init_time).sum())
+    _guarded(
+        context=context,
+        what="report the uncovered expected-weather rows",
+        report=lambda: _report_uncovered_expected_weather(
+            context=context, settings=settings, n_uncovered=n_uncovered, nwp_init_time=nwp_init_time
+        ),
+    )
+    return silent, n_uncovered
+
+
+def _write_forecast(
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    rows: pt.DataFrame[PowerForecast],
+    nwp_init_time: datetime,
+) -> None:
+    """Write the forecast to `power_forecasts`, retried, then check in if the partition is today."""
+    power_fcst_init_time = rows["power_fcst_init_time"][0]
+    if_local_path_then_make_parent_dir(settings.power_forecasts_data_path)
+    # The write replaces this `power_fcst_init_time`'s rows in one commit, so a retried write
+    # leaves the same rows as one write.
+    _retry_transient_io(
+        context=context,
+        nwp_init_time=nwp_init_time,
+        what="write the forecast to power_forecasts",
+        retried=TRANSIENT_WRITE_ERRORS,
+        call=lambda: write_power_forecasts(
+            rows,
+            settings.power_forecasts_data_path,
+            replace_partition=(EXPERIMENT_NAME, "live"),
+            replace_predicate_extra=f"power_fcst_init_time = '{power_fcst_init_time.isoformat()}'",
+            storage_options=settings.storage_options,
+        ),
+    )
+    # The check-in says "the live service is alive today", so a backfill of a past day sends none.
+    if nwp_init_time.date() == datetime.now(UTC).date():
+        send_primary_substation_forecast_checkin(settings)
+
+
 @asset(
     tags=PRODUCTION_LAYER_TAGS,
     partitions_def=ecmwf_ens_partitions,
@@ -794,24 +957,8 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     bundle = load_bundle(Path(settings.primary_substation_bundle_path))
     require_servable_bundle(bundle)
     _refuse_a_forecast_before_the_refit_time(bundle=bundle, partition_key=context.partition_key)
-    native = _retry_transient_io(
-        context=context,
-        nwp_init_time=nwp_init_time,
-        what="read the nwp table",
-        retried=TRANSIENT_READ_ERRORS,
-        call=lambda: _read_native_nwp(
-            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
-        ),
-    )
-    # Read before any report, so a retried read does not send the reports twice.
-    cleaned_power = _retry_transient_io(
-        context=context,
-        nwp_init_time=nwp_init_time,
-        what="read the cleaned_power_time_series table",
-        retried=TRANSIENT_READ_ERRORS,
-        call=lambda: _read_cleaned_power(
-            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
-        ),
+    native, cleaned_power = _read_inputs(
+        context=context, settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
     )
     # The summary holds a run exactly when the run has a row in the Primaries' cells after its own
     # native origin, so the freshest run in it is the freshest usable run, and `None` means there
@@ -820,58 +967,14 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     weather_init_time: datetime | None = max(
         summary["nwp_init_time"].unique().to_list(), default=None
     )
-    # The reports come after the reads, so a run that retried a read sends each report once.
-    _guarded(
+    missing_runs, history_faults = _report_weather_degradation(
         context=context,
-        what="report the missing day's run",
-        report=lambda: _report_day_run_missing(
-            context=context,
-            settings=settings,
-            nwp_init_time=nwp_init_time,
-            weather_init_time=weather_init_time,
-        ),
+        settings=settings,
+        bundle=bundle,
+        native=native,
+        nwp_init_time=nwp_init_time,
+        weather_init_time=weather_init_time,
     )
-    _guarded(
-        context=context,
-        what="check the bundle's age",
-        report=lambda: _report_stale_bundle(
-            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
-        ),
-    )
-    missing_runs = missing_history_runs(native=native, nwp_init_time=nwp_init_time)
-    _guarded(
-        context=context,
-        what="report the missing history runs",
-        report=lambda: _report_missing_history_runs(
-            context=context, settings=settings, missing=missing_runs, nwp_init_time=nwp_init_time
-        ),
-    )
-    history_faults: dict[datetime, list[str]] = {}
-    _guarded(
-        context=context,
-        what="report the incomplete history runs",
-        report=lambda: _check_history_runs(
-            context=context,
-            settings=settings,
-            native=native,
-            nwp_init_time=nwp_init_time,
-            bundle=bundle,
-            faults=history_faults,
-        ),
-    )
-    # Only the day's run is described here: a fallback run 1 to 13 days old is a history run,
-    # whose faults `history_run_incomplete` already names; a run 14 days old goes unchecked.
-    if weather_init_time == nwp_init_time:
-        _guarded(
-            context=context,
-            what="report the incomplete day's run",
-            report=lambda: _report_incomplete_day_run(
-                context=context,
-                settings=settings,
-                faults=describe_run_faults(native=native, init_time=nwp_init_time, bundle=bundle),
-                nwp_init_time=nwp_init_time,
-            ),
-        )
     matrix = build_input_matrix(
         bundle=bundle,
         summary=summary,
@@ -879,22 +982,14 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
         nwp_init_time=nwp_init_time,
         weather_init_time=weather_init_time,
     )
-    silent = primaries_without_readings(bundle=bundle, matrix=matrix)
-    _guarded(
-        context=context,
-        what="report the Primaries without readings",
-        report=lambda: _report_primaries_without_readings(
-            context=context, settings=settings, silent=silent, nwp_init_time=nwp_init_time
-        ),
-    )
     expected_rows = build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=nwp_init_time)
-    n_uncovered = int(np.isnat(expected_rows.run_init_time).sum())
-    _guarded(
+    silent, n_uncovered = _report_input_gaps(
         context=context,
-        what="report the uncovered expected-weather rows",
-        report=lambda: _report_uncovered_expected_weather(
-            context=context, settings=settings, n_uncovered=n_uncovered, nwp_init_time=nwp_init_time
-        ),
+        settings=settings,
+        bundle=bundle,
+        matrix=matrix,
+        expected_rows=expected_rows,
+        nwp_init_time=nwp_init_time,
     )
     quantiles = forecast(
         bundle=bundle,
@@ -912,27 +1007,8 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
         nwp_init_time=nwp_init_time,
         weather_init_time=weather_init_time,
     )
-
+    _write_forecast(context=context, settings=settings, rows=rows, nwp_init_time=nwp_init_time)
     power_fcst_init_time = rows["power_fcst_init_time"][0]
-    if_local_path_then_make_parent_dir(settings.power_forecasts_data_path)
-    # The write replaces this `power_fcst_init_time`'s rows in one commit, so a retried write
-    # leaves the same rows as one write.
-    _retry_transient_io(
-        context=context,
-        nwp_init_time=nwp_init_time,
-        what="write the forecast to power_forecasts",
-        retried=TRANSIENT_WRITE_ERRORS,
-        call=lambda: write_power_forecasts(
-            rows,
-            settings.power_forecasts_data_path,
-            replace_partition=(EXPERIMENT_NAME, "live"),
-            replace_predicate_extra=f"power_fcst_init_time = '{power_fcst_init_time.isoformat()}'",
-            storage_options=settings.storage_options,
-        ),
-    )
-    # The check-in says "the live service is alive today", so a backfill of a past day sends none.
-    if nwp_init_time.date() == datetime.now(UTC).date():
-        send_primary_substation_forecast_checkin(settings)
 
     return MaterializeResult(
         metadata={
