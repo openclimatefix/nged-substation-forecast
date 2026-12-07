@@ -243,6 +243,16 @@ The plan covers:
   buys, and every point where the plan differs from the issue body, each with its reason.
 - **What changes, file by file** — named files and functions, with what happens to each. Prefer
   naming the actual symbols over describing the change in the abstract.
+- **Reuse of existing code** — for each function, class or module the plan would add, search
+  `packages/` and `src/` for code that already does the same job, and say what the search found.
+  Reuse that code wherever it fits, even where reuse needs a refactor such as moving a helper into a
+  shared package or widening its signature. Two implementations of the sun's position show the
+  duplication this check prevents: a Polars approximation in `ml_core.features._radiation`, and a
+  call to pvlib's solar position algorithm in the live service's Primary forecaster. Where reuse
+  needs a refactor, list its pros and cons under "Risks and open questions" for the maintainer to
+  decide: which duplicate goes, which callers change, whether outputs could shift (two algorithms
+  for one quantity rarely agree to the last digit), and whether the refactor ships in this PR or in
+  its own.
 - **Design-philosophy check** — how the change sits against
   `docs/design-philosophy/inherent-stability.md`: does this code path run in production (degrade,
   widen bands, record the degradation on the row) or in R&D (fail fast)? If it adds or edits an
@@ -289,7 +299,8 @@ Name the attacks that apply to this issue:
   the outside world is not ours to constrain.
 - Which parts of the plan solve a problem the issue did not ask about? Cut them and say what breaks.
 - Is there an existing function, package or Patito model that already does what a proposed new one
-  would? (`packages/` is small enough to check.)
+  would? (`packages/` is small enough to check.) Did the plan's own reuse search miss it, and where
+  reuse needs a refactor, does the plan give the maintainer its pros and cons?
 - Would a plain function do what a new class, abstract base class, config object or strategy object
   is proposed for?
 - Is a new column, table, asset or config field earning its place, or is the value already derivable
