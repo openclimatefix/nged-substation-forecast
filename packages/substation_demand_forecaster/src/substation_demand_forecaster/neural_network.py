@@ -61,9 +61,16 @@ def forward(
     Returns:
         Float32 (rows, 9).
     """
+    # Names: `h*` is a hidden representation (an encoder's output) and `e*` marks the encoding of
+    # an expected-weather row, so `hw` is the weather encoder's output for the target half-hour,
+    # `hd` the date-time encoder's, `ehw` and `ehd` the same two encoders applied to the weather
+    # expected at a lag's half-hour, and `hl` the lag encoder's output. `emb` is the learned
+    # embedding of the row's Primary, which every encoder also reads.
     cols = config.column_slices
     n = len(x)
     emb = w["embedding.weight"][primary]
+
+    # --- Weather encoder: the ENS means at the target half-hour and the trailing-weather columns.
     weather_in = torch.cat(
         [
             x[:, cols["weather"][0] : cols["weather"][1]],
@@ -73,6 +80,8 @@ def forward(
         dim=-1,
     )
     hw = F.gelu(mlp(w=w, prefix="weather", x=weather_in, layers=(0, 3)))
+
+    # --- Date-time encoder: the sun and calendar columns.
     hd = F.gelu(
         mlp(
             w=w,
@@ -81,10 +90,15 @@ def forward(
             layers=(0, 3),
         )
     )
+    # --- Lag encoder, once for the day lag and once for the week lag. Each lag's power reading
+    # is encoded together with the weather and date-time expected at the lag's half-hour, passed
+    # through the same weather and date-time encoders as above (shared weights). The neural net
+    # can then compare the conditions behind the lagged reading with those at the target.
     n_weather = cols["weather"][1] - cols["weather"][0]
     outs = []
     for j, name in enumerate(_LAG_NAMES):
         rows = expected[j].float()
+        # An expected-weather row has no trailing-weather columns, so zeros stand in for them.
         pad = torch.zeros(n, config.n_trailing_weather)
         ehw = F.gelu(
             mlp(
@@ -102,11 +116,16 @@ def forward(
                 layers=(0, 3),
             )
         )
+        # A learned embedding that tells the shared lag encoder which lag (day or week) it reads.
         lag_id = w["lag_id.weight"][torch.full((n,), j, dtype=torch.long)]
         lag_cols = cols[f"{name}_lag"]
         parts = [x[:, lag_cols[0] : lag_cols[1]], ehw, ehd, emb, lag_id]
         outs.append(mlp(w=w, prefix="lag.0", x=torch.cat(parts, dim=-1), layers=(0, 3)))
     hl = F.gelu(torch.cat(outs, dim=-1))
+
+    # --- Mixer: joins the three encoders' outputs with the ENS spread and the lead columns, and
+    # emits the mixture's 9 raw parameters. `ft` names research's fine-tuning stage; the bundle
+    # also holds the pretraining mixer (`mixer_pre`), which inference does not use.
     core = torch.cat([hw, hd, hl, emb], dim=-1)
     mixer_in = torch.cat(
         [
@@ -117,12 +136,18 @@ def forward(
         dim=-1,
     )
     out = mlp(w=w, prefix="mixer_ft", x=mixer_in, layers=(0, 3, 6))
+    # --- Per-Primary level offset, added to the three mixture means. Each Primary has one knot
+    # per month since September 2019 (`offset_knots.json`), stored as the earlier knots
+    # (`knots_old`) and the newest (`knot_new`). `tau` is the row's position on those knots
+    # (`knot_position_column`), and the offset is linear between the two knots either side:
+    # `lo` is the knot below and `frac` how far the row sits towards the next.
     knots = torch.cat([w["knots_old"], w["knot_new"][:, None, :]], dim=1)
     n_knots = knots.shape[1]
     tau = x[:, config.knot_position_column].clamp(0.0, float(n_knots - 1))
     lo = tau.floor().long().clamp(max=n_knots - 2)
     frac = (tau - lo.to(tau.dtype))[:, None]
     offset = (1.0 - frac) * knots[primary, lo] + frac * knots[primary, lo + 1]
+    # `k` is the number of mixture components: the outputs are k logits, k means, k log stds.
     k = config.mixture_components
     return torch.cat([out[:, :k], out[:, k : 2 * k] + offset, out[:, 2 * k :]], dim=-1)
 
@@ -140,6 +165,8 @@ def mixture_quantiles(
     Returns:
         Float64 (rows, levels), in the target's standardised units.
     """
+    # `k` mixture components; `w` the component weights (`log_w` before exponentiating), each
+    # component a Gaussian with its `mean` and `std`. `lo_s` and `hi_s` bound the log std.
     k = config.mixture_components
     out = raw.double()
     log_w = torch.log_softmax(out[:, :k], dim=-1)
@@ -149,6 +176,9 @@ def mixture_quantiles(
     level_tensor = torch.tensor(levels, dtype=torch.float64)
     w = log_w.exp()
     limit = config.bisection_range
+    # Bisection: `lo` and `hi` bracket each quantile, and `mid` halves the bracket each step,
+    # keeping the half where the mixture's CDF crosses the level. `z` is the standardised distance
+    # of `mid` from each component's mean, as `erf` expects.
     lo = torch.full((len(w), len(levels)), -float(limit), dtype=torch.float64)
     hi = torch.full_like(lo, float(limit))
     for _ in range(config.bisection_steps):
@@ -179,6 +209,8 @@ def _expected_for_lags(
     Raises:
         ValueError: If a lag's half-hour has no expected-weather row, which is our own bug.
     """
+    # Maps (Primary index, half-hour index) to the row of `expected_rows` holding that half-hour's
+    # expected weather. The extra all-zero row at the end of `padded` serves every missing lag.
     lookup = {
         (int(p), int(g)): i
         for i, (p, g) in enumerate(
