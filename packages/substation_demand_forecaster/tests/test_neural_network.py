@@ -11,8 +11,15 @@ import polars as pl
 import pytest
 import torch
 from _primary_substation_nn_v1_bundle_test_data import write_bundle
-from substation_demand_forecaster.bundle import Bundle, load_bundle, require_servable_bundle
-from substation_demand_forecaster.ens_summary import SOURCE_COLUMNS, summarise_runs
+from contracts.weather_schemas import ECMWF_ENS_LEAD_TIME_HOURS
+from substation_demand_forecaster.bundle import (
+    PUBLICATION_DELAY,
+    SUMMARY_HORIZON,
+    Bundle,
+    load_bundle,
+    require_servable_bundle,
+)
+from substation_demand_forecaster.ens_summary import SOURCE_COLUMNS, SUMMARY_COLUMNS, summarise_runs
 from substation_demand_forecaster.features import PRIMARY_SUBSTATION_NN_V1_COLUMNS, ExpectedRows
 from substation_demand_forecaster.neural_network import forecast, forward, mixture_quantiles
 
@@ -184,6 +191,41 @@ def test_primaries_out_of_primary_index_order_are_refused(tmp_path: Path, path: 
     (root / path).write_text(json.dumps(stored))
     with pytest.raises(ValueError, match="primary_index order"):
         load_bundle(root)
+
+
+def test_ens_summary_has_no_null_input_over_the_full_ens_lead_schedule(bundle: Bundle) -> None:
+    """Every served half-hour has every summary column, radiation included, on the real schedule.
+
+    The ENS summary upsamples radiation non-strictly, so a native step off
+    `ECMWF_ENS_LEAD_TIME_HOURS` is dropped and leaves its window null. This test feeds the full
+    schedule, 3-hourly to 144 hours then 6-hourly, and fails if any served row has a null input.
+    """
+    init = datetime(2026, 6, 21, tzinfo=UTC)
+    valid = [init + timedelta(hours=lead) for lead in ECMWF_ENS_LEAD_TIME_HOURS]
+    nwp = pl.concat(
+        pl.DataFrame(
+            {
+                "nwp_model_id": "ECMWF_ENS_0_25_degree",
+                "init_time": init,
+                "valid_time": valid,
+                "ensemble_member": member,
+                "h3_index": bundle.primaries["h3_index"][0],
+                "wind_u_10m": 3.0 + member,
+                "wind_v_10m": 4.0,
+            }
+            | dict.fromkeys(SOURCE_COLUMNS.values(), 100.0 + member)
+        )
+        for member in (0, 1)
+    ).with_columns(
+        pl.col("init_time", "valid_time").cast(pl.Datetime("us", "UTC")),
+        pl.col("ensemble_member").cast(pl.Int8),
+        pl.col(*SOURCE_COLUMNS.values(), "wind_u_10m", "wind_v_10m").cast(pl.Float32),
+    )
+    summary = summarise_runs(nwp.lazy(), bundle.primaries).collect()
+    assert summary.height == SUMMARY_HORIZON / timedelta(minutes=30)
+    assert summary["valid_time"].max() == init + PUBLICATION_DELAY + SUMMARY_HORIZON
+    nulls = {column: summary[column].null_count() for column in SUMMARY_COLUMNS}
+    assert not any(nulls.values()), nulls
 
 
 def test_ens_summary_takes_wind_speed_per_member_before_averaging(bundle: Bundle) -> None:
