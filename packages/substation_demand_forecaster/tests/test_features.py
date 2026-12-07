@@ -37,7 +37,7 @@ _AT = np.arange(_LOOKBACK + 1, _WINDOW)
 _COLD_SNAP = TRAILING_WEATHER_COLUMNS.index("t_cold_snap_days")
 
 
-def _us(*stamps: datetime) -> np.ndarray:
+def _microseconds(*stamps: datetime) -> np.ndarray:
     return np.array([int(stamp.timestamp() * 1_000_000) for stamp in stamps], dtype=np.int64)
 
 
@@ -151,13 +151,13 @@ def _local_hour(columns: np.ndarray) -> np.ndarray:
 def test_calendar_local_hour_follows_the_clock_changes(bundle: Bundle) -> None:
     spring = datetime(2026, 3, 29, tzinfo=UTC)  # clocks go forward at 01:00 UTC
     autumn = datetime(2026, 10, 25, tzinfo=UTC)  # clocks go back at 01:00 UTC
-    stamps = _us(
+    stamps = _microseconds(
         spring + timedelta(minutes=30),
         spring + timedelta(hours=1),
         autumn + timedelta(minutes=30),
         autumn + timedelta(hours=1),
     )
-    hour = _local_hour(calendar_columns(valid_us=stamps, calendar=bundle.calendar))
+    hour = _local_hour(calendar_columns(valid_microseconds=stamps, calendar=bundle.calendar))
     assert hour.tolist() == [0.5, 2.0, 1.5, 1.0]
 
 
@@ -174,27 +174,27 @@ def test_christmas_window_includes_the_days_exactly_14_days_away(
     bundle: Bundle, local_day: datetime, inside: float, days: float
 ) -> None:
     # Midday UTC is midday in Europe/London in December and January.
-    stamps = _us((local_day + timedelta(hours=12)).replace(tzinfo=UTC))
-    columns = calendar_columns(valid_us=stamps, calendar=bundle.calendar)
+    stamps = _microseconds((local_day + timedelta(hours=12)).replace(tzinfo=UTC))
+    columns = calendar_columns(valid_microseconds=stamps, calendar=bundle.calendar)
     assert columns[0, CALENDAR_COLUMNS.index("christmas_inside")] == inside
     assert columns[0, CALENDAR_COLUMNS.index("christmas_days")] == days
 
 
 def test_calendar_marks_good_friday_by_the_local_date_of_the_stamp(bundle: Bundle) -> None:
     # 23:00 UTC on 2 April is midnight BST on Good Friday, 3 April 2026.
-    stamps = _us(
+    stamps = _microseconds(
         datetime(2026, 4, 2, 22, 30, tzinfo=UTC),
         datetime(2026, 4, 2, 23, 0, tzinfo=UTC),
         datetime(2026, 4, 3, 12, 0, tzinfo=UTC),
     )
-    columns = calendar_columns(valid_us=stamps, calendar=bundle.calendar)
+    columns = calendar_columns(valid_microseconds=stamps, calendar=bundle.calendar)
     assert columns[:, CALENDAR_COLUMNS.index("bank_holiday")].tolist() == [0.0, 1.0, 1.0]
     nearest = columns[:, CALENDAR_COLUMNS.index("nearest_days")] * 7
     np.testing.assert_allclose(nearest, [1.0, 0.0, 0.0], atol=1e-12)
 
 
 def test_sun_columns_use_pvlib_spa_at_the_half_hour_midpoint() -> None:
-    stamps = _us(
+    stamps = _microseconds(
         *(datetime(2026, 6, 21, tzinfo=UTC) + timedelta(minutes=30 * k) for k in range(1, 49))
     )
     midpoints = (stamps - 15 * 60 * 1_000_000) / 1e6
@@ -202,7 +202,7 @@ def test_sun_columns_use_pvlib_spa_at_the_half_hour_midpoint() -> None:
     position = spa.solar_position(midpoints, 52.5, -1.9, 0.0, 1013.25, 12.0, 67.0, 0.5667)
     zenith, azimuth = np.radians(position[0]), np.radians(position[4])
     reference = np.stack([np.cos(zenith), np.sin(azimuth), np.cos(azimuth)], axis=1)
-    out = sun_columns(valid_us=stamps, latitude=52.5, longitude=-1.9)
+    out = sun_columns(valid_microseconds=stamps, latitude=52.5, longitude=-1.9)
     np.testing.assert_allclose(out, reference, rtol=0, atol=1e-6)
     # At the June solstice the noon sun stands 90 - 52.5 + 23.44 degrees up.
     assert math.isclose(out[:, 0].max(), math.cos(math.radians(52.5 - 23.44)), abs_tol=2e-3)
@@ -239,7 +239,7 @@ def _summary(bundle: Bundle, *, run_days_back: list[int]) -> pl.DataFrame:
 
 
 def _row_at(rows: ExpectedRows, *, primary: int, stamp: datetime) -> int:
-    index = half_hour_index(_us(stamp))[0]
+    index = half_hour_index(_microseconds(stamp))[0]
     return int(np.flatnonzero((rows.primary_index == primary) & (rows.half_hour_index == index))[0])
 
 
@@ -313,7 +313,7 @@ def test_a_primary_with_no_readings_keeps_its_lag_half_hour_indices(bundle: Bund
         weather_init_time=_DAY,
     )
     target = matrix.keys["target_half_hour_index"].to_numpy()
-    origin = half_hour_index(_us(_DAY + PUBLICATION_DELAY))[0]
+    origin = half_hour_index(_microseconds(_DAY + PUBLICATION_DELAY))[0]
     day, week = lag_indices(
         target_index=target, origin_index=np.full(len(target), origin), lags=bundle.lags
     )
@@ -356,10 +356,10 @@ _RESEARCH_CHRISTMAS_GAPS: Final[tuple[tuple[datetime, int, float], ...]] = (
 
 def test_christmas_and_holiday_columns_match_research_over_christmas_2026(bundle: Bundle) -> None:
     # Midday UTC is midday in Europe/London in December and January.
-    stamps = _us(
+    stamps = _microseconds(
         *((day + timedelta(hours=12)).replace(tzinfo=UTC) for day, _, _ in _RESEARCH_CHRISTMAS_GAPS)
     )
-    columns = calendar_columns(valid_us=stamps, calendar=bundle.calendar)
+    columns = calendar_columns(valid_microseconds=stamps, calendar=bundle.calendar)
     nearest = np.array([gap for _, gap, _ in _RESEARCH_CHRISTMAS_GAPS], dtype=np.float64)
     christmas = np.array([gap for _, _, gap in _RESEARCH_CHRISTMAS_GAPS])
     inside = np.isfinite(christmas)

@@ -53,8 +53,8 @@ from substation_demand_forecaster.bundle import (
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, WEATHER_VARIABLES
 
 STEPS_PER_DAY: Final[int] = 48
-HALF_HOUR_INDEX_START_US: Final[int] = int(HALF_HOUR_INDEX_START.timestamp() * 1_000_000)
-STEP_US: Final[int] = int(HALF_HOUR_INDEX_STEP / timedelta(microseconds=1))
+HALF_HOUR_INDEX_START_MICROSECONDS: Final[int] = int(HALF_HOUR_INDEX_START.timestamp() * 1_000_000)
+STEP_MICROSECONDS: Final[int] = int(HALF_HOUR_INDEX_STEP / timedelta(microseconds=1))
 INPUT_STEPS: Final[int] = int(INPUT_HORIZON / HALF_HOUR_INDEX_STEP)
 """Input rows per Primary: 678 half-hours from O + 30 minutes to O + 339 hours."""
 SUMMARY_STEPS: Final[int] = int(SUMMARY_HORIZON / HALF_HOUR_INDEX_STEP)
@@ -164,17 +164,19 @@ class ExpectedRows:
 # --- time helpers ---------------------------------------------------------------------------
 
 
-def half_hour_index(us: np.ndarray) -> np.ndarray:
+def half_hour_index(microseconds: np.ndarray) -> np.ndarray:
     """Return research's half-hour index of UTC microsecond stamps (Int64)."""
-    return ((us - HALF_HOUR_INDEX_START_US) // STEP_US).astype(np.int64)
+    return ((microseconds - HALF_HOUR_INDEX_START_MICROSECONDS) // STEP_MICROSECONDS).astype(
+        np.int64
+    )
 
 
-def _stamps_us(half_hour_index: np.ndarray) -> np.ndarray:
-    return HALF_HOUR_INDEX_START_US + half_hour_index.astype(np.int64) * STEP_US
+def _stamps_microseconds(half_hour_index: np.ndarray) -> np.ndarray:
+    return HALF_HOUR_INDEX_START_MICROSECONDS + half_hour_index.astype(np.int64) * STEP_MICROSECONDS
 
 
-def _series_of_us(us: np.ndarray) -> pl.Series:
-    return pl.Series(us).cast(pl.Datetime("us", "UTC"))
+def _series_of_microseconds(microseconds: np.ndarray) -> pl.Series:
+    return pl.Series(microseconds).cast(pl.Datetime("us", "UTC"))
 
 
 def native_origin(nwp_init_time: datetime) -> datetime:
@@ -186,20 +188,24 @@ def _origin_index(nwp_init_time: datetime) -> int:
     return int((native_origin(nwp_init_time) - HALF_HOUR_INDEX_START) / HALF_HOUR_INDEX_STEP)
 
 
-def _stamp_us(index: int) -> int:
-    return HALF_HOUR_INDEX_START_US + index * STEP_US
+def _stamp_microseconds(index: int) -> int:
+    return HALF_HOUR_INDEX_START_MICROSECONDS + index * STEP_MICROSECONDS
 
 
 # --- sun, calendar, lead, and knot columns --------------------------------------------------
 
 
-def _solar_position(*, us: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
+# Production computes the sun's position twice: here, with pvlib's SPA, and in
+# `ml_core.features._radiation._half_hour_clear_sky`, with a NOAA approximation. Issue #1744
+# (https://github.com/openclimatefix/nged-substation-forecast/issues/1744), under the v1.1 epic,
+# tracks refactoring the two into one shared sun-position function.
+def _solar_position(*, microseconds: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
     """Return the apparent zenith and azimuth in degrees at UTC stamps, shape (2, n).
 
     The angles come from pvlib's solar position algorithm (SPA).
     """
     position = spa.solar_position(
-        us.astype(np.float64) / 1e6,
+        microseconds.astype(np.float64) / 1e6,
         latitude,
         longitude,
         0.0,
@@ -212,14 +218,14 @@ def _solar_position(*, us: np.ndarray, latitude: float, longitude: float) -> np.
     return np.stack([apparent_zenith, azimuth])
 
 
-def sun_columns(*, valid_us: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
+def sun_columns(*, valid_microseconds: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
     """Return `cos_zenith`, `sin_azimuth`, and `cos_azimuth` at each half-hour's midpoint.
 
     The angles are pvlib's SPA apparent zenith and azimuth, rounded to float32 before the
     trigonometry, as research's derived-column table stores them.
 
     Args:
-        valid_us: Period-ending UTC stamps in microseconds.
+        valid_microseconds: Period-ending UTC stamps in microseconds.
         latitude: Degrees north.
         longitude: Degrees east.
 
@@ -227,7 +233,7 @@ def sun_columns(*, valid_us: np.ndarray, latitude: float, longitude: float) -> n
         Float64 (n, 3).
     """
     zenith, azimuth = _solar_position(
-        us=valid_us - int(SUN_OFFSET / timedelta(microseconds=1)),
+        microseconds=valid_microseconds - int(SUN_OFFSET / timedelta(microseconds=1)),
         latitude=latitude,
         longitude=longitude,
     )
@@ -236,10 +242,12 @@ def sun_columns(*, valid_us: np.ndarray, latitude: float, longitude: float) -> n
     return np.stack([np.cos(zenith), np.sin(azimuth), np.cos(azimuth)], axis=1)
 
 
-def clear_sky_w_m2(*, valid_us: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
+def clear_sky_w_m2(
+    *, valid_microseconds: np.ndarray, latitude: float, longitude: float
+) -> np.ndarray:
     """Return Haurwitz clear-sky irradiance at each half-hour's midpoint, 0 with the sun down."""
     zenith, _ = _solar_position(
-        us=valid_us - int(SUN_OFFSET / timedelta(microseconds=1)),
+        microseconds=valid_microseconds - int(SUN_OFFSET / timedelta(microseconds=1)),
         latitude=latitude,
         longitude=longitude,
     )
@@ -286,26 +294,28 @@ def _holiday_gaps(*, local_dates: np.ndarray, calendar: CalendarConfig) -> np.nd
     )
 
 
-def calendar_columns(*, valid_us: np.ndarray, calendar: CalendarConfig) -> np.ndarray:
+def calendar_columns(*, valid_microseconds: np.ndarray, calendar: CalendarConfig) -> np.ndarray:
     """Return the 18 `CALENDAR_COLUMNS` of period-ending UTC stamps.
 
     The local hour, weekday, and date come from the stamp itself in Europe/London. The lockdown
     flag compares the UTC stamp with the lockdown's first and last days.
 
     Args:
-        valid_us: Period-ending UTC stamps in microseconds.
+        valid_microseconds: Period-ending UTC stamps in microseconds.
         calendar: The bundle's holiday and lockdown constants.
 
     Returns:
         Float64 (n, 18).
     """
-    stamps = _series_of_us(valid_us)
+    stamps = _series_of_microseconds(valid_microseconds)
     local = stamps.dt.convert_time_zone(CALENDAR_TIMEZONE)
     hour = (local.dt.hour().cast(pl.Float64) + local.dt.minute().cast(pl.Float64) / 60.0).to_numpy()
     weekday = local.dt.weekday().to_numpy()
-    first_us = int(calendar.covid_first_day.timestamp() * 1_000_000)
-    stop_us = int((calendar.covid_last_day + timedelta(days=1)).timestamp() * 1_000_000)
-    covid = ((valid_us >= first_us) & (valid_us < stop_us)).astype(np.float64)
+    first_microseconds = int(calendar.covid_first_day.timestamp() * 1_000_000)
+    stop_microseconds = int((calendar.covid_last_day + timedelta(days=1)).timestamp() * 1_000_000)
+    covid = (
+        (valid_microseconds >= first_microseconds) & (valid_microseconds < stop_microseconds)
+    ).astype(np.float64)
     local_dates = local.dt.date().to_numpy().astype("datetime64[D]")
     unique_dates, position = np.unique(local_dates, return_inverse=True)
     gaps = _holiday_gaps(local_dates=unique_dates, calendar=calendar)[position]
@@ -337,20 +347,20 @@ def lead_columns(*, lead_hours: np.ndarray, lead_scale_hours: float) -> np.ndarr
     return np.stack([lead, np.sqrt(np.clip(lead, 0, None))], axis=1)
 
 
-def knot_position(*, valid_us: np.ndarray, first_knot_month: str) -> np.ndarray:
+def knot_position(*, valid_microseconds: np.ndarray, first_knot_month: str) -> np.ndarray:
     """Return months since the first knot month plus the fraction of the valid time's month.
 
     The position is not clamped to the knot range here; the forward pass clamps it, so a valid
     time after the last knot's month holds the last knot's offset.
 
     Args:
-        valid_us: Period-ending UTC stamps in microseconds.
+        valid_microseconds: Period-ending UTC stamps in microseconds.
         first_knot_month: `YYYY-MM` of knot 0.
 
     Returns:
         Float32 (n,).
     """
-    t = valid_us.astype("datetime64[us]")
+    t = valid_microseconds.astype("datetime64[us]")
     start = t.astype("datetime64[M]")
     lo = start.astype("datetime64[us]")
     hi = (start + np.timedelta64(1, "M")).astype("datetime64[us]")
@@ -571,9 +581,9 @@ def _values_on_half_hour_window(
     return out
 
 
-def _local_date_codes(*, valid_us: np.ndarray) -> np.ndarray:
+def _local_date_codes(*, valid_microseconds: np.ndarray) -> np.ndarray:
     """Return the Europe/London date of the half-hour ending at each stamp, as days since 1970."""
-    starts = _series_of_us(valid_us - STEP_US)
+    starts = _series_of_microseconds(valid_microseconds - STEP_MICROSECONDS)
     return starts.dt.convert_time_zone(CALENDAR_TIMEZONE).dt.date().cast(pl.Int32).to_numpy()
 
 
@@ -645,14 +655,16 @@ def _run_trailing_weather(
     # A weather run 13 or 14 days old has its native origin before the window starts.
     start = max(_origin_index(weather_init_time) + 1 - first, 0)
     series[:, :, start:] = forecast[:, :, start:]
-    window_us = _stamps_us(np.arange(first, first + length))
-    local_dates = _local_date_codes(valid_us=window_us)
+    window_microseconds = _stamps_microseconds(np.arange(first, first + length))
+    local_dates = _local_date_codes(valid_microseconds=window_microseconds)
     at = np.arange(lookback + 1, length)
     out = np.zeros(shape)
     for primary in bundle.primaries.iter_rows(named=True):
         index = primary["primary_index"]
         clear = clear_sky_w_m2(
-            valid_us=window_us, latitude=primary["latitude"], longitude=primary["longitude"]
+            valid_microseconds=window_microseconds,
+            latitude=primary["latitude"],
+            longitude=primary["longitude"],
         )
         out[index] = trailing_weather_columns(
             temperature=series[0, index],
@@ -700,13 +712,15 @@ def _beyond_last_finite(*, forecast: np.ndarray, start: int, at: np.ndarray) -> 
 
 
 def _date_time_columns(
-    *, valid_us: np.ndarray, latitude: float, longitude: float, bundle: Bundle
+    *, valid_microseconds: np.ndarray, latitude: float, longitude: float, bundle: Bundle
 ) -> np.ndarray:
     """Return the 21 date-time columns (sun, then calendar), float64 (n, 21)."""
     return np.concatenate(
         [
-            sun_columns(valid_us=valid_us, latitude=latitude, longitude=longitude),
-            calendar_columns(valid_us=valid_us, calendar=bundle.calendar),
+            sun_columns(
+                valid_microseconds=valid_microseconds, latitude=latitude, longitude=longitude
+            ),
+            calendar_columns(valid_microseconds=valid_microseconds, calendar=bundle.calendar),
         ],
         axis=1,
     )
@@ -756,7 +770,9 @@ def build_expected_rows(
         summary.lazy()
         .filter(
             pl.col("nwp_init_time") + PUBLICATION_DELAY < pl.col("valid_time"),
-            pl.col("valid_time").dt.epoch("us").is_between(_stamp_us(first), _stamp_us(last)),
+            pl.col("valid_time")
+            .dt.epoch("us")
+            .is_between(_stamp_microseconds(first), _stamp_microseconds(last)),
         )
         .group_by("time_series_id", "valid_time")
         .agg(pl.all().sort_by("nwp_init_time").last())
@@ -774,13 +790,15 @@ def build_expected_rows(
         length=length,
     )[0]
     half_hour_index = np.arange(first, first + length)
-    valid_us = _stamps_us(half_hour_index)
+    valid_microseconds = _stamps_microseconds(half_hour_index)
     rows = []
     for primary in bundle.primaries.iter_rows(named=True):
         date_time = _date_time_columns(
-            valid_us=valid_us, latitude=primary["latitude"], longitude=primary["longitude"],
+            valid_microseconds=valid_microseconds,
+            latitude=primary["latitude"],
+            longitude=primary["longitude"],
             bundle=bundle,
-        )  # fmt: skip
+        )
         values = np.concatenate(
             [_weather_columns(weather[:, primary["primary_index"]].T), date_time], axis=1
         )
@@ -842,7 +860,7 @@ def raw_input_matrix(
     """
     _check_columns(bundle)
     origin_index = _origin_index(nwp_init_time)
-    origin_us = _stamp_us(origin_index)
+    origin_microseconds = _stamp_microseconds(origin_index)
     n_primaries = bundle.primaries.height
     run = _weather_run(summary=summary, weather_init_time=weather_init_time)
     summary_values = _values_on_half_hour_window(
@@ -850,11 +868,13 @@ def raw_input_matrix(
         length=SUMMARY_STEPS,
     )[:, :, :INPUT_STEPS]  # fmt: skip
     target = origin_index + 1 + np.arange(INPUT_STEPS)
-    valid_us = _stamps_us(target)
-    lead_hours = (valid_us - origin_us) / 3.6e9
-    calendar = calendar_columns(valid_us=valid_us, calendar=bundle.calendar)
+    valid_microseconds = _stamps_microseconds(target)
+    lead_hours = (valid_microseconds - origin_microseconds) / 3.6e9
+    calendar = calendar_columns(valid_microseconds=valid_microseconds, calendar=bundle.calendar)
     lead = lead_columns(lead_hours=lead_hours, lead_scale_hours=bundle.neural_net.lead_scale_hours)
-    knots = knot_position(valid_us=valid_us, first_knot_month=bundle.neural_net.first_knot_month)
+    knots = knot_position(
+        valid_microseconds=valid_microseconds, first_knot_month=bundle.neural_net.first_knot_month
+    )
     origin = np.full(INPUT_STEPS, origin_index)
     day, week = lag_indices(target_index=target, origin_index=origin, lags=bundle.lags)
     lag_window = bundle.lags.week_steps
@@ -874,7 +894,9 @@ def raw_input_matrix(
     for primary in bundle.primaries.iter_rows(named=True):
         p = primary["primary_index"]
         sun = sun_columns(
-            valid_us=valid_us, latitude=primary["latitude"], longitude=primary["longitude"]
+            valid_microseconds=valid_microseconds,
+            latitude=primary["latitude"],
+            longitude=primary["longitude"],
         )
         lag_block = []
         for which, index in enumerate((day, week)):
@@ -900,7 +922,7 @@ def raw_input_matrix(
         {
             "primary_index": np.repeat(np.arange(n_primaries, dtype=np.int64), INPUT_STEPS),
             "time_series_id": np.repeat(bundle.primaries["time_series_id"].to_numpy(), INPUT_STEPS),
-            "valid_time": _series_of_us(np.tile(valid_us, n_primaries)),
+            "valid_time": _series_of_microseconds(np.tile(valid_microseconds, n_primaries)),
             "lead_hours": np.tile(lead_hours, n_primaries),
             "target_half_hour_index": np.tile(target, n_primaries),
         }

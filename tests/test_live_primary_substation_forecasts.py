@@ -183,7 +183,7 @@ def today() -> datetime:
     return datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _us(stamp: datetime) -> np.ndarray:
+def _microseconds(stamp: datetime) -> np.ndarray:
     return np.array([int(stamp.timestamp() * 1_000_000)], dtype=np.int64)
 
 
@@ -551,7 +551,7 @@ def test_describe_run_faults_finds_a_lead_missing_from_one_cell_only(tmp_path: P
 def test_the_cleaned_power_read_reaches_every_week_lag(env: dict[str, Path]) -> None:
     bundle = load_bundle(env["bundle"])
     power = module._read_cleaned_power(settings=Settings(), bundle=bundle, nwp_init_time=_DAY)
-    origin = half_hour_index(_us(native_origin(_DAY)))[0]
+    origin = half_hour_index(_microseconds(native_origin(_DAY)))[0]
     target = origin + 1 + np.arange(INPUT_STEPS)
     _, week = lag_indices(
         target_index=target, origin_index=np.full(INPUT_STEPS, origin), lags=bundle.lags
