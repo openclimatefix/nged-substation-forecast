@@ -61,11 +61,11 @@ def forward(
     Returns:
         Float32 (rows, 9).
     """
-    # Names: `h*` is a hidden representation (an encoder's output) and `e*` marks the encoding of
-    # an expected-weather row, so `hw` is the weather encoder's output for the target half-hour,
-    # `hd` the date-time encoder's, `ehw` and `ehd` the same two encoders applied to the weather
-    # expected at a lag's half-hour, and `hl` the lag encoder's output. `emb` is the learned
-    # embedding of the row's Primary, which every encoder also reads.
+    # Names: `h*` is a hidden representation (an encoder's output) and `e*` marks the encoding of an
+    # expected-weather row, so `hw` is the weather encoder's output for the target half-hour, `hd`
+    # the date-time encoder's, `ehw` and `ehd` the same two encoders applied to the expected-weather
+    # row (7 ENS means and 21 date-time columns) at a lag's half-hour, and `hl` the lag encoder's
+    # output. `emb` is the learned embedding of the row's Primary, which every encoder also reads.
     cols = config.column_slices
     n = len(x)
     emb = w["embedding.weight"][primary]

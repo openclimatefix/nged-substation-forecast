@@ -54,9 +54,9 @@ COPY --from=builder /app/.venv /app/.venv
 COPY uv.lock ./
 COPY conf/ conf/
 
-# The Primary substation neural net v1 bundle that live_primary_substation_forecasts serves, from the second
-# named build context. Its fixtures (golden test data) and .pt weights (read only by research's
-# reference_check.py) are left out. The path is set explicitly, so an override of
+# The Primary substation neural net v1 bundle that live_primary_substation_forecasts serves, from
+# the second named build context. Its fixtures (golden test data) and .pt weights (read only by
+# research's reference_check.py) are left out. The path is set explicitly, so an override of
 # LOCAL_ARTIFACTS_PATH on the deployment cannot move the setting away from the copy.
 COPY --from=primary_substation_bundle --exclude=fixtures --exclude=**/*.pt . \
     /app/primary_substation_bundle/

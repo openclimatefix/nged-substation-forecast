@@ -56,11 +56,11 @@ report as over-long. The sixth module is a library with no command line of its o
 ## `deploy/` — the two commands that ship a new production image
 
 Both scripts are run by hand by a person deploying the code, in the order given. Each script takes
-one argument, `<bundle-dir>`: the directory of the exported Primary substation neural net v1 bundle, which
-holds the bundle's `manifest.json`. Everything else is derived, so that nothing can be mistyped or
-drift. The two scripts together are the recurring half of the runbook at [Setting up the live service
-on AWS](https://openclimatefix.github.io/nged-substation-forecast/live_service/aws/): the one-time
-infrastructure steps around those two scripts stay in the AWS console.
+one argument, `<bundle-dir>`: the directory of the exported Primary substation neural net v1 bundle,
+which holds the bundle's `manifest.json`. Everything else is derived, so that nothing can be
+mistyped or drift. The two scripts together are the recurring half of the runbook at [Setting up the
+live service on AWS](https://openclimatefix.github.io/nged-substation-forecast/live_service/aws/):
+the one-time infrastructure steps around those two scripts stay in the AWS console.
 
 Both scripts tag the image `<git commit>-r<model_release>-<research commit>-<refit month>`, as in
 `13932888-r0-246984d2-202610`: the first 8 characters of the git commit, the bundle's

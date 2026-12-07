@@ -381,8 +381,21 @@ def load_bundle(path: Path) -> Bundle:
         ValueError: If the format version, the number of components, the recipe, the quantile
             levels, or another constant is one this package does not implement; if the manifest
             lists a different number of seeds than weights files; or if `primaries.json` or the
-            target statistics in `standardisers.json` are not in `primary_index` order.
+            target statistics in `standardisers.json` are not in `primary_index` order; or if a
+            key this package reads is missing, as in a bundle exported with older key names.
     """
+    try:
+        return _read_bundle(path)
+    except KeyError as missing:
+        msg = (
+            f"bundle at {path} has no key {missing.args[0]!r}; this package reads the bundle key"
+            " names with `half_hour_index` and `trailing_weather`, which nged-ml-research"
+            " experiment 741 introduced"
+        )
+        raise ValueError(msg) from missing
+
+
+def _read_bundle(path: Path) -> Bundle:
     manifest = _read_json(path / "manifest.json")
     _check(
         name="bundle_format_version",

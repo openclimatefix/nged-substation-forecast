@@ -1,11 +1,12 @@
 # substation_demand_forecaster
 
-**This package computes the demand forecast of Primary substation neural net v1 for the 16 Primaries,
-from an exported bundle and production's own `nwp` and `cleaned_power_time_series` tables.** Primary
-substation neural net v1 is the demand-forecasting neural network that research experiment 677 built
-up one component at a time. The neural net is trained in the research repository,
-[nged-ml-research](https://github.com/openclimatefix/nged-ml-research), which exports one bundle
-per monthly refit. A bundle is a directory holding the weights of each seed, the standardisers, the
+**This package computes the demand forecast of Primary substation neural net v1 for the 16
+Primaries, from an exported bundle and production's own `nwp` and `cleaned_power_time_series`
+tables.** Primary substation neural net v1 is step 5 of the eight steps in which research experiment
+677 built the demand-forecasting neural network up one component at a time. The neural net is
+trained in the research repository,
+[nged-ml-research](https://github.com/openclimatefix/nged-ml-research), which exports one bundle per
+monthly refit. A bundle is a directory holding the weights of each seed, the standardisers, the
 column order, every constant of the recipe, and golden fixtures. The bundle's own `README.md`
 describes its layout. The package imports nothing from the research repository: the forward pass is
 a line-by-line port of the functional reference that each bundle ships as `reference_check.py`.

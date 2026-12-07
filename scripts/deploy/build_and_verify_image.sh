@@ -49,7 +49,7 @@ set -euo pipefail
 
 if [[ $# -ne 1 || ! -d "$1" ]]; then
   echo "usage: $0 <bundle-dir>" >&2
-  echo "       <bundle-dir> is the Primary substation neural net v1 bundle directory that holds manifest.json." >&2
+  echo "       <bundle-dir> is the neural net's bundle directory, holding manifest.json." >&2
   exit 2
 fi
 BUNDLE_DIR="$(cd "$1" && pwd)"

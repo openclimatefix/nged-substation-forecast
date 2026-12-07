@@ -87,11 +87,11 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
         strict_radiation_schedule=False,
     )
     # `PUBLICATION_DELAY` makes nothing wait for a run: the asset passes the freshest usable run on
-    # disk. Run init + 9 hours is the native origin, 09:00 UTC, at which research trained the neural
-    # net to treat the 00Z run as available. Lead times, lag ages and the half-hour index all count
-    # from that origin, so counting from the run's real arrival time would shift every input away
-    # from what the neural net saw in training. The filter drops only the run's rows before 09:00,
-    # which are already in the past at the 12:00 UTC forecast.
+    # disk. Run init + 9 hours is the native origin O, 09:00 UTC, at which research trained the
+    # neural net to treat the 00Z run as available. Lead times, lag ages, and the half-hour indices
+    # the lags pick all count from O, so counting from the run's real arrival time would shift
+    # every input away from what the neural net saw in training. The filter keeps valid times in
+    # (O, O + 351 hours], the window research summarised.
     origin = pl.col("nwp_init_time") + PUBLICATION_DELAY
     u, v = (pl.col(component) for component in WIND_COMPONENTS)
     return (

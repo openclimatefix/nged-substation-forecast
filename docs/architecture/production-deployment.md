@@ -157,11 +157,11 @@ operator-facing health state has one home rather than two.
 **`live_primary_substation_forecasts` is the one production asset that writes a forecast.** The
 other four production assets, `power_time_series_and_metadata`, `clean_nged_power_data`,
 `h3_grid_weights`, and `ecmwf_ens`, ingest or prepare the forecast's inputs. Once a day
-`live_primary_substation_forecasts` forecasts the demand of 16 Primary substations for 14 days
-with the Primary substation neural net v1, and writes 13 quantiles per half-hour to the `power_forecasts`
-delivery table under `fold_id="live"`. Primary substation neural net v1 is the demand-forecasting neural
-network that research experiment 677 built up one component at a time.
-The asset's schedule, `live_primary_substation_forecasts_schedule`, fires at 12:00 UTC.
+`live_primary_substation_forecasts` forecasts the demand of 16 Primary substations for 14 days with
+the Primary substation neural net v1, and writes 13 quantiles per half-hour to the `power_forecasts`
+delivery table under `fold_id="live"`. Primary substation neural net v1 is step 5 of the eight steps
+in which research experiment 677 built the demand-forecasting neural network up one component at a
+time. The asset's schedule, `live_primary_substation_forecasts_schedule`, fires at 12:00 UTC.
 
 **The asset runs once a day because its weather input changes once a day.** The service ingests one
 ECMWF ensemble (ENS) run per day, the 00Z run. The neural network was trained to forecast from the
@@ -429,8 +429,8 @@ never a failure.
 MLflow.** Production runs are ephemeral Fargate tasks, dispatched by the always-on Dagster control
 plane described [above](#run-the-dagster-control-plane-continuously-on-one-small-vm). An ephemeral
 container has no persistent disk and no tracking server to reach. The live service runs one trained
-model, the Primary substation neural net v1 behind `live_primary_substation_forecasts`. The neural net
-therefore reaches the container inside the image, as a plain bundle directory that
+model, the Primary substation neural net v1 behind `live_primary_substation_forecasts`. The neural
+net therefore reaches the container inside the image, as a plain bundle directory that
 `substation_demand_forecaster.bundle.load_bundle` reads. The research repository exports the bundle,
 and the image build copies the bundle from a directory on disk and never contacts MLflow. (The
 rejected alternative — fetching the model from MLflow at container startup — is covered in

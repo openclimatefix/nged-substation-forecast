@@ -226,6 +226,18 @@ def test_ens_summary_has_no_null_input_over_the_full_ens_lead_schedule(bundle: B
     assert summary["valid_time"].max() == init + PUBLICATION_DELAY + SUMMARY_HORIZON
     nulls = {column: summary[column].null_count() for column in SUMMARY_COLUMNS}
     assert not any(nulls.values()), nulls
+    non_finite = {column: (~summary[column].is_finite()).sum() for column in SUMMARY_COLUMNS}
+    assert not any(non_finite.values()), non_finite
+
+
+def test_a_bundle_with_old_key_names_is_refused_with_a_value_error(tmp_path: Path) -> None:
+    root = write_bundle(tmp_path / "bundle")
+    config_path = root / "config.json"
+    config = json.loads(config_path.read_text())
+    config["shared"]["grid_start_utc"] = config["shared"].pop("half_hour_index_start_utc")
+    config_path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="half_hour_index_start_utc"):
+        load_bundle(root)
 
 
 def test_ens_summary_takes_wind_speed_per_member_before_averaging(bundle: Bundle) -> None:
