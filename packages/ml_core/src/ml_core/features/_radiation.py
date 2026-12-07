@@ -105,6 +105,10 @@ def _check_solar_coordinates(frame: pl.DataFrame) -> pl.DataFrame:
     return frame
 
 
+# Production computes the sun's position twice: here, with a NOAA approximation, and in
+# `substation_demand_forecaster.features._solar_position`, with pvlib's SPA. Issue #1744
+# (https://github.com/openclimatefix/nged-substation-forecast/issues/1744), under the v1.1 epic,
+# tracks refactoring the two into one shared sun-position function.
 def _half_hour_clear_sky(*, targets: pl.LazyFrame, coordinates: pl.LazyFrame) -> pl.LazyFrame:
     """Evaluate Haurwitz means using two 15-minute midpoint samples per target.
 
