@@ -50,8 +50,8 @@ dtypes. The result usually only surfaces later as a confusing `validate()` dtype
 
 The trap fires only when the Patito model is still attached, and which operations detach it is not
 guessable. Which operations detach it differs between eager and lazy frames. Measured on patito
-0.8.6 with Polars 2.0.0 and 2.1.0 (Polars 1.44.2 gives the same results except for
-`gather_every`):
+0.8.6 with Polars 2.0.0 and 2.1.0 (not re-measured on 2.2.0; Polars 1.44.2 gives the same results
+except for `gather_every`):
 
 - **An eager `pt.DataFrame` keeps the Patito model through some operations and drops it through
   others, and the method name does not tell you which.** A method that Polars implements directly
@@ -169,15 +169,16 @@ There is no `pt.DataFrame.from_existing`; re-wrap an eager frame with
 but `ty` types its result as a plain `pl.DataFrame` and rejects the `.set_model` call.)
 
 The runtime and `patito/polars.py` claims in this section and the lists under `.cast` above are
-measured against **patito 0.8.6 / polars 2.0.0 and 2.1.0**; `pyproject.toml` pins `polars>=1.0.0`
-and does not pin `patito` at all, so re-check them after an upgrade to either. The `ty` claim needs
-no such caveat: it follows from Polars' own annotations, so no checker version changes it.
+measured against **patito 0.8.6 / polars 2.0.0 and 2.1.0** (the Delta sections below were
+re-measured on Polars 2.2.0); `pyproject.toml` pins `polars>=1.0.0` and does not pin `patito` at
+all, so re-check them after an upgrade to either. The `ty` claim needs no such caveat: it follows
+from Polars' own annotations, so no checker version changes it.
 
 ## Delta Lake dictionary-encoded columns: declare Delta filter/partition columns as `String`
 
 Cast a dictionary-encoded (`Categorical`, `Enum`) column to `String` before writing it to Delta.
 Measured with deltalake 1.6.6 on Polars 2.0.0, 1.44.2, and 1.43.2 alike, and with deltalake 1.7.0 on
-Polars 2.1.0, `pl.DataFrame.write_delta` panics on such a column (`cannot downcast Utf8View
+Polars 2.1.0 and 2.2.0, `pl.DataFrame.write_delta` panics on such a column (`cannot downcast Utf8View
 dictionary value to byte array`). `write_deltalake(df.to_arrow())` succeeds, but on an `Enum` column
 it leaves the Delta log recording `Utf8` while the parquet file holds a dictionary-typed column, and
 a later `pl.read_delta` raises `SchemaError: data type mismatch`.
@@ -191,7 +192,7 @@ columns to `String` first for exactly this reason. Two consequences:
    groups, so it reads the *whole* table even when the filter names one partition). Declaring the
    column `String` matches what is on disk, so the scan is typed by `set_model` with no cast, the
    filter pushes straight down, and there is no dtype tension at the write boundary either.
-   Polars does not see through the cast. Measured on Polars 2.1.0, 2.0.0, and 1.44.2 on a table
+   Polars does not see through the cast. Measured on Polars 2.2.0, 2.1.0, 2.0.0, and 1.44.2 on a table
    partitioned by one column, a filter placed after `.cast(pl.Enum(...))` leaves a separate
    `FILTER` above a scan of every partition, whether the filter compares with a string, an `Enum`
    literal, or `is_in`. Filtering on the `String` column *before* the cast prunes to the one
@@ -259,8 +260,9 @@ readers. Older Polars releases wrapped a `pl.len()` or a `group_by(...).agg(pl.l
 `pl.scan_delta` modulo 2³² without an error. On the 16.2-billion-row workstation `nwp` table,
 Polars 2.1.0 instead raised "Polars' maximum length reached" for `pl.len()` and for
 `group_by(...).agg(pl.len())`, and `pl.scan_delta(..., use_pyarrow=True).select(pl.len())`
-returned 0. Those two observations come from one workstation table and are not reproduced
-elsewhere in the repository. Rely on neither outcome.
+returned 0. Those observations come from one workstation table. On Polars 2.2.0, `pl.len()` over a
+4.4-billion-row `scan_parquet` (one file listed 4,200 times) raised the same error. Neither result is
+reproduced elsewhere in the repository. Rely on neither outcome.
 
 Count from the Delta log instead, with `DeltaTable(path).count()` or by summing `num_records` over
 `get_add_actions(flatten=True)`. Both read metadata only and are exact. To count a whole table

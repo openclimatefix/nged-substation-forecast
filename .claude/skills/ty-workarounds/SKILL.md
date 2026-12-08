@@ -21,7 +21,7 @@ fails the same way, with `R@__call__` in place of `T@__call__`. The code is corr
 
 **How to apply:** put `# ty: ignore[missing-attribute]` on the `.encode(` line of each chart chain,
 and on the line of the call that follows a `configure_*()` call (in the chain above, the
-`.configure_view(...)` line). ty 0.0.108 names this rule `missing-attribute`. An ignore comment that
+`.configure_view(...)` line). ty 1.3.0 names this rule `missing-attribute`. An ignore comment that
 uses the former name, `unresolved-attribute`, draws a `renamed-rule-in-ignore-comment` warning.
 Restructuring does not help: annotating an intermediate variable as `alt.Chart` instead raises
 `invalid-assignment`, and calling `.encode()` before `.mark_*()` just moves the unsolved type

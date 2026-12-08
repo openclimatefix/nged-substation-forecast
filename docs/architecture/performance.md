@@ -184,7 +184,8 @@ RAM is not the only bound a Polars query must respect. Default Polars builds use
 billion rows**. Crossing the cap can go unreported: in the investigation below, row counts wrapped
 modulo 2³² without an error. On the 16.2-billion-row workstation NWP table, Polars 2.1.0 instead
 raised "Polars' maximum length reached" for `pl.len()` and `group_by(...).agg(pl.len())`, and the
-pyarrow reader returned 0. Code must rely on neither outcome. In the investigation,
+pyarrow reader returned 0. Polars 2.2.0 still raises it for `pl.len()` over a 4.4-billion-row
+scan. Code must rely on neither outcome. In the investigation,
 `pl.scan_delta` over the ~5.9-billion-row NWP dev table reported 1,652,180,189 rows via
 `.select(pl.len())` (= 5,947,147,485 mod 2³², exactly), and `group_by(...).agg(pl.len())` wraps
 identically for any single group past the cap, streaming engine included. This was investigated and
