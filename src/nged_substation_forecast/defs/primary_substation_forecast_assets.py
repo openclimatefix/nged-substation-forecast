@@ -749,6 +749,14 @@ def _report_weather_degradation(
 
     Each report is guarded, so a failing report is logged and never stops the forecast.
 
+    Args:
+        context: The asset's execution context, used for logging and the Sentry tags.
+        settings: The settings naming the tables and thresholds the reports read.
+        bundle: The bundle's Primaries and their H3 cells.
+        native: `_read_native_nwp`'s rows.
+        nwp_init_time: The day's 00Z run.
+        weather_init_time: The run that supplies the weather, or `None` when no run does.
+
     Returns:
         The missing history runs, and each incomplete history run with its faults.
     """
@@ -816,6 +824,14 @@ def _report_input_gaps(
     nwp_init_time: datetime,
 ) -> tuple[list[int], int]:
     """Send the reports that need the built inputs, and return what the metadata needs.
+
+    Args:
+        context: The asset's execution context, used for logging and the Sentry tags.
+        settings: The settings naming the tables and thresholds the reports read.
+        bundle: The bundle's Primaries and their H3 cells.
+        matrix: The built input matrix.
+        expected_rows: The expected-weather rows, with the run that covers each.
+        nwp_init_time: The day's 00Z run.
 
     Returns:
         The `time_series_id` of each Primary without readings, and the number of
