@@ -511,7 +511,16 @@ exports one bundle per monthly refit. The image tag names both the code and the 
 still gets a new tag. The previous image therefore stays in the Elastic Container Registry (ECR)
 under its own tag, ready for a rollback.
 
-1. **Run the golden tests against the new bundle.** The tests compare every stage of the forecast
+**Every refit raises `model_release` by one.** The forecast rows carry `model_release` as
+`power_fcst_model_version`, and that column is the only field in `power_forecasts` that tells one
+bundle's rows from another's. The research repository sets `model_release` in the bundle's
+`manifest.json` when it exports the bundle, so check the number before installing the bundle.
+
+1. **Check the bundle's `model_release`.** The number in the new bundle's `manifest.json` must be
+   one higher than the last row of the [released bundles](#released-bundles) table. Ask for a
+   re-export if the number is not one higher.
+
+2. **Run the golden tests against the new bundle.** The tests compare every stage of the forecast
    with the fixtures the bundle ships. The tests read the `nwp` and `cleaned_power_time_series`
    tables under `DATA_PATH_INTERNAL`, so point `DATA_PATH_INTERNAL` at a data folder that holds the
    fixtures' dates:
@@ -526,7 +535,7 @@ under its own tag, ready for a rollback.
     `primary_substation_bundle` under the local artifacts folder, and skip when that directory
     holds no fixtures. A test run that reports only skips has therefore tested nothing.
 
-2. **Build, verify, push, and deploy the image** with the bundle directory as the scripts' one
+3. **Build, verify, push, and deploy the image** with the bundle directory as the scripts' one
    argument, following [Redeploying new code](aws.md#redeploying-new-code). The build copies the
    bundle into the image, leaving out the fixtures and the PyTorch checkpoints. The build then
    checks every file's SHA-256 hash against the manifest, checks the image's `holidays`, `pvlib`,
@@ -534,11 +543,29 @@ under its own tag, ready for a rollback.
    asset does. A bundle with an unknown format version, a recipe the code does not implement, or
    CAMS columns the service cannot compute fails this check, before the image is pushed.
 
-3. **Check the next day's run metadata.** `model_release`, `research_commit`, and `refit_month`
+4. **Check the next day's run metadata.** `model_release`, `research_commit`, and `refit_month`
    should name the new bundle.
+
+5. **Add a row for the new bundle to the [released bundles](#released-bundles) table**, in a pull
+   request merged before the next refit, so that step 1 of that refit reads the current table.
 
 Read [Backfilling a missed partition](#backfilling-a-missed-partition) before re-running any past
 partition with the new image.
+
+### Released bundles
+
+**This table maps each `model_release` of the Primary substation neural net v1 to the refit that
+produced the bundle.** The forecast rows carry the release number as `power_fcst_model_version`.
+The refit time is the `refit_time_utc` field of the bundle's `manifest.json`. The bundle trained on
+readings up to the manifest's `training_cutoff_utc`, which is 3.5 hours before the refit time. The
+asset refuses a partition whose 12:00 UTC origin is before the refit time. The experiment numbers
+are those of the [nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository.
+The research commit is the first 8 characters of the manifest's `research_git.commit` field.
+
+| `model_release` | Refit month | Refit time (UTC) | Research experiment | Research commit |
+|---|---|---|---|---|
+| 0 | 2026-10 | 2026-10-01 00:00 | 705, re-exported by 727 and 741 | `246984d2` |
+| 1 | 2026-12 | 2026-12-08 00:00 | 774, re-exported by 727 and 741 | `c50e2705` |
 
 ## Inspecting forecasts
 
@@ -591,7 +618,7 @@ A storage fault in a backfill more than 36 hours old fails the run at once.
 
 **A backfill of a day before the deployed bundle's refit time needs an earlier bundle.** The asset
 compares the partition's 12:00 UTC origin with the `refit_time_utc` field of the bundle's
-`manifest.json`, which holds 00:00 UTC on the first day of the refit month. The refit trained on
+`manifest.json`, which the [released bundles](#released-bundles) table lists. The refit trained on
 rows whose origin is at or before that time, so a forecast from an earlier origin would have seen
 the readings the forecast covers. The asset fails a partition whose origin is before the refit time
 with a Dagster `Failure` that names the partition, the refit time, and the refit month, before the
@@ -604,9 +631,8 @@ day.** A backfill, like any re-run, uses the bundle in the image deployed at the
 backfill, and the asset does not check which bundle wrote a day's rows. A backfill of the first days
 of the refit month, for example, replaces the forecast that the previous month's bundle served live
 on those days. The new rows carry the deployed bundle's `model_release` as
-`power_fcst_model_version`. A monthly refit need not change `model_release`, so read `refit_month`
-in the run's metadata to see which bundle wrote a day's rows. Re-materialise a day only when you
-mean to replace its forecast.
+`power_fcst_model_version`, and the [released bundles](#released-bundles) table maps that number
+to the bundle's refit. Re-materialise a day only when you mean to replace its forecast.
 
 **A backfilled forecast sees the same weather as the live forecast unless a missing ENS run has
 landed since, and its lags can differ.** A
