@@ -73,7 +73,7 @@ _ECMWF_ENS_VARS_TO_DOWNLOAD: Final[tuple[str, ...]] = (
     "total_cloud_cover_atmosphere",
 )
 
-_ECMWF_ENS_VARS_WITH_EMPTY_WINDOWS: Final[frozenset[str]] = (
+_ECMWF_ENS_VARS_WITH_EMPTY_WINDOWS: Final[frozenset[str]] = frozenset(
     frozenset(_ECMWF_ENS_VARS_TO_DOWNLOAD) & NWP_VARIABLE_EMPTY_WINDOWS.keys()
 )
 """The downloaded variables that upstream NaN-fills for part of the archive."""
