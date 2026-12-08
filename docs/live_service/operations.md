@@ -518,7 +518,7 @@ bundle's rows from another's. The research repository sets `model_release` in th
 
 1. **Check the bundle's `model_release`.** The number in the new bundle's `manifest.json` must be
    one higher than the last row of the [released bundles](#released-bundles) table. Ask for a
-   re-export if it is not.
+   re-export if the number is not one higher.
 
 2. **Run the golden tests against the new bundle.** The tests compare every stage of the forecast
    with the fixtures the bundle ships. The tests read the `nwp` and `cleaned_power_time_series`
@@ -546,7 +546,8 @@ bundle's rows from another's. The research repository sets `model_release` in th
 4. **Check the next day's run metadata.** `model_release`, `research_commit`, and `refit_month`
    should name the new bundle.
 
-5. **Add a row for the new bundle to the [released bundles](#released-bundles) table.**
+5. **Add a row for the new bundle to the [released bundles](#released-bundles) table**, in a pull
+   request merged before the next refit, so that step 1 of that refit reads the current table.
 
 Read [Backfilling a missed partition](#backfilling-a-missed-partition) before re-running any past
 partition with the new image.
@@ -555,15 +556,16 @@ partition with the new image.
 
 **This table maps each `model_release` of the Primary substation neural net v1 to the refit that
 produced the bundle.** The forecast rows carry the release number as `power_fcst_model_version`.
-The refit time is the `refit_time_utc` field of the bundle's `manifest.json`: the bundle trained on
-readings up to 3.5 hours before the refit time, and the asset refuses a partition whose 12:00 UTC
-origin is before the refit time. The research commit is the `research_git.commit` field of the
-manifest.
+The refit time is the `refit_time_utc` field of the bundle's `manifest.json`. The bundle trained on
+readings up to the manifest's `training_cutoff_utc`, which is 3.5 hours before the refit time. The
+asset refuses a partition whose 12:00 UTC origin is before the refit time. The experiment numbers
+are those of the [nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository.
+The research commit is the first 8 characters of the manifest's `research_git.commit` field.
 
 | `model_release` | Refit month | Refit time (UTC) | Research experiment | Research commit |
 |---|---|---|---|---|
 | 0 | 2026-10 | 2026-10-01 00:00 | 705, re-exported by 727 and 741 | `246984d2` |
-| 1 | 2026-12 | 2026-12-08 00:00 | 774 | `c50e2705` |
+| 1 | 2026-12 | 2026-12-08 00:00 | 774, re-exported by 727 and 741 | `c50e2705` |
 
 ## Inspecting forecasts
 
