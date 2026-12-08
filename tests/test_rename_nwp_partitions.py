@@ -84,9 +84,9 @@ def mixed_table(tmp_path: Path) -> Path:
     return table
 
 
-def test_a_mixed_table_cannot_be_scanned_until_the_script_has_run(mixed_table: Path) -> None:
-    with pytest.raises(pl.exceptions.ComputeError, match="could not parse"):
-        Nwp.scan_delta(mixed_table).collect()
+def test_a_mixed_table_scans_before_and_after_the_script_has_run(mixed_table: Path) -> None:
+    # Polars 2.2 reads Delta partition values from the log, so a mixed table no longer fails.
+    assert Nwp.scan_delta(mixed_table).collect().height == 12
     before = pl.scan_delta(mixed_table, use_pyarrow=True).collect().sort(*_KEY)
 
     assert rename_nwp_partitions.rename_partitions(mixed_table, dry_run=False) == 2
