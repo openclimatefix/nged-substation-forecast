@@ -71,7 +71,7 @@ def _hook_context_with(exception: BaseException | None) -> Any:
     return SimpleNamespace(op_exception=exception)
 
 
-def _build_one_event(send: Callable[[], None]) -> Event:
+def _build_one_event(send: Callable[[], None], environment: str | None = None) -> Event:
     """Run ``send`` against a real client and return the single event it built.
 
     The assertion this enables is on the *built event*, not on the arguments to
@@ -95,6 +95,7 @@ def _build_one_event(send: Callable[[], None]) -> Event:
         scope.set_client(
             sentry_sdk.Client(
                 dsn=_DSN,
+                environment=environment,
                 before_send=collect,
                 default_integrations=False,
                 auto_enabling_integrations=False,
@@ -201,6 +202,91 @@ def test_init_sentry_survives_a_malformed_dsn(caplog: pytest.LogCaptureFixture) 
     assert any(
         "Sentry SDK" in r.message and r.levelno == logging.ERROR and r.exc_info is not None
         for r in caplog.records
+    )
+
+
+def test_send_checkin_is_a_noop_when_the_flag_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``sentry_monitor_forecasts`` False (the default) ⇒ no check-in is sent."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
+    _sentry.send_primary_substation_forecast_checkin(_settings(sentry_monitor_forecasts=False))
+    assert calls == []
+
+
+def test_send_checkin_sends_ok_when_the_flag_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Flag on ⇒ a single ``OK`` check-in to the production monitor, carrying the config."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
+    flushes: list[float] = []
+    monkeypatch.setattr(_sentry.sentry_sdk, "flush", lambda **kw: flushes.append(kw["timeout"]))
+    _sentry.send_primary_substation_forecast_checkin(_settings(sentry_monitor_forecasts=True))
+    assert flushes == [5]
+    assert calls == [
+        {
+            "monitor_slug": _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG,
+            "status": "ok",
+            "monitor_config": _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG,
+        }
+    ]
+
+
+def test_send_checkin_uses_the_given_slug(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A throwaway slug (laptop testing) is honoured instead of the production monitor."""
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
+    _sentry.send_primary_substation_forecast_checkin(
+        _settings(sentry_monitor_forecasts=True), monitor_slug="test-slug"
+    )
+    assert calls[0]["monitor_slug"] == "test-slug"
+
+
+def test_send_checkin_logs_and_swallows_a_send_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The check-in runs after the Delta write has committed, so it must never fail the run.
+
+    No input reliably makes the real ``capture_checkin`` fail offline, so the sender is
+    monkeypatched to raise.
+    """
+
+    def boom(*_: Any, **__: Any) -> None:
+        raise RuntimeError("sentry down")
+
+    monkeypatch.setattr(_sentry, "capture_checkin", boom)
+    with caplog.at_level(logging.ERROR, logger="nged_substation_forecast._sentry"):
+        _sentry.send_primary_substation_forecast_checkin(_settings(sentry_monitor_forecasts=True))
+    # One record must carry all three: a message naming what failed, ERROR level, and the
+    # traceback. Asserting them separately would pass on three different records.
+    assert any(
+        "check-in" in r.message and r.levelno == logging.ERROR and r.exc_info is not None
+        for r in caplog.records
+    )
+
+
+def test_monitor_config_is_utc_with_a_five_hour_margin() -> None:
+    """The alarm fires at 17:00 UTC: the 12:00 UTC schedule plus a 300-minute margin."""
+    config = _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG
+    assert config["timezone"] == "UTC"
+    assert config["checkin_margin"] == 300
+
+
+def test_the_alarm_clears_the_forecasts_last_retry_by_an_hour() -> None:
+    from nged_substation_forecast.defs.primary_substation_forecast_assets import (
+        MAX_RETRIES,
+        RETRY_DELAY_SECONDS,
+    )
+
+    margin_seconds = _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG["checkin_margin"] * 60
+    assert margin_seconds >= MAX_RETRIES * RETRY_DELAY_SECONDS + 3600
+
+
+def test_monitor_config_schedule_matches_the_schedule() -> None:
+    """Drift guard: the monitor's crontab is a hand-kept copy of the asset's schedule."""
+    from nged_substation_forecast.defs.schedules import live_primary_substation_forecasts_schedule
+
+    assert (
+        _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG["schedule"]["value"]
+        == live_primary_substation_forecasts_schedule.cron_schedule
     )
 
 
@@ -339,13 +425,21 @@ def test_degradation_reporters_capture_the_exception_and_tag_the_name(
 def test_report_asset_retry_sends_a_warning_that_does_not_share_an_issue_with_a_failed_run() -> (
     None
 ):
-    """The early warning for a retrying asset is a warning-level event with its own tag."""
+    """The early warning for a retrying asset is a warning-level event with its own tag.
+
+    The fingerprint holds no part of the message, which names the day's run, so every day an asset
+    retries for the same reason adds to one Sentry issue per asset, exception type, and
+    environment.
+    """
     event = _build_one_event(
-        lambda: _sentry.report_asset_retry(asset_name="ecmwf_ens", exc=ValueError("boom"))
+        lambda: _sentry.report_asset_retry(
+            asset_name="ecmwf_ens", exc=ValueError("The 2026-04-17 run is not ready.")
+        ),
+        environment="jacks-laptop",
     )
     assert event["tags"] == {"retrying_asset": "ecmwf_ens"}
     assert event["level"] == "warning"
-    assert event["fingerprint"] == ["{{ default }}", "retrying_asset"]
+    assert event["fingerprint"] == ["retrying_asset", "ecmwf_ens", "ValueError", "jacks-laptop"]
     assert event["exception"]["values"][0]["type"] == "ValueError"
     _assert_no_tags_leaked()
 
@@ -425,6 +519,7 @@ def test_failure_hook_is_attached_to_the_scheduled_jobs() -> None:
     scheduled_jobs = (
         schedules.power_time_series_and_metadata_job,
         schedules.ecmwf_ens_job,
+        schedules.live_primary_substation_forecasts_job,
     )
     for job in scheduled_jobs:
         hooks = job.hooks

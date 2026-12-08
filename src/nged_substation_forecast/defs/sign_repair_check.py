@@ -68,7 +68,7 @@ If ``report_check_warning`` is deleted too, also remove or recount every place t
 - ``docs/architecture/production-deployment.md``, under "Send telemetry to Sentry": the "Stored
   data is wrong" table row, the ``report_check_warning`` half of the sentence on which warning
   events carry an exception, the "six senders" sentence and its ``report_check_warning`` clause,
-  and "Three independent Sentry mechanisms" (back to two);
+  and "Four independent Sentry mechanisms" (back to three);
 - ``docs/live_service/sentry.md``: the sign-repair warnings in the opening sentence, the
   ``asset_check:*`` warning in the alert-rule step, and the ``warning``-level half of the
   ``asset_check:*`` gloss in the routing step;

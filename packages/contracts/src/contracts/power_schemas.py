@@ -571,7 +571,8 @@ class PowerForecast(pt.Model):
         allow_missing=True,
         description=(
             "The datetime that the underlying weather forecast was initialised. "
-            "Null for models that do not use NWP (e.g. persistence baselines)."
+            "Null for models that do not use NWP (e.g. persistence baselines), "
+            "or for a forecast made with no usable NWP run."
         ),
     )
 

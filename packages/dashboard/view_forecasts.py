@@ -449,7 +449,8 @@ def _(forecasts, init_time, metadata_df, series_picker, settings):
         mo.callout(
             mo.md(
                 "This forecast records no `nwp_init_time` (e.g. a model that uses no weather "
-                "data), so there is no NWP ensemble to plot."
+                "data, or a forecast made from average weather because no usable NWP run "
+                "existed), so there is no NWP ensemble to plot."
             ),
             kind="info",
         ),

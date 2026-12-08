@@ -2,7 +2,8 @@
 
 How the live service is orchestrated, and why. The live service ingests the power telemetry of
 National Grid Electricity Distribution (NGED) and the ensemble numerical weather prediction (NWP)
-from the European Centre for Medium-Range Weather Forecasts (ECMWF), and checks both. For the
+from the European Centre for Medium-Range Weather Forecasts (ECMWF), checks both, and forecasts the
+demand of 16 Primary substations once a day. For the
 step-by-step recipe — build the image, verify it, push it, and stand up the AWS deployment around it
 — see [Setting up the live service on AWS](../live_service/aws.md).
 
@@ -10,8 +11,9 @@ step-by-step recipe — build the image, verify it, push it, and stand up the AW
 
 The Dagster control plane — daemon + webserver + code-location server — runs continuously on one
 small VM, managed via Docker Compose. The VM runs neither MLflow nor Marimo. Its schedules are
-responsible for the entire recurring pipeline: pulling fresh telemetry from NGED's bucket (hourly)
-and downloading the ECMWF ensemble NWP from Dynamical.org (daily). The box does none of that
+responsible for the entire recurring pipeline: pulling fresh telemetry from NGED's bucket (hourly),
+downloading the ECMWF ensemble NWP from Dynamical.org (daily), and forecasting the 16 Primary
+substations (daily). The box does none of that
 pipeline compute of its own, though: it dispatches every run — those schedules and UI-launched
 backtests alike — to an ephemeral Fargate task via `EcsRunLauncher`. Even the light data-ingest
 runs go to Fargate; the reasoning is in [Running the data-ingest runs on the control-plane
@@ -38,13 +40,14 @@ The design accepts two trade-offs:
 - **Single point of failure.** The daemon on one VM has no managed scheduler watching it. A quiet
   box failure could silently miss ingest runs. The blast radius is small, because the project's
   [uptime requirements are lenient by
-  design](../background/requirements.md#uptime-lenient-by-design). Nothing outside the box
-  currently watches the daemon, so a dead daemon raises no alert: Sentry receives events only from a
-  process that is still running.
+  design](../background/requirements.md#uptime-lenient-by-design). The one watch from outside the
+  box is the Sentry cron monitor on the daily forecast (see [Send telemetry to
+  Sentry](#send-telemetry-to-sentry)), so a dead daemon raises an alert at 17:00 UTC on the day it
+  misses the forecast, and not before.
 
 - **No run-level auto-retry after a hard crash.** We accept this trade-off. The next hourly power
-  pull back-fills the missed telemetry. A missed `ecmwf_ens` partition is re-materialised by hand
-  from the Dagster UI.
+  pull back-fills the missed telemetry. A missed `ecmwf_ens` or `live_primary_substation_forecasts`
+  partition is re-materialised by hand from the Dagster UI.
 
 "Always-on" is also less demanding than it sounds, because the box comes with **built-in maintenance
 windows**. The ingest runs are short and periodic, and the delivery design has NGED read published
@@ -149,6 +152,77 @@ the wrong interface for a list expected to change several times a month at V2 sc
 operator-editable from the UI is designed alongside the `asset_health_history` table, so that
 operator-facing health state has one home rather than two.
 
+## Forecast the Primary substations once a day, after the NWP download
+
+**`live_primary_substation_forecasts` is the one production asset that writes a forecast.** The
+other four production assets, `power_time_series_and_metadata`, `clean_nged_power_data`,
+`h3_grid_weights`, and `ecmwf_ens`, ingest or prepare the forecast's inputs. Once a day
+`live_primary_substation_forecasts` forecasts the demand of 16 Primary substations for 14 days with
+the Primary substation neural net v1, and writes 13 quantiles per half-hour to the `power_forecasts`
+delivery table under `fold_id="live"`. Primary substation neural net v1 is step 5 of the eight steps
+in which research experiment 677 built the demand-forecasting neural network up one component at a
+time. The asset's schedule, `live_primary_substation_forecasts_schedule`, fires at 12:00 UTC.
+
+**The asset runs once a day because its weather input changes once a day.** The service ingests one
+ECMWF ensemble (ENS) run per day, the 00Z run. The neural network was trained to forecast from the
+00Z run as if the run became available at 09:00 UTC. The asset always forecasts from that same 09:00
+UTC origin and relabels the rows to the 12:00 UTC origin of the delivery contract. The lags the
+neural network reads are a day and a week old. A second run later the same day would therefore read
+the same ENS run, the same origin, and nearly the same telemetry, and would write nearly the same
+forecast.
+
+**The 12:00 UTC slot follows the NWP download without waiting on the download's run status.**
+`ecmwf_ens_schedule` fires at 10:30 UTC and has normally written the 00Z run by 12:00 UTC. The two
+schedules are coupled only through the `nwp` table on disk, as [design principle
+14](../design-philosophy/design-principles.md#14-production-jobs-are-coupled-through-data-at-rest-never-through-run-status)
+requires.
+
+**When the day's run is missing, the asset forecasts at once from the freshest usable older run, or
+from average weather.** The asset never waits for the day's run. When the day's run is not on disk,
+or has no rows after its 09:00 UTC native origin in the Primaries' H3 cells, the asset forecasts
+from the freshest usable run of the 14 days before. The asset places that run's values by valid time
+and reports `day_run_missing`, naming the run and its age in missed runs. The input rows after that
+run's last lead take the training mean. With no usable run, the forecast is made from average
+weather and the rows carry a null `nwp_init_time`. The neural network was never trained on a stale
+run, so a forecast from a stale run is expected to be less accurate than a forecast from the day's
+run; nothing has yet measured by how much. Only the ensemble spread of the stale run's longer leads
+widens the forecast's bands.
+
+**A sensor reruns today's forecast when the day's run lands late.**
+`rerun_live_primary_substation_forecasts_on_the_day_run` reads Dagster's own event log every 10
+minutes. When today's forecast was written without the day's run and `ecmwf_ens` has
+materialised today's partition, at any time (the sensor does not compare the two records' times),
+the sensor requests one rerun of today's partition. Reading
+whether `ecmwf_ens` succeeded is a read of run status, which design principle 14 forbids as a
+precondition. The sensor departs from the principle only to add a run: it never gates or delays
+the scheduled forecast, so a failed or missing `ecmwf_ens` run cannot suppress a forecast. What the
+departure gains is that the sensor reads no storage, so a storage fault cannot fail it.
+
+**The asset degrades rather than fails on input faults outside our control, and fails on our own
+faults.** A missing day's run still gives a forecast, from an older run or from average weather.
+A missing history run, an incomplete day's run, or a missing lag each still gives a forecast, from
+the values present. The asset raises on three faults, each a deployment fault or a
+bug of ours: a missing or unservable bundle, a partition whose origin is before the bundle's refit
+time, and an output that breaks the `PowerForecast` contract.
+
+**Each degradation reaches Sentry through `report_asset_degradation`, fingerprinted by the
+degradation's kind and the environment.** The event carries an exception that the asset synthesises,
+so the exception has no stack trace worth grouping on. The fingerprint is therefore what groups a
+fault that repeats every day into one Sentry issue. [Operating the live
+service](../live_service/operations.md#the-daily-primary-substation-forecast) lists the kinds and
+the operator's action for each.
+
+**The code-location server loads PyTorch, which takes about 225 MB of the box's 4 GiB.** Importing
+the Dagster definitions imports the forecaster, and the forecaster imports `torch` at module level.
+On a laptop, importing `torch` alone raises a process's peak resident memory to 225 MB, and
+importing the whole definitions module raises the peak to 520 MB. Only the code-location server
+imports the definitions on the box: the daemon and the webserver reach the code location over gRPC.
+The import stays at module level, so the image's `dagster definitions validate` smoke test at build
+time also proves that the image's `torch` loads.
+
+**The forecast itself runs on Fargate, well within the task's 16 GB.** The forecast of 2026-11-20
+took 6.3 s and peaked at 3.5 GB.
+
 ## Send telemetry to Sentry
 
 Sentry carries both "we broke" and "the weather feed is late", and they need different responses, so
@@ -160,6 +234,7 @@ the difference has to be legible in the event itself.
 | **Something degraded** | `warning` | a message and its context | nothing threw; an input is late, stale or thin, and the forecast carried on | `report_power_freshness` |
 | **Something will be retried** | `warning` | an exception | an asset failed in a way the asset retries, so the run has not failed yet | `report_asset_retry` |
 | **Stored data is wrong** | `warning` | an exception | a check read its inputs and found a fault in the stored data | `report_check_warning` |
+| **Today's forecast landed** | a cron check-in, not an event | the monitor's configuration | the day's forecast was written; Sentry raises a missed check-in when none arrives by 17:00 UTC | `send_primary_substation_forecast_checkin` |
 
 An error event always carries an exception. A warning event carries an exception only when the
 warning comes from `report_asset_retry`, which tags the event `retrying_asset`, or from
@@ -176,14 +251,14 @@ level. **Read the tag, never the level**, whenever the question is whether to te
 **Both kinds must be delivered.** A late NWP run is not our fault and does not stop the forecast,
 and we still have to hear about it, because only a human can ask Dynamical.org what happened;
 silence is reserved for a healthy service, not for a degraded service. That even-handedness is [rule
-4](../design-philosophy/inherent-stability.md#the-rules), and the two sides of the rule are unevenly
-built: three of the six senders cover the broke side, the degraded side has only
-`report_power_freshness`, and the remaining two warn of an asset about to retry
-(`report_asset_retry`) or of wrong stored data (`report_check_warning`). The thin degraded side is
-why most of the degradation our checks detect is invisible from
+4](../design-philosophy/inherent-stability.md#the-rules). The two sides of the rule are unevenly
+built: three of the six event senders cover the broke side, and the degraded side has only
+`report_power_freshness`. The remaining two warn of an asset about to retry (`report_asset_retry`)
+or of wrong stored data (`report_check_warning`). Most of the degradation our checks detect is
+therefore invisible from
 outside Dagster ([#501](https://github.com/openclimatefix/nged-substation-forecast/issues/501)).
 
-Three independent Sentry mechanisms live in `nged_substation_forecast._sentry`, all active in every
+Four independent Sentry mechanisms live in `nged_substation_forecast._sentry`, all active in every
 Dagster process (daemon, webserver, and each Fargate run worker) only when a `SENTRY_DSN` is
 configured — so laptops and CI stay silent by default.
 
@@ -196,9 +271,10 @@ configured — so laptops and CI stay silent by default.
   with no stack trace, and — left at its default `event_level=ERROR` — it would turn *every* `ERROR`
   log in the process into a Sentry event, including Dagster's own startup and ad-hoc-run logs.
   Breadcrumbs — the integration's default `level=INFO` — stay on, so log context still rides along
-  with the events the senders below do send. The hook is attached to the two *scheduled* asset
-  jobs, `power_time_series_and_metadata_job` and `ecmwf_ens_job`, so it covers the whole unattended
-  production workload. Because log capture is off, the hook does not report failures in a manual UI
+  with the events the senders below do send. The hook is attached to the three *scheduled* asset
+  jobs, `power_time_series_and_metadata_job`, `ecmwf_ens_job`, and
+  `live_primary_substation_forecasts_job`, so it covers the whole unattended production workload.
+  Because log capture is off, the hook does not report failures in a manual UI
   materialisation, a backfill, or a `register_experiment_job` run, which the operator watches at
   the Dagster UI. The senders called from inside an asset, such as `report_asset_retry`, still fire
   in those runs.
@@ -207,24 +283,29 @@ configured — so laptops and CI stay silent by default.
     of failing the run — which, by design, is every one of them: the three standalone `@asset_check`s,
     and the three per-run checks computed inside the `ecmwf_ens` asset. `report_check_degradation`
     covers exactly that gap: each check's catch-all sends the same exception the hook would have
-    sent, tagged `asset_check` with the check's name, and `report_asset_degradation` does the same
-    tagged `degraded_asset` for an *asset* that degrades rather than failing — today, when
-    `power_time_series_and_metadata` cannot upsert the metadata table or write the downloaded-files
-    list, and when `clean_nged_power_data` cannot vacuum the cleaned table. Since log capture is
-    off, either handler's `ERROR` log alone would reach nobody. No job has a Sentry cron monitor
-    either.
+    sent, tagged `asset_check` with the check's name. `report_asset_degradation` does the same,
+    tagged `degraded_asset`, for an *asset* that degrades rather than failing. Today that happens
+    when `power_time_series_and_metadata` cannot upsert the metadata table or write the downloaded-files
+    list, when `clean_nged_power_data` cannot vacuum the cleaned table, and when
+    `live_primary_substation_forecasts` meets any of the seven degradation kinds that [Operating the
+    live service](../live_service/operations.md#the-daily-primary-substation-forecast) lists, from a
+    missing or incomplete ENS run to a stale bundle or a Primary with no recent readings. Since
+    log capture is off, either handler's `ERROR` log alone would reach nobody.
     Absent `report_check_degradation`, a check that cannot read its own inputs would show up only as
     a yellow tick in Dagster's Checks view, and nobody would be told.
 
     `report_asset_retry` is the early warning for an asset that is about to retry. `ecmwf_ens` sends
     the warning on the first failed attempt, tagged `retrying_asset`, so an ECMWF run that upstream
     never repairs does not stay silent until the last retry fails about 4 hours later.
+    `live_primary_substation_forecasts` sends the warning on the first attempt that retries a
+    passing storage fault.
 
     Those tags are what an alert rule routes on, and the failure hook is the one sender that would
     otherwise arrive with nothing to route on — so it tags `fault_category:run_failed`. That tag is
     a *positive* marker on the one class worth telling a human about, rather than a rule phrased as
     "error level, and neither degradation tag is set", which is correct today and misclassifies
-    silently the day another sender is added.
+    silently the day another event sender is added. The forecast check-in carries no tag and needs
+    none, because a check-in is not an event and no alert rule routes on it.
 
     **What deliberately never becomes an event.** A transient failure reading NGED's bucket is
     retried in-band by `power_time_series_and_metadata` — twice, seconds apart — because nothing is
@@ -265,6 +346,22 @@ configured — so laptops and CI stay silent by default.
   `report_power_freshness` never raises, so a Sentry hiccup affects no more than its own event. Were
   it to raise, the check's catch-all would swallow it and discard the whole freshness evaluation
   with it — every late series, in the very hour they went late.
+- **The forecast check-in.** `send_primary_substation_forecast_checkin` sends one `OK` check-in to
+  the Sentry cron monitor `live-primary-substation-forecasts` after
+  `live_primary_substation_forecasts` has written today's forecast. Sentry raises a missed check-in
+  when no check-in arrives by 17:00 UTC: the schedule's 12:00 UTC plus a 300-minute margin, which
+  clears the asset's last retry of a passing storage fault at about 16:00 UTC. A rerun of the day's
+  forecast by the rerun sensor sends a second `OK` check-in for the same day. Sentry raises an issue
+  only for a missed or failed check-in, so the second check-in raises nothing. The evaluation sits
+  in Sentry, outside the deployment, so the check-in catches what no sender inside the deployment
+  can report: a dead daemon, a stopped box, or a schedule that stopped firing. The check-in is a
+  success-only signal, so a failed run shows up twice, as a `run_failed` event and then as the
+  missed check-in. `send_primary_substation_forecast_checkin` returns at once unless
+  `Settings.sentry_monitor_forecasts` is true. Without a DSN the Sentry SDK is inactive, so the
+  check-in also sends nothing. `Settings.sentry_monitor_forecasts` is true only in production, for
+  the reason [below](#separating-laptop-telemetry-from-production). A backfill of a past day sends
+  no check-in, because the check-in says that the service is alive today. The check-in never raises,
+  because it runs after the forecast's Delta write has committed.
 
 - **Check warnings.** NGED's files carry every reading of series 28 stamped before 08:30 UTC on 25
   November 2026 with the wrong sign. The first reading NGED published with the correct sign has
@@ -295,7 +392,13 @@ Sentry's `environment` tag (from `Settings.sentry_environment`) keeps the two ap
 box sets `environment=production`. Each developer overrides the `local` default with `<name>-laptop`
 (e.g. `jacks-laptop`, `alexs-laptop`), so error events filter cleanly by origin. Scope every alert
 rule that pages a human to `environment:production`, so an intermittently-run laptop never pages.
-The [AWS runbook](../live_service/aws.md) lists the exact environment variables set on the box.
+
+**The cron monitor needs a second guard, because a monitor is identified by its slug, which is a
+constant in the code.** A laptop that sent check-ins would register the laptop's environment on the
+production monitor and then stop sending. Sentry would then report that environment's check-ins as
+missed. So only production sets `SENTRY_MONITOR_FORECASTS=true`, and a laptop test passes a
+throwaway slug. The [AWS runbook](../live_service/aws.md) lists the exact environment variables set
+on the box.
 
 ## Separate "is this run usable?" from "is it perfect?"
 
@@ -325,20 +428,21 @@ never a failure.
 **The deployment runs no MLflow tracking server, so nothing the live service runs loads a model from
 MLflow.** Production runs are ephemeral Fargate tasks, dispatched by the always-on Dagster control
 plane described [above](#run-the-dagster-control-plane-continuously-on-one-small-vm). An ephemeral
-container has no persistent disk and no tracking server to reach. The production image currently
-carries no trained forecasting model. A trained forecasting model added to the live service would
-reach the container inside the image, as a plain directory that the forecaster's own `load` reads.
-The image build never contacts MLflow. (The rejected alternative — fetching the model from MLflow at
-container startup — is covered in [Considered but rejected
-designs](#fetching-a-model-from-mlflow-at-container-startup).)
+container has no persistent disk and no tracking server to reach. The live service runs one trained
+model, the Primary substation neural net v1 behind `live_primary_substation_forecasts`. The neural
+net therefore reaches the container inside the image, as a plain bundle directory that
+`substation_demand_forecaster.bundle.load_bundle` reads. The research repository exports the bundle,
+and the image build copies the bundle from a directory on disk and never contacts MLflow. (The
+rejected alternative — fetching the model from MLflow at container startup — is covered in
+[Considered but rejected designs](#fetching-a-model-from-mlflow-at-container-startup).)
 
 This design also serves the operating model for after this Network Innovation Allowance (NIA)
 project (see [Requirements → Operating model &
 handover](../background/requirements.md#operating-model-handover)). The working assumption is that
 NGED runs the service on its own AWS account, operated day to day by NGED staff who did not develop
 the code, working from the runbooks. For that operator there is no tracking server on the hot path
-to break. A trained forecasting model inside the image would change only when a new image is
-deployed, and that stability is a feature, not a limitation.
+to break. The neural network inside the image changes only when a new image is deployed, so the
+served forecast is stable between deployments.
 
 The cross-validation pipeline does load models from MLflow, through
 `BaseForecaster.load_from_mlflow` (see [ML orchestration: model
