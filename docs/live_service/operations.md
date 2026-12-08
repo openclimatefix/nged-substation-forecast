@@ -548,6 +548,9 @@ bundle's rows from another's. The research repository sets `model_release` in th
 
 5. **Add a row for the new bundle to the [released bundles](#released-bundles) table.**
 
+Read [Backfilling a missed partition](#backfilling-a-missed-partition) before re-running any past
+partition with the new image.
+
 ### Released bundles
 
 **This table maps each `model_release` of the Primary substation neural net v1 to the refit that
@@ -557,13 +560,10 @@ readings up to 3.5 hours before the refit time, and the asset refuses a partitio
 origin is before the refit time. The research commit is the `research_git.commit` field of the
 manifest.
 
-| `model_release` | Refit month | Refit time (UTC) | Research experiment | Research commit | Deployed |
-|---|---|---|---|---|---|
-| 0 | 2026-10 | 2026-10-01 00:00 | 705, re-exported by 727 and 741 | `246984d2` | Workstation only |
-| 1 | 2026-12 | 2026-12-08 00:00 | 774 | `c50e2705` | Workstation, 2026-12-08 |
-
-Read [Backfilling a missed partition](#backfilling-a-missed-partition) before re-running any past
-partition with the new image.
+| `model_release` | Refit month | Refit time (UTC) | Research experiment | Research commit |
+|---|---|---|---|---|
+| 0 | 2026-10 | 2026-10-01 00:00 | 705, re-exported by 727 and 741 | `246984d2` |
+| 1 | 2026-12 | 2026-12-08 00:00 | 774 | `c50e2705` |
 
 ## Inspecting forecasts
 
