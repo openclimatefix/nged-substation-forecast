@@ -145,7 +145,7 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
     The result, `InputMatrix`, holds the keys (`time_series_id`, `valid_time`), the raw and
     standardised arrays, the daylight flag, the lead, and a `covered` flag. `covered` is true where
     the lead is at most 347.5 hours and every input is finite.
-5. **`solar_forecaster.neural_network.forecast` runs the network on the covered daylight rows
+5. **`solar_forecaster.forecast.network_quantiles` runs the network on the covered daylight rows
    only.** For each seed:
     1. A float32 forward pass runs through two `Linear(64)` and GELU layers, then `Linear(9)`.
     2. `forecaster_common.mixture_quantiles.mixture_quantiles` reads the 13 levels off the mixture
@@ -236,9 +236,10 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
           `longitude`, `capacity_scale_mw`, and `unit`;
         - `column_names`;
         - `standardiser_mean` and `standardiser_std`, as float64 arrays;
-        - `mixture`, a small dataclass of the 4 read-out constants;
+        - `config`, the `components.solar_plp` section of `config.json` as a plain dict, from
+          which the read-out constants are passed to `mixture_quantiles` as keyword arguments and
+          the physics constants to the input functions;
         - `quantile_cap` and `trained_lead_hours`;
-        - `physics`, the 6 constants;
         - `seeds`, and `weights`, as tensors loaded from `.npz` files;
         - `climatology`, one Polars frame over all farms.
     - `load_bundle(path)` performs the four checks in walk-through step 2.
@@ -251,12 +252,12 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
     - `relative_humidity(...)`;
     - `InputMatrix`;
     - `build_inputs(native, bundle, weather_init_time, nwp_init_time) -> InputMatrix`.
-- **`src/solar_forecaster/neural_network.py`:**
+- **`src/solar_forecaster/forecast.py`:**
     - `forward(weights, x)`;
-    - `forecast(bundle, matrix) -> np.ndarray`, returning fractions of the scale, shape
-      (rows, 13), NaN for rows not run.
-- **`src/solar_forecaster/forecast.py`.** `assemble(bundle, matrix, network_quantiles) ->
-  pl.DataFrame` applies the climatology fallback, the night zeros, and the scaling to MW.
+    - `network_quantiles(bundle, matrix) -> np.ndarray`, returning fractions of the scale, shape
+      (rows, 13), NaN for rows not run;
+    - `assemble(bundle, matrix, network_quantiles) -> pl.DataFrame`, which applies the climatology
+      fallback, the night zeros, and the scaling to MW.
 - **`README.md`.** What the package does, the module order, and how to run the golden tests. The
   README stays short, because the docs pages below hold the operational detail.
 - **`tests/`.** Unit tests on synthetic data (see "Tests").
@@ -270,12 +271,15 @@ needed, a fingerprint root) as an argument instead of reading the module constan
 
 - `partition_nwp_init_time`;
 - `TRANSIENT_READ_ERRORS`, `TRANSIENT_WRITE_ERRORS`, and `_retry_transient_io`;
-- `_guarded` and `_report_degradation`;
+- `_guarded`;
 - `months_past_refit`, `bundle_is_stale`, and `_refuse_a_forecast_before_the_refit_time`, which
   take `refit_month` and `refit_time_utc` rather than the demand `Bundle`;
 - `describe_run_faults`, which takes the cells and the weather columns rather than the demand
   `Bundle`;
-- the native-ENS read, which takes the cells, the columns, and the oldest run.
+- `_read_native_nwp`, which takes the cells, the columns, and the oldest run.
+
+`_report_degradation` and the `_report_*` functions stay in each asset module, because their
+fingerprint and wording are per asset. Only what the solar asset calls moves.
 
 The demand asset imports them. Its behaviour does not change: the demand golden tests and the demand
 asset tests must pass unchanged.
@@ -299,13 +303,15 @@ asset tests must pass unchanged.
     - the new sensor, which starts stopped.
 - **`src/nged_substation_forecast/definitions.py`.** Registers the asset, job, schedule, and sensor.
 - **`src/nged_substation_forecast/_sentry.py`:**
-    - `SOLAR_FORECAST_MONITOR_SLUG = "live-solar-forecasts"`, its monitor config, and
+    - `SOLAR_FORECAST_MONITOR_SLUG = "live-solar-forecasts"` and
       `SOLAR_FORECAST_DEGRADED_FINGERPRINT`;
-    - `send_primary_substation_forecast_checkin` generalised to `send_forecast_checkin(settings,
-      monitor_slug, monitor_config)`, with both callers updated.
+    - the solar asset calls the existing `send_primary_substation_forecast_checkin(settings,
+      SOLAR_FORECAST_MONITOR_SLUG)`, which already takes the slug. The monitor config (a 12:00 UTC
+      daily schedule) is the same for both assets, so no second config is needed. The function
+      keeps its name in this PR; renaming it to `send_forecast_checkin` is optional.
 - **`packages/contracts/src/contracts/settings.py`.** `solar_bundle_path`, which defaults to
-  `solar_bundle` under the local artifacts folder, plus whatever Sentry setting the solar check-in
-  needs. Demand's check-in uses one setting, which the implementer reuses if it names no asset.
+  `solar_bundle` under the local artifacts folder. The existing `sentry_monitor_forecasts` flag
+  covers the solar check-in too.
 - **`Dockerfile`.** A second named build context, `solar_bundle`, copied without `fixtures` or
   `**/*.pt` to `/app/solar_bundle`, and `ENV SOLAR_BUNDLE_PATH=/app/solar_bundle`.
 - **`scripts/deploy/build_and_verify_image.sh`.** Takes a second argument, the solar bundle
@@ -313,13 +319,19 @@ asset tests must pass unchanged.
   both bundles.
 - **`scripts/deploy/verify_bundle.py`.** `main` loads the bundle with the loader that matches the
   component `kind`: demand's `load_bundle` for demand, `solar_forecaster.bundle.load_bundle` for
-  `"solar_plp"`. `bundle_faults` and `library_faults` are unchanged: they already check the
-  SHA-256 hashes and the versions of `torch`, `pvlib`, and `holidays`.
-    - The solar manifest records no `holidays` version, because the solar recipe reads no calendar.
-      `library_faults` must skip a library the manifest does not list. If it raises on a missing
-      key today, the implementer changes `library_faults` to skip it.
-    - `scripts/deploy/push_and_deploy.sh` and any other deploy script take the extra argument
-      wherever the bundle directory is passed.
+  `"solar_plp"`. `bundle_faults` is unchanged.
+    - `library_faults` takes the libraries to pin as an argument, chosen by `kind`: demand keeps
+      `("holidays", "pvlib")`, and solar uses `("pvlib",)`, because the solar recipe reads no
+      calendar. Today `PINNED_LIBRARIES` is fixed and a library the manifest omits is a fault, so a
+      solar bundle would fail the build without this change. Demand's guard that the manifest
+      records both libraries stays.
+- **The image tag names both bundles.** `scripts/deploy/_image_tag.sh` builds the tag as
+  `<git commit>-r<model_release>-<research commit>-<refit month>` from one bundle. With two
+  bundles, the tag must name both, for example `<git commit>-d<demand release>-s<solar release>`,
+  so a solar refit with no code change still gets a new tag and the previous image stays in the
+  Elastic Container Registry (ECR) for a rollback. `push_and_deploy_image.sh` takes both bundle
+  directories, because it rebuilds the tag from them. The operations guide's "Installing a new
+  monthly bundle" describes the new tag.
 
 #### Golden tests: new `tests/test_solar_forecaster_golden.py`
 
@@ -456,6 +468,18 @@ The green-before-push set from `implement-issue`, plus:
   reading the rows in `view_forecasts`. The rows must show zeros at night and smooth daytime curves
   with no step at the window edges;
 - `uv run mkdocs build --strict`.
+
+### Review findings rejected
+
+- **Simplicity review, item 3: run solar in the demand job, schedule, and sensor.** Rejected because
+  the rerun sensor reads one asset's `nwp_init_time`, and solar reads different H3 cells, so the
+  day's run can be usable for demand and unusable for solar. A shared job would also tie the two
+  forecasts' reruns and check-ins together.
+- **Simplicity review, item 6: drop the unit tests for relative humidity, physics-lite power, and
+  the sorted seed mean.** Rejected because the golden tests skip in CI, so these cheap tests are
+  the only CI guard on the formulas.
+- **Simplicity review, item 4, option: move the `defs/` helpers in a separate precursor PR.** Left to
+  the implementer. The move stays in this PR unless the diff becomes hard to review.
 
 ### Risks and open questions
 
