@@ -58,7 +58,7 @@ def bundle_faults(bundle_dir: Path) -> list[str]:
 
 
 def _base_version(version: str) -> str:
-    """Return a version without its local label: `2.14.1+cpu` gives `2.14.1`."""
+    """Return a version without its local label: `2.15.0+cpu` gives `2.15.0`."""
     return version.split("+", maxsplit=1)[0]
 
 
