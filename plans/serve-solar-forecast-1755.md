@@ -519,7 +519,8 @@ CI has no bundle.
 The green-before-push set from `implement-issue`, plus:
 
 - `uv run pytest packages/solar_forecaster tests/test_solar_forecast_assets.py`;
-- `SOLAR_BUNDLE_PATH=<experiment 785 bundle> DATA_PATH_INTERNAL=<data> uv run pytest
+- `SOLAR_BUNDLE_PATH=$DATA_PATH_INTERNAL/ml-experiments/00785-solar-release-refit-2026-12/bundle/2026-12
+  DATA_PATH_INTERNAL=<data> uv run pytest
   tests/test_solar_forecaster_golden.py`. The output must report passes, not skips;
 - `PRIMARY_SUBSTATION_BUNDLE_PATH=<2026-12 demand bundle> DATA_PATH_INTERNAL=<data> uv run pytest
   tests/test_substation_demand_forecaster_golden.py`, to prove the helper move changed nothing;
