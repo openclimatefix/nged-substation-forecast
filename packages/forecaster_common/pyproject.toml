@@ -1,0 +1,23 @@
+[project]
+name = "forecaster_common"
+version = "0.2.1"
+description = "Inference code that more than one forecaster package calls: the ENS member summary, the sun position, and the mixture quantile read-out"
+readme = "README.md"
+authors = [
+    { name = "Jack Kelly", email = "jack@openclimatefix.org" }
+]
+requires-python = ">=3.14"
+# `pvlib` and `torch` are pinned to the versions in each bundle manifest's `library_versions`,
+# because the sun columns and the quantile read-out must reproduce the values research trained the
+# neural networks on.
+dependencies = [
+    "ml_core",
+    "numpy>=1.24",
+    "polars>=1.0.0",
+    "pvlib==0.16.1",
+    "torch==2.14.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13.0"]
+build-backend = "uv_build"

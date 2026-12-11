@@ -29,8 +29,8 @@ rows, in [Performance and Scale](performance.md#the-other-hard-ceiling-polars-32
   developers and for CI and absent from the image. `moto`, the mock S3 server the storage tests
   run against, is an example. The image does carry a dev-group package that a production package
   also depends on. `pvlib` is the example: the dev group lists pvlib as the radiation test's
-  independent solar-position reference, and `substation_demand_forecaster` pins pvlib as a runtime
-  dependency to compute the forecast's sun columns. The check that a test-only package stays out of
+  independent solar-position reference, and `forecaster_common` pins pvlib as a runtime dependency
+  to compute the forecast's sun columns. The check that a test-only package stays out of
   the image is one command. Run the command in the pull request that adds a test-only dependency:
 
     ```bash

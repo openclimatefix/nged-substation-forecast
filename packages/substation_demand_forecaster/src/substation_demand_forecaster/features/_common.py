@@ -39,16 +39,6 @@ EXPECTED_WEATHER_DAYS: Final[tuple[int, int]] = (8, 1)
 SUN_OFFSET: Final[timedelta] = timedelta(minutes=15)
 """The sun columns and the clear-sky irradiance are evaluated at the half-hour's midpoint."""
 
-_SPA_PRESSURE_MBAR: Final[float] = 1013.25
-_SPA_TEMPERATURE_C: Final[float] = 12.0
-_SPA_ATMOSPHERIC_REFRACTION_DEG: Final[float] = 0.5667
-_SPA_DELTA_T_S: Final[float] = 67.0
-"""`pvlib.solarposition.get_solarposition`'s defaults at sea level, which research used.
-
-`get_solarposition` passes no `delta_t`, so `spa_python` uses its fixed default of 67 seconds rather
-than the year's estimate.
-"""
-
 _HAURWITZ_W_M2: Final[float] = 1098.0
 _HAURWITZ_EXPONENT: Final[float] = -0.059
 

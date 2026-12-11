@@ -2,16 +2,14 @@
 
 The summary holds the member mean and spread per half-hour. Each member is interpolated to
 half-hours on its own, wind speed is derived from each member's interpolated components, and only
-then are the member mean and the population standard deviation taken. The order of the steps
-matters: on the run of 2026-04-01, research experiment 705 (the first export of a bundle of
-Primary substation neural net v1) found that averaging the members first and interpolating once
-gives wind speeds up to 4.24 m/s away from research's stored summary.
+then are the member mean and the population standard deviation taken, in that order for the reason
+`forecaster_common.ens_summary` gives.
 """
 
 from typing import Final
 
 import polars as pl
-from ml_core.features._nwp import _upsample_nwp_to_half_hourly
+from forecaster_common.ens_summary import summarise_members, upsample_members
 
 from substation_demand_forecaster.bundle import PUBLICATION_DELAY, SUMMARY_HORIZON
 
@@ -61,51 +59,21 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
         after it: `nwp_init_time` and `valid_time` (Datetime, UTC), `time_series_id` (Int32), and
         the `SUMMARY_COLUMNS` (Float32).
     """
-    native = (
-        nwp.select(
-            "h3_index",
-            "init_time",
-            "ensemble_member",
-            "valid_time",
-            *SOURCE_COLUMNS.values(),
-            *WIND_COMPONENTS,
-        )
-        .join(
-            primaries.lazy().select("time_series_id", "h3_index"),
-            on="h3_index",
-            how="inner",
-        )
-        # `_upsample_nwp_to_half_hourly` raises on any column that is neither a weather variable
-        # nor one of its resampling keys, so the cell identifier goes and the run's key is renamed.
-        .drop("h3_index")
-        .rename({"init_time": "nwp_init_time"})
+    half_hourly = upsample_members(
+        nwp,
+        primaries,
+        source_columns=SOURCE_COLUMNS | {component: component for component in WIND_COMPONENTS},
     )
-    half_hourly = _upsample_nwp_to_half_hourly(
-        native,
-        solar_coordinates=primaries.lazy().select("time_series_id", "latitude", "longitude"),
-        # One run with an unusual radiation lead leaves its radiation null rather than failing.
-        strict_radiation_schedule=False,
-    )
+    u, v = (pl.col(component) for component in WIND_COMPONENTS)
     # `PUBLICATION_DELAY` makes nothing wait for a run: the asset passes the freshest usable run on
     # disk. Run init + 9 hours is the native origin O, 09:00 UTC, at which research trained the
     # neural net to treat the 00Z run as available. Lead times, lag ages, and the half-hour indices
     # the lags pick all count from O, so counting from the run's real arrival time would shift
-    # every input away from what the neural net saw in training. The filter keeps valid times in
+    # every input away from what the neural net saw in training. The window keeps valid times in
     # (O, O + 351 hours], the window research summarised.
-    origin = pl.col("nwp_init_time") + PUBLICATION_DELAY
-    u, v = (pl.col(component) for component in WIND_COMPONENTS)
-    return (
-        half_hourly.rename({source: name for name, source in SOURCE_COLUMNS.items()})
-        .with_columns(wind_speed_10m=(u**2 + v**2).sqrt())
-        .filter(pl.col("valid_time") > origin, pl.col("valid_time") <= origin + SUMMARY_HORIZON)
-        .group_by("nwp_init_time", "time_series_id", "valid_time")
-        .agg(
-            *(pl.col(variable).mean().alias(f"mean_{variable}") for variable in WEATHER_VARIABLES),
-            *(
-                pl.col(variable).std(ddof=0).alias(f"std_{variable}")
-                for variable in WEATHER_VARIABLES
-            ),
-        )
-        .cast(dict.fromkeys(SUMMARY_COLUMNS, pl.Float32))
-        .sort("nwp_init_time", "time_series_id", "valid_time")
+    return summarise_members(
+        half_hourly.with_columns(wind_speed_10m=(u**2 + v**2).sqrt()),
+        variables=WEATHER_VARIABLES,
+        origin_offset=PUBLICATION_DELAY,
+        horizon=SUMMARY_HORIZON,
     )

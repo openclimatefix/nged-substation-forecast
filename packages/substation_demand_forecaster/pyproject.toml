@@ -7,17 +7,16 @@ authors = [
     { name = "Jack Kelly", email = "jack@openclimatefix.org" }
 ]
 requires-python = ">=3.14"
-# `holidays`, `pvlib` and `torch` are pinned to the versions in the bundle manifest's
-# `library_versions`, because the calendar columns, the sun columns and the forward pass must
-# reproduce the values research trained the neural network on.
+# `holidays` and `torch` are pinned to the versions in the bundle manifest's `library_versions`,
+# because the calendar columns and the forward pass must reproduce the values research trained the
+# neural network on. `forecaster_common` pins `pvlib` for the sun columns.
 dependencies = [
     "contracts",
+    "forecaster_common",
     "holidays==0.107",
-    "ml_core",
     "numpy>=1.24",
     "patito",
     "polars>=1.0.0",
-    "pvlib==0.16.1",
     "torch==2.14.1",
     "weather_utils",
 ]
