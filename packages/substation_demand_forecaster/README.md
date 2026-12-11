@@ -10,8 +10,8 @@ monthly refit. A bundle is a directory holding the weights of each seed, the sta
 column order, every constant of the recipe, and golden fixtures. The bundle's own `README.md`
 describes its layout. The package imports nothing from the research repository: the forward pass is
 a line-by-line port of the functional reference that each bundle ships as `reference_check.py`.
-The code it shares with the other forecasters, the ENS member summary, the sun position, and the
-read-out of quantiles from a Gaussian mixture, lives in `forecaster_common`.
+The package imports the ENS member summary, the sun position, and the read-out of quantiles from a
+Gaussian mixture from `forecaster_common`.
 
 **The modules run in the order of the forecast:**
 

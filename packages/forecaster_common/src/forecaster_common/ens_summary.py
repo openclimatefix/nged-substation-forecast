@@ -3,9 +3,9 @@
 A forecaster summarises a run in three steps: `upsample_members` interpolates each member to
 half-hours on its own, the forecaster derives its own per-member variables with an ordinary
 `.with_columns`, and `summarise_members` then takes the member mean and the population standard
-deviation. The order of the steps matters: on the run of 2026-04-01, research experiment 705 (the
-first export of a bundle of Primary substation neural net v1) found that averaging the members
-first and interpolating once gives wind speeds up to 4.24 m/s away from research's stored summary.
+deviation. The order of the steps matters: on the run of 2026-04-01, research experiment 705 found
+that averaging the members first and interpolating once gives wind speeds up to 4.24 m/s away from
+research's stored summary.
 """
 
 from collections.abc import Mapping, Sequence
@@ -70,10 +70,10 @@ def summarise_members(
         horizon: How far after the origin the summary reaches.
 
     Returns:
-        One row per (`nwp_init_time`, `time_series_id`, `valid_time`) for valid times after the
-        run's initialisation time plus `origin_offset`, up to and including `horizon` after that,
-        sorted by those keys: the keys, then `mean_<variable>` for each variable, then
-        `std_<variable>` for each variable (Float32).
+        One row per (`nwp_init_time`, `time_series_id`, `valid_time`) for valid times in
+        (O, O + `horizon`], where O is `nwp_init_time` plus `origin_offset`, sorted by those keys:
+        the keys, then `mean_<variable>` for each variable, then `std_<variable>` for each
+        variable (Float32).
     """
     origin = pl.col("nwp_init_time") + origin_offset
     summary_columns = [

@@ -1,9 +1,8 @@
 """The 51-member ECMWF ensemble (ENS) summary that the Primary substation neural net v1 reads.
 
-The summary holds the member mean and spread per half-hour. Each member is interpolated to
-half-hours on its own, wind speed is derived from each member's interpolated components, and only
-then are the member mean and the population standard deviation taken, in that order for the reason
-`forecaster_common.ens_summary` gives.
+Each member is interpolated to half-hours on its own, wind speed is derived from each member's
+interpolated components, and only then are the member mean and the population standard deviation
+taken, in that order for the reason `forecaster_common.ens_summary` gives.
 """
 
 from typing import Final

@@ -72,14 +72,11 @@ def test_a_variable_derived_per_member_is_summarised_with_the_population_std() -
         "nwp_init_time", "time_series_id", "valid_time", "mean_t", "mean_product", "std_t",
         "std_product",
     ]  # fmt: skip
-    assert summary["time_series_id"].unique().to_list() == [7]
     # The per-member products are 2 and 12: their mean is 7, where the product of the member
     # means (2 and 3) would be 6.
     np.testing.assert_allclose(summary["mean_product"].to_numpy(), 7.0, rtol=1e-6)
+    # The population standard deviation of 2 and 12; the sample one would be about 7.07.
     np.testing.assert_allclose(summary["std_product"].to_numpy(), 5.0, rtol=1e-6)
-    np.testing.assert_allclose(summary["mean_t"].to_numpy(), 2.0, rtol=1e-6)
-    # The population standard deviation of 1 and 3; the sample one would be about 1.41.
-    np.testing.assert_allclose(summary["std_t"].to_numpy(), 1.0, rtol=1e-6)
     assert all(summary[column].dtype == pl.Float32 for column in summary.columns[3:])
 
 

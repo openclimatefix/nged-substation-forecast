@@ -1,14 +1,14 @@
-"""The sun's position from pvlib's solar position algorithm (SPA), with research's constants."""
+"""The sun's position from pvlib's solar position algorithm (SPA), at research's constants."""
 
 from typing import Final
 
 import numpy as np
 from pvlib import spa
 
-SPA_PRESSURE_MBAR: Final[float] = 1013.25
-SPA_TEMPERATURE_C: Final[float] = 12.0
-SPA_ATMOSPHERIC_REFRACTION_DEG: Final[float] = 0.5667
-SPA_DELTA_T_S: Final[float] = 67.0
+_SPA_PRESSURE_MBAR: Final[float] = 1013.25
+_SPA_TEMPERATURE_C: Final[float] = 12.0
+_SPA_ATMOSPHERIC_REFRACTION_DEG: Final[float] = 0.5667
+_SPA_DELTA_T_S: Final[float] = 67.0
 """`pvlib.solarposition.get_solarposition`'s defaults at sea level, which research used.
 
 `get_solarposition` passes no `delta_t`, so `spa_python` uses its fixed default of 67 seconds rather
@@ -36,10 +36,10 @@ def solar_position(*, microseconds: np.ndarray, latitude: float, longitude: floa
         latitude,
         longitude,
         0.0,
-        SPA_PRESSURE_MBAR,
-        SPA_TEMPERATURE_C,
-        SPA_DELTA_T_S,
-        SPA_ATMOSPHERIC_REFRACTION_DEG,
+        _SPA_PRESSURE_MBAR,
+        _SPA_TEMPERATURE_C,
+        _SPA_DELTA_T_S,
+        _SPA_ATMOSPHERIC_REFRACTION_DEG,
     )
     apparent_zenith, azimuth = position[0], position[4]
     return np.stack([apparent_zenith, azimuth])
