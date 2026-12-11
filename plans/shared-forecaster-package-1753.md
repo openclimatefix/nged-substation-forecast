@@ -104,8 +104,8 @@ The three calls build the same lazy query, operation for operation, as today's `
 
 The feature code then computes the sun columns. `sun_columns` and `clear_sky_w_m2` in
 `features/_sun_and_calendar.py` call `forecaster_common.sun_position.solar_position`, which is
-`_solar_position` moved unchanged with its four SPA constants (`SPA_PRESSURE_MBAR`,
-`SPA_TEMPERATURE_C`, `SPA_ATMOSPHERIC_REFRACTION_DEG`, `SPA_DELTA_T_S`).
+`_solar_position` moved unchanged with its four SPA constants (`_SPA_PRESSURE_MBAR`,
+`_SPA_TEMPERATURE_C`, `_SPA_ATMOSPHERIC_REFRACTION_DEG`, `_SPA_DELTA_T_S`).
 
 `neural_network.forecast` runs each seed's forward pass and calls
 `forecaster_common.mixture_quantiles.mixture_quantiles` with the four read-out constants spelled out
