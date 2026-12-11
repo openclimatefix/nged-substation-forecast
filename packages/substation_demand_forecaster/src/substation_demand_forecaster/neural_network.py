@@ -13,6 +13,7 @@ from typing import Final
 import numpy as np
 import torch
 import torch.nn.functional as F  # noqa: N812
+from forecaster_common.mixture_quantiles import mixture_quantiles
 
 from substation_demand_forecaster.bundle import Bundle, NeuralNetConfig
 from substation_demand_forecaster.features import ExpectedRows
@@ -152,44 +153,6 @@ def forward(
     return torch.cat([out[:, :k], out[:, k : 2 * k] + offset, out[:, 2 * k :]], dim=-1)
 
 
-def mixture_quantiles(
-    *, raw: torch.Tensor, levels: tuple[float, ...], config: NeuralNetConfig
-) -> torch.Tensor:
-    """Return the standardised quantiles of each row's mixture, by bisection on its CDF in float64.
-
-    Args:
-        raw: Float32 (rows, 9) `forward` outputs.
-        levels: Quantile levels strictly between 0 and 1.
-        config: The bundle's mixture and bisection constants.
-
-    Returns:
-        Float64 (rows, levels), in the target's standardised units.
-    """
-    # `k` mixture components; `w` the component weights (`log_w` before exponentiating), each
-    # component a Gaussian with its `mean` and `std`. `lo_s` and `hi_s` bound the log std.
-    k = config.mixture_components
-    out = raw.double()
-    log_w = torch.log_softmax(out[:, :k], dim=-1)
-    mean = out[:, k : 2 * k]
-    lo_s, hi_s = config.log_std_clamp
-    std = torch.exp(out[:, 2 * k :].clamp(lo_s, hi_s))
-    level_tensor = torch.tensor(levels, dtype=torch.float64)
-    w = log_w.exp()
-    limit = config.bisection_range
-    # Bisection: `lo` and `hi` bracket each quantile, and `mid` halves the bracket each step,
-    # keeping the half where the mixture's CDF crosses the level. `z` is the standardised distance
-    # of `mid` from each component's mean, as `erf` expects.
-    lo = torch.full((len(w), len(levels)), -float(limit), dtype=torch.float64)
-    hi = torch.full_like(lo, float(limit))
-    for _ in range(config.bisection_steps):
-        mid = 0.5 * (lo + hi)
-        z = (mid[..., None] - mean[:, None, :]) / (std[:, None, :] * float(np.sqrt(2.0)))
-        cdf = (w[:, None, :] * 0.5 * (1.0 + torch.erf(z))).sum(-1)
-        below = cdf < level_tensor
-        lo, hi = torch.where(below, mid, lo), torch.where(below, hi, mid)
-    return 0.5 * (lo + hi)
-
-
 def _expected_for_lags(
     *, x: np.ndarray, primary: np.ndarray, expected_rows: ExpectedRows, config: NeuralNetConfig
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -269,7 +232,14 @@ def forecast(
     with torch.inference_mode():
         for weights in bundle.weights:
             raw = forward(w=weights, x=x, primary=primary, expected=expected, config=config)
-            quantiles = mixture_quantiles(raw=raw, levels=levels, config=config)
+            quantiles = mixture_quantiles(
+                raw=raw,
+                levels=levels,
+                mixture_components=config.mixture_components,
+                log_std_clamp=config.log_std_clamp,
+                bisection_range=config.bisection_range,
+                bisection_steps=config.bisection_steps,
+            )
             per_seed.append(
                 torch.sort(quantiles * target_std + target_mean, dim=1).values.float().numpy()
             )

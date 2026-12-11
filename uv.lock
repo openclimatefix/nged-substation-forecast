@@ -15,6 +15,7 @@ members = [
     "dashboard",
     "delta-store",
     "dynamical-data",
+    "forecaster-common",
     "geo",
     "ml-core",
     "nged-data",
@@ -1592,6 +1593,28 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5f/19/69ccf8e483762f8d62778d82b090128f052c1804b35054276dc47985a67c/fonttools-4.69.1-cp315-cp315t-win_amd64.whl", hash = "sha256:922bb6d9c8113f8320d111c1e7d138ce80d32d7aeb290e766a9ff8c3bfb966c1", size = 3009060, upload-time = "2026-11-25T17:04:15.379Z" },
     { url = "https://files.pythonhosted.org/packages/4f/07/8c8da7e679df42213c77dad8c41d6f1ba7b605ad0e27ed88a8ab65aad7fb/fonttools-4.69.1-cp315-cp315t-win_arm64.whl", hash = "sha256:4724852d6b2e613782286f247153f0a77bcb06c2a291b129400de582f208cb4d", size = 2957194, upload-time = "2026-11-25T17:04:17.007Z" },
     { url = "https://files.pythonhosted.org/packages/43/ef/3575cacafe63d7d78b639e815bb3637cd0a66c6365efc5aed636a92cdb12/fonttools-4.69.1-py3-none-any.whl", hash = "sha256:20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835", size = 1301769, upload-time = "2026-11-25T17:04:19.256Z" },
+]
+
+[[package]]
+name = "forecaster-common"
+version = "0.2.1"
+source = { editable = "packages/forecaster_common" }
+dependencies = [
+    { name = "ml-core" },
+    { name = "numpy" },
+    { name = "polars" },
+    { name = "pvlib" },
+    { name = "torch", version = "2.14.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
+    { name = "torch", version = "2.14.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ml-core", editable = "packages/ml_core" },
+    { name = "numpy", specifier = ">=1.24" },
+    { name = "polars", specifier = ">=1.0.0" },
+    { name = "pvlib", specifier = "==0.16.1" },
+    { name = "torch", specifier = "==2.14.1", index = "https://download.pytorch.org/whl/cpu" },
 ]
 
 [[package]]
@@ -5361,12 +5384,11 @@ version = "0.2.1"
 source = { editable = "packages/substation_demand_forecaster" }
 dependencies = [
     { name = "contracts" },
+    { name = "forecaster-common" },
     { name = "holidays" },
-    { name = "ml-core" },
     { name = "numpy" },
     { name = "patito" },
     { name = "polars" },
-    { name = "pvlib" },
     { name = "torch", version = "2.14.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.14.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
     { name = "weather-utils" },
@@ -5375,12 +5397,11 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "contracts", editable = "packages/contracts" },
+    { name = "forecaster-common", editable = "packages/forecaster_common" },
     { name = "holidays", specifier = "==0.107" },
-    { name = "ml-core", editable = "packages/ml_core" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "patito" },
     { name = "polars", specifier = ">=1.0.0" },
-    { name = "pvlib", specifier = "==0.16.1" },
     { name = "torch", specifier = "==2.14.1", index = "https://download.pytorch.org/whl/cpu" },
     { name = "weather-utils", editable = "packages/weather_utils" },
 ]

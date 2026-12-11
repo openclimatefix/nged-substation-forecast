@@ -585,6 +585,7 @@ in
 | `geo` | H3 spatial indexing utilities |
 | `weather_utils` | Shared NWP query helpers used by both the dashboard and the feature pipeline (the analysis-proxy selection) |
 | `substation_demand_forecaster` | Serves the demand forecast for the 16 Primaries of Primary substation neural net v1 from a bundle the research repository exports: bundle loading, the summary of the ECMWF ensemble (ENS), the 60 input columns, and the PyTorch forward pass. Imports nothing from the research repository |
+| `forecaster_common` | Inference code the demand forecaster shares with the solar and wind forecasters planned in issue 1733, so that no forecaster package imports another: the ENS member summary, pvlib's sun position, and the read-out of quantiles from a Gaussian mixture |
 | `baseline_forecasters` | Naive baseline `BaseForecaster` implementations that any trained forecasting model must beat, currently `manual_heuristic` and `climatology` |
 | `plotting` | The OCF-brand Altair theme and shared plotting helpers |
 | `dashboard` | Marimo web apps for visualisation (`view_forecasts.py`, `map_and_timeseries.py`) plus their shared helpers in `src/dashboard/` |
