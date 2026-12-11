@@ -89,3 +89,15 @@ def test_the_summary_keeps_valid_times_after_the_origin_up_to_the_horizon() -> N
     assert summary["valid_time"].to_list() == [
         _INIT + timedelta(hours=hours) for hours in (3.5, 4.0, 4.5, 5.0)
     ]
+
+
+def test_the_summary_drops_a_cell_with_no_site_and_is_sorted_by_valid_time() -> None:
+    other_cell = _nwp({0: (5.0, 6.0)}).with_columns(h3_index=pl.lit(1, dtype=pl.Int64))
+    summary = _summary(
+        pl.concat([_nwp({0: (1.0, 2.0)}), other_cell]),
+        origin_offset=timedelta(hours=3),
+        horizon=timedelta(days=1),
+    )
+    # The 42 half-hours from init + 3.5 hours to the run's last valid time, init + 24 hours.
+    assert summary["time_series_id"].to_list() == [7] * 42
+    assert summary["valid_time"].is_sorted()
