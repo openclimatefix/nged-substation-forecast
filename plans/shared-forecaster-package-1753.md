@@ -130,13 +130,15 @@ dropping `h3_index` and renaming `init_time` before the call.
 **New package `packages/forecaster_common/`** (`pyproject.toml`, `README.md`,
 `src/forecaster_common/__init__.py`, `tests/`):
 
-- `pyproject.toml`: dependencies `ml_core`, `numpy`, `polars`, `pvlib==0.16.1`, `torch==2.14.1`,
-  with the comment on why pvlib and torch are pinned moved from the demand package.
+- `pyproject.toml`: build backend `uv_build`, as `weather_utils` and the demand package use;
+  dependencies `ml_core`, `numpy`, `polars`, `pvlib==0.16.1`, `torch==2.14.1`, with the comment on
+  why pvlib and torch are pinned moved from the demand package.
 - `ens_summary.py`: `upsample_members(nwp, sites, *, source_columns) -> pl.LazyFrame` and
   `summarise_members(half_hourly, *, variables, origin_offset, horizon) -> pl.LazyFrame`, and the
   module docstring's account of why each member is upsampled before the mean (experiment 705's
   4.24 m/s finding).
-- `sun_position.py`: `solar_position` and the four SPA constants, with their docstring.
+- `sun_position.py`: `solar_position` and the four SPA constants, with the constants' docstring on
+  pvlib's sea-level defaults and the fixed 67-second `delta_t` (now at `features/_common.py`).
 - `mixture_quantiles.py`: `mixture_quantiles(*, raw, levels, mixture_components, log_std_clamp,
   bisection_range, bisection_steps)`.
 
@@ -146,10 +148,25 @@ dropping `h3_index` and renaming `init_time` before the call.
   nothing else imports it (checked during implementation). Keep `torch==2.14.1` and `holidays`.
 - `ens_summary.py`: keep the constants (`WEATHER_VARIABLES`, `SOURCE_COLUMNS`, `WIND_COMPONENTS`,
   `SUMMARY_COLUMNS`) and `summarise_runs`, which becomes the three calls above.
-- `features/_sun_and_calendar.py`: delete `_solar_position`; import `solar_position`.
+- `features/_sun_and_calendar.py`: delete `_solar_position`; import `solar_position`. The comment
+  above it on the two sun-position functions and issue 1744 moves with the function.
 - `features/_common.py`: delete the four `_SPA_*` constants.
 - `neural_network.py`: delete `mixture_quantiles`; `forecast` calls the shared one.
+- `tests/test_neural_network.py`: move the two mixture tests (below), and repoint the third caller,
+  `test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds` (line 78), to the shared
+  function with the four constants from `bundle.neural_net`.
+- `tests/test_features.py` keeps `from pvlib import spa` as its independent reference. The demand
+  package no longer declares pvlib, but the root `dev` group does (`pvlib>=0.11.0`), and that group
+  is what puts the test dependencies in the environment, as for `ml_core`'s `test_radiation.py`.
 - `README.md`: name `forecaster_common` as the home of the shared pieces.
+
+**`packages/ml_core/src/ml_core/features/_radiation.py`:** the comment at line 109 names
+`substation_demand_forecaster.features._sun_and_calendar._solar_position`; repoint it to
+`forecaster_common.sun_position.solar_position`. A comment only; no code in `ml_core` changes.
+
+**`uv.lock`:** regenerated with `uv lock` and committed, because the Dockerfile and CI install with
+`--frozen` and the new workspace member changes the lock. `[tool.uv.workspace] members =
+["packages/*"]` picks the package up, and the Dockerfile's `COPY packages/` copies it, unchanged.
 
 **Root `pyproject.toml`:** add `forecaster_common = { workspace = true }` to `[tool.uv.sources]`,
 and move the comment on the dev group's `pvlib` that names `substation_demand_forecaster` as the
@@ -179,14 +196,19 @@ December bundle (run 2026-12-11), and the same 31 must pass, none skipped, befor
 golden test file is not edited, so it tests the demand package through its unchanged public names.
 
 - **New `packages/forecaster_common/tests/test_ens_summary.py`:**
-  `test_a_variable_derived_per_member_is_averaged_after_the_derivation` upsamples two members,
-  derives a non-linear variable (the product of two columns) between the two calls, and asserts that
-  its summary mean equals the mean of the per-member products, not the product of the member means,
-  and that its standard deviation is the population one. A second test,
-  `test_the_summary_keeps_valid_times_inside_the_window`, uses a non-demand `origin_offset` and
-  `horizon` and asserts the first and last valid times kept. Both fail on `main` by import only,
-  because the functions are new; the demand test
-  `test_ens_summary_takes_wind_speed_per_member_before_averaging` already pins the demand wrapper.
+  - `test_upsample_members_keeps_each_member_and_the_std_is_the_population_one` upsamples two members
+    with a `sites` frame of its own, derives a product of two columns between the two calls, and
+    asserts the summary mean equals the mean of the per-member products and the standard deviation
+    uses `ddof=0`. This pins the contract of the two shared functions; it cannot pin the order of
+    derivation and averaging, because the test itself orders the calls. The existing demand test
+    `test_ens_summary_takes_wind_speed_per_member_before_averaging` (`test_neural_network.py:243`)
+    stays as the test of that order in `summarise_runs`.
+  - `test_the_summary_keeps_valid_times_inside_the_window` uses a non-demand `origin_offset` and
+    `horizon`, with half-hourly input rows at exactly `init + origin_offset`, the half-hour after it,
+    `init + origin_offset + horizon`, and the half-hour after that. It asserts that the row at the
+    origin and the row past the horizon are dropped and the other two kept, so a `>=` for `>` or a
+    `<` for `<=` fails it.
+  - Both fail on `main` by import, because the functions are new.
 - **New `packages/forecaster_common/tests/test_mixture_quantiles.py`:** move
   `test_one_component_mixture_gives_the_normal_quantiles` and
   `test_three_component_mixture_clamps_log_std_and_inverts_the_cdf` from the demand tests, calling
@@ -231,5 +253,6 @@ Plus the CI steps the skill's set omits (pydoclint, the docs-link checker).
 
 - **Simplicity review: drop `origin_offset` and `horizon` from the summary.** Rejected: the solar
   trained lead (348 hours) differs from demand's summary horizon (351 hours).
+- **Correctness review:** no finding rejected.
 - **Simplicity review: pass a duck-typed config to `mixture_quantiles` instead of four keyword
   arguments.** Rejected: four explicit numbers are plainer than a protocol type.
