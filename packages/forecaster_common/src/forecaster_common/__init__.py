@@ -1,1 +1,1 @@
-"""Inference code that more than one forecaster package calls."""
+"""Inference code that the demand, solar, and wind forecaster packages share."""

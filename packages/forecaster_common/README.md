@@ -1,8 +1,9 @@
 # forecaster_common
 
-**This package holds the inference code that more than one forecaster package calls, so that no
-forecaster package imports another.** Each forecaster package, such as `substation_demand_forecaster`,
-owns its own path from inputs to forecast; code moves here only once a second forecaster needs it.
+**This package holds the inference code that the demand forecaster shares with the solar and wind
+forecasters being built for the live service, so that no forecaster package imports another.** Each
+forecaster package, such as `substation_demand_forecaster`, owns its own path from inputs to
+forecast; code moves here only when a second forecaster is known to need it.
 
 - `ens_summary`: the member mean and population standard deviation of each ECMWF ensemble (ENS)
   run, per site and half-hour, with a step between the upsample and the summary where the caller

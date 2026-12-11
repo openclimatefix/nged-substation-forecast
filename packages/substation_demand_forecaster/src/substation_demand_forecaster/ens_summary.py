@@ -60,8 +60,8 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
         the `SUMMARY_COLUMNS` (Float32).
     """
     half_hourly = upsample_members(
-        nwp,
-        primaries,
+        nwp=nwp,
+        sites=primaries,
         source_columns=SOURCE_COLUMNS | {component: component for component in WIND_COMPONENTS},
     )
     u, v = (pl.col(component) for component in WIND_COMPONENTS)

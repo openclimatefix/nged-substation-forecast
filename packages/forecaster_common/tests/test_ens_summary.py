@@ -52,7 +52,7 @@ def _nwp(members: dict[int, tuple[float, float]]) -> pl.LazyFrame:
 
 def _summary(nwp: pl.LazyFrame, *, origin_offset: timedelta, horizon: timedelta) -> pl.DataFrame:
     half_hourly = upsample_members(
-        nwp, _SITES, source_columns={"t": "temperature_2m", "p": "pressure_surface"}
+        nwp=nwp, sites=_SITES, source_columns={"t": "temperature_2m", "p": "pressure_surface"}
     )
     return summarise_members(
         half_hourly.with_columns(product=pl.col("t") * pl.col("p")),

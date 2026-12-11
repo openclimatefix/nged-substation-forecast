@@ -1,7 +1,7 @@
 [project]
 name = "forecaster_common"
 version = "0.2.1"
-description = "Inference code that more than one forecaster package calls: the ENS member summary, the sun position, and the mixture quantile read-out"
+description = "Inference code the demand, solar, and wind forecasters share: the ENS member summary, the sun position, and the mixture quantile read-out"
 readme = "README.md"
 authors = [
     { name = "Jack Kelly", email = "jack@openclimatefix.org" }
