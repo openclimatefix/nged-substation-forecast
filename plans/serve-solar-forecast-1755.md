@@ -79,7 +79,9 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
     - the daylight rule and its SPA constants;
     - the mixture read-out constants (3 components, log standard-deviation clamp of −6 to 1,
       40 bisection steps over −2 to +2 around `pl_mean`, the 13 levels);
-    - `quantile_cap` 1.025;
+    - `quantile_cap` 1.025, in `config.json` under `components.solar_plp`, as agreed with
+      experiment 785. The issue 1733 decision comment says "the bundle manifest"; the agreed layout
+      puts the cap in `config.json`, and production reads it there;
     - the input standard-deviation floor, 1e-6.
 - **`farms.json`:** for each farm:
     - `time_series_id`, an anonymous label, and the unit;
@@ -110,7 +112,14 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
     - the format version is `"2"`;
     - the component `kind` is `"solar_plp"`;
     - the 13 quantile levels equal `DELIVERY_QUANTILES`;
-    - each seed has one weights file.
+    - each seed has one weights file;
+    - each farm's climatology table holds all 576 (month, half-hour) rows with finite values.
+
+    The climatology keys follow research's builder: `month` is the month of the half-hour's UTC end
+    label, and `half_hour` is 0 for the period ending 00:30 UTC through 47 for the period ending
+    00:00 UTC. Research reports all 576 cells present for every farm, with at least 26 readings
+    each. A gap is therefore a malformed bundle: it is rejected at load, which the image build's
+    `verify_bundle.py` runs, so the gap fails the build rather than a forecast months later.
 
     A wrong value raises `ValueError`, which is our deployment fault. The shared refit-time guard
     then refuses a partition whose 12:00 UTC origin is before `refit_time_utc`, with a Dagster
@@ -142,9 +151,18 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
     7. The 18 columns are assembled in `columns.json` order and standardised in float64 with the
        bundle's standardisers.
 
+    The rows come from a grid built independently of the ENS rows: every farm times every
+    half-hour end label in the forecast window (12:30 UTC on the day to 11:30 UTC 14 days later,
+    671 per farm). The sun position and daylight flag are computed on that grid. The summary is
+    left-joined onto it, so a stale run, a truncated run, or no run at all still gives all 4,026
+    rows. `summarise_members` is called with `origin_offset` of 12 hours and `horizon` of 347.5
+    hours from the weather run, the window research trained on. The weather run's half-hours
+    outside that window stay null, so they are uncovered.
+
     The result, `InputMatrix`, holds the keys (`time_series_id`, `valid_time`), the raw and
     standardised arrays, the daylight flag, the lead, and a `covered` flag. `covered` is true where
-    the lead is at most 347.5 hours and every input is finite.
+    the lead is at most 347.5 hours and every input is finite. The physics-lite power and cell
+    temperature are derived in Float64, cast before deriving, as research does.
 5. **`solar_forecaster.forecast.network_quantiles` runs the network on the covered daylight rows
    only.** For each seed:
     1. A float32 forward pass runs through two `Linear(64)` and GELU layers, then `Linear(9)`.
@@ -301,6 +319,7 @@ asset tests must pass unchanged.
     - `rerun_live_solar_forecasts_on_the_day_run`, built by turning the demand sensor's body into
       `_rerun_on_the_day_run(context, asset_name)`, which both sensors call;
     - the new sensor, which starts stopped.
+- **`schedules.py`'s import of `partition_nwp_init_time`** moves to `defs/_live_forecast.py`.
 - **`src/nged_substation_forecast/definitions.py`.** Registers the asset, job, schedule, and sensor.
 - **`src/nged_substation_forecast/_sentry.py`:**
     - `SOLAR_FORECAST_MONITOR_SLUG = "live-solar-forecasts"` and
@@ -332,6 +351,15 @@ asset tests must pass unchanged.
   Elastic Container Registry (ECR) for a rollback. `push_and_deploy_image.sh` takes both bundle
   directories, because it rebuilds the tag from them. The operations guide's "Installing a new
   monthly bundle" describes the new tag.
+    - The shorter tag is unique only while every refit raises `model_release` by one, which is
+      already the rule for demand and applies to solar too.
+    - Callers to update: `tests/test_image_tag.py`, `tests/test_verify_bundle.py` (for the new
+      `library_faults` argument), `scripts/README.md`, the tag description in
+      `docs/live_service/aws.md`, the comments in `build_and_verify_image.sh` and
+      `push_and_deploy_image.sh`, and the closing echo of `build_and_verify_image.sh` that tells
+      the operator how to push.
+    - `verify_bundle.main` prints the demand bundle's Primaries, so the solar branch prints its own
+      summary (farms, release, refit month).
 
 #### Golden tests: new `tests/test_solar_forecaster_golden.py`
 
@@ -339,7 +367,9 @@ The golden tests mirror `tests/test_substation_demand_forecaster_golden.py`. The
 `Settings().solar_bundle_path` holds `fixtures/solar_plp/`. For each fixture origin they compare:
 
 - `upsample_members`, plus the per-member derived columns, with `ens_halfhourly.parquet`, to 1e-5;
-- the `raw__` and `std__` columns of `build_inputs` with `input_matrix.parquet`, to 1e-5;
+- the `raw__` and `std__` columns of `build_inputs` with `input_matrix.parquet`, to a relative
+  1e-5 (the demand golden test's `_max_relative`), because `pressure_surface` is about 1e5 Pa in
+  Float32;
 - each seed's 9 raw outputs with `outputs_native.parquet`, to 1e-5, and its 13 quantiles before and
   after the clamp, to 2e-5 of the scale;
 - the assembled MW quantiles, including the climatology rows of the stale-run origin, with
@@ -428,8 +458,36 @@ package does not exist:
 - `test_rerun_sensor_requests_solar_rerun`: the shared sensor body requests a rerun for the solar
   asset under the same conditions as demand's.
 
-**The moved helpers.** The existing demand asset tests and the demand golden tests pass unchanged.
-That is the test that the move to `defs/_live_forecast.py` changed nothing.
+**The moved helpers.** The demand golden tests pass unchanged, and they are the guard that the move
+to `defs/_live_forecast.py` changed no forecast. The demand asset tests cannot pass unchanged: they
+monkeypatch names on the demand module that the moved helpers will read from their new module.
+`tests/test_live_primary_substation_forecasts.py` patches `module.datetime`,
+`module.RETRY_DELAY_SECONDS`, `module.report_asset_retry`, and `module.report_asset_degradation`.
+`tests/test_sentry.py` imports `MAX_RETRIES` and `RETRY_DELAY_SECONDS` from the demand module. The
+implementer retargets each patch and import at `defs/_live_forecast.py`, and checks that every
+demand asset test still asserts what it asserted before.
+
+**Tests the correctness review added, because the golden tests skip in CI:**
+
+- `test_relative_humidity_from_ensemble_means`: two members where the humidity of the means differs
+  from the mean of the humidities give the former.
+- `test_physics_lite_and_cell_temperature_per_member`: two members, one above the clip at 1, give a
+  `pl_mean` that differs from the physics-lite power of the mean shortwave.
+- `test_daylight_at_end_label_minus_15_minutes`: at a known sunrise half-hour, the flag follows the
+  midpoint, not the end label.
+- `test_mixture_centred_on_raw_pl_mean`: with zeroed weights and a known last-layer bias, the
+  median quantile equals the raw `pl_mean` plus the residual, below the cap.
+- `test_asset_uses_freshest_usable_older_run`: with the day's run absent and a run 2 days old
+  present, the rows' `nwp_init_time` is the older run, `day_run_missing` names it, only the last 2
+  days' daylight rows are climatology, and every farm has 671 rows.
+- `test_asset_reports_incomplete_day_run`: a day's run missing members and one stamp reports
+  `day_run_incomplete` and still writes 4,026 rows.
+- `test_live_solar_forecasts_schedule_matches_monitor_config`: the drift guard that
+  `test_monitor_config_schedule_matches_the_schedule` gives demand.
+- `test_load_bundle_rejects_climatology_gap`: a table missing one (month, half-hour) row raises
+  `ValueError`.
+
+`test_leads_beyond_trained_take_climatology` also asserts 671 rows per farm.
 
 **Golden tests.** `tests/test_solar_forecaster_golden.py`, above. The golden tests run locally only:
 CI has no bundle.
@@ -445,6 +503,9 @@ CI has no bundle.
     - a new "Released solar bundles" table holding the release, refit month, refit time, research
       experiment, and research commit only, because farm identifiers stay out of the docs;
     - the backfill section, extended to the solar asset.
+- **`docs/design-philosophy/inherent-stability.md`.** The failure-modes table describes only
+  demand's fallback, where inputs after a stale run's last lead take the training mean. Add solar's
+  climatology fallback.
 - **`docs/live_service/sentry.md`.** The `live-solar-forecasts` cron monitor.
 - **`docs/live_service/aws.md`.** Step 16 switches on the solar schedule and sensor. The deploy
   steps pass the solar bundle.
@@ -470,6 +531,12 @@ The green-before-push set from `implement-issue`, plus:
 - `uv run mkdocs build --strict`.
 
 ### Review findings rejected
+
+- **Correctness review, item 6: choose the freshest run per farm and half-hour.** Not adopted for
+  v1.0. The plan judges a run usable over all six farms' cells together, as demand does, so a day's
+  run that is present but truncated, or missing one farm's cell, gives climatology for the rows it
+  cannot cover. Yesterday's run would cover those rows with skill. Choosing per farm and half-hour
+  is more code for a fault not yet seen in the ENS feed. Listed under "Risks and open questions".
 
 - **Simplicity review, item 3: run solar in the demand job, schedule, and sensor.** Rejected because
   the rerun sensor reads one asset's `nwp_init_time`, and solar reads different H3 cells, so the
@@ -497,6 +564,13 @@ The green-before-push set from `implement-issue`, plus:
 - **Which PyTorch version does production pin?** The bundle must record torch 2.14.1, production's
   pin. Experiment 782 found that a change of PyTorch version moves the median by 1.3% of capacity on
   average, so the image build's version check is the guard.
+- **A truncated or partial day's run gives climatology where an older run could do better.** See
+  "Review findings rejected". Recommendation: accept for v1.0, and revisit if the
+  `day_run_incomplete` report fires in practice.
+- **Both live assets write `power_forecasts` at 12:00 UTC.** A `CommitFailedError` from two
+  concurrent commits is retried, but 30 minutes later. Recommendation: accept the risk. The
+  forecast still lands long before the 17:00 UTC alarm, and staggering the schedule would need a
+  second monitor config.
 - **Dawn and dusk calibration is poor.** This is known and accepted. NGED's concern is the daytime
   peak.
 - **Shortwave input steps.** The shortwave input still steps at the edges of the 3-hour weather
