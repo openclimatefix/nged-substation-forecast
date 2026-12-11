@@ -196,19 +196,19 @@ December bundle (run 2026-12-11), and the same 31 must pass, none skipped, befor
 golden test file is not edited, so it tests the demand package through its unchanged public names.
 
 - **New `packages/forecaster_common/tests/test_ens_summary.py`:**
-  - `test_upsample_members_keeps_each_member_and_the_std_is_the_population_one` upsamples two members
-    with a `sites` frame of its own, derives a product of two columns between the two calls, and
-    asserts the summary mean equals the mean of the per-member products and the standard deviation
-    uses `ddof=0`. This pins the contract of the two shared functions; it cannot pin the order of
-    derivation and averaging, because the test itself orders the calls. The existing demand test
-    `test_ens_summary_takes_wind_speed_per_member_before_averaging` (`test_neural_network.py:243`)
-    stays as the test of that order in `summarise_runs`.
-  - `test_the_summary_keeps_valid_times_inside_the_window` uses a non-demand `origin_offset` and
-    `horizon`, with half-hourly input rows at exactly `init + origin_offset`, the half-hour after it,
-    `init + origin_offset + horizon`, and the half-hour after that. It asserts that the row at the
-    origin and the row past the horizon are dropped and the other two kept, so a `>=` for `>` or a
-    `<` for `<=` fails it.
-  - Both fail on `main` by import, because the functions are new.
+    - `test_upsample_members_keeps_each_member_and_the_std_is_the_population_one` upsamples two members
+      with a `sites` frame of its own, derives a product of two columns between the two calls, and
+      asserts the summary mean equals the mean of the per-member products and the standard deviation
+      uses `ddof=0`. This pins the contract of the two shared functions; it cannot pin the order of
+      derivation and averaging, because the test itself orders the calls. The existing demand test
+      `test_ens_summary_takes_wind_speed_per_member_before_averaging` (`test_neural_network.py:243`)
+      stays as the test of that order in `summarise_runs`.
+    - `test_the_summary_keeps_valid_times_inside_the_window` uses a non-demand `origin_offset` and
+      `horizon`, with half-hourly input rows at exactly `init + origin_offset`, the half-hour after it,
+      `init + origin_offset + horizon`, and the half-hour after that. It asserts that the row at the
+      origin and the row past the horizon are dropped and the other two kept, so a `>=` for `>` or a
+      `<` for `<=` fails it.
+    - Both fail on `main` by import, because the functions are new.
 - **New `packages/forecaster_common/tests/test_mixture_quantiles.py`:** move
   `test_one_component_mixture_gives_the_normal_quantiles` and
   `test_three_component_mixture_clamps_log_std_and_inverts_the_cdf` from the demand tests, calling
