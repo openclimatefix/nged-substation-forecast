@@ -21,7 +21,8 @@ def mixture_quantiles(
         levels: Quantile levels strictly between 0 and 1.
         mixture_components: k, the number of mixture components.
         log_std_clamp: The lower and upper bound on each log standard deviation.
-        bisection_range: The bisection starts from the bracket [-range, range].
+        bisection_range: The bisection starts from the bracket
+            [-`bisection_range`, `bisection_range`].
         bisection_steps: How many times the bisection halves the bracket.
 
     Returns:

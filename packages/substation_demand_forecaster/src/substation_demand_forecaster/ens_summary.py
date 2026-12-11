@@ -2,7 +2,8 @@
 
 Each member is interpolated to half-hours on its own, wind speed is derived from each member's
 interpolated components, and only then are the member mean and the population standard deviation
-taken, in that order for the reason `forecaster_common.ens_summary` gives.
+taken. The order matters because averaging the members first biases the wind speed, as
+`forecaster_common.ens_summary` records.
 """
 
 from typing import Final
@@ -68,8 +69,8 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
     # disk. Run init + 9 hours is the native origin O, 09:00 UTC, at which research trained the
     # neural net to treat the 00Z run as available. Lead times, lag ages, and the half-hour indices
     # the lags pick all count from O, so counting from the run's real arrival time would shift
-    # every input away from what the neural net saw in training. The window keeps valid times in
-    # (O, O + 351 hours], the window research summarised.
+    # every input away from what the neural net saw in training. The summary keeps valid times in
+    # (O, O + `SUMMARY_HORIZON`], the 351 hours research summarised.
     return summarise_members(
         half_hourly.with_columns(wind_speed_10m=(u**2 + v**2).sqrt()),
         variables=WEATHER_VARIABLES,

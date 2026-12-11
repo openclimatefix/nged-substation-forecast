@@ -41,7 +41,7 @@ def upsample_members(
         )
         .join(sites.lazy().select("time_series_id", "h3_index"), on="h3_index", how="inner")
         # `_upsample_nwp_to_half_hourly` raises on any column that is neither a weather variable
-        # nor one of its resampling keys, so the cell identifier goes and the run's key is renamed.
+        # nor a resampling key. The cell identifier is therefore dropped, and the run's key renamed.
         .drop("h3_index")
         .rename({"init_time": "nwp_init_time"})
     )
@@ -71,9 +71,9 @@ def summarise_members(
 
     Returns:
         One row per (`nwp_init_time`, `time_series_id`, `valid_time`) for valid times in
-        (O, O + `horizon`], where O is `nwp_init_time` plus `origin_offset`, sorted by those keys:
-        the keys, then `mean_<variable>` for each variable, then `std_<variable>` for each
-        variable (Float32).
+        (O, O + `horizon`], where O is `nwp_init_time` plus `origin_offset`, sorted by
+        `nwp_init_time`, `time_series_id`, and `valid_time`: those three columns, then
+        `mean_<variable>` for each variable, then `std_<variable>` for each variable (Float32).
     """
     origin = pl.col("nwp_init_time") + origin_offset
     summary_columns = [
