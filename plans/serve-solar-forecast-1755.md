@@ -67,7 +67,7 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
     - `model_release`, which starts at 0 and forms a sequence separate from demand's;
     - `refit_month`, `refit_time_utc`, and `training_cutoff_utc`;
     - `research_git`, and the pinned production commit;
-    - `library_versions`: torch 2.14.1, pvlib, numpy, scipy, polars, Python, and the `uv.lock`
+    - `library_versions`: torch 2.15.0, pvlib, numpy, scipy, polars, Python, and the `uv.lock`
       hash;
     - the seeds, 100 to 119;
     - the fixture origins, the export checks, and the SHA-256 hash of every file.
@@ -244,7 +244,8 @@ The agreed layout is restated here so this plan stands alone. It follows the dem
 #### New package `packages/solar_forecaster/`
 
 - **`pyproject.toml`.** Depends on `contracts`, `forecaster_common`, `numpy`, `polars`, and `torch`
-  2.14.1, the version `forecaster_common` pins. Added to the workspace in the root `pyproject.toml`,
+  at the version `forecaster_common` pins. That pin moves from 2.14.1 to 2.15.0 in PR 1757 (Move
+  the torch pin from 2.14.1 to 2.15.0), which this PR must follow. Added to the workspace in the root `pyproject.toml`,
   with `uv.lock` updated.
 - **`src/solar_forecaster/__init__.py`.** `MODEL_NAME = "solar_forecaster"`.
 - **`src/solar_forecaster/bundle.py`:**
@@ -519,7 +520,7 @@ CI has no bundle.
 The green-before-push set from `implement-issue`, plus:
 
 - `uv run pytest packages/solar_forecaster tests/test_solar_forecast_assets.py`;
-- `SOLAR_BUNDLE_PATH=$DATA_PATH_INTERNAL/ml-experiments/00785-solar-release-refit-2026-12/bundle/2026-12
+- `SOLAR_BUNDLE_PATH=$DATA_PATH_INTERNAL/ml-experiments/00785-solar-release-refit-2026-12/bundle/2026-12-torch-2.15.0
   DATA_PATH_INTERNAL=<data> uv run pytest
   tests/test_solar_forecaster_golden.py`. The output must report passes, not skips;
 - `PRIMARY_SUBSTATION_BUNDLE_PATH=<2026-12 demand bundle> DATA_PATH_INTERNAL=<data> uv run pytest
@@ -562,9 +563,12 @@ The green-before-push set from `implement-issue`, plus:
 - **What is the experiment name?** The plan uses `experiment_name="solar_plp_forecaster"` and
   `power_fcst_model_name="solar_forecaster"`. Issue 1750 (make each `power_forecasts` row name its
   model architecture and its refit) may change these columns in v1.1.
-- **Which PyTorch version does production pin?** The bundle must record torch 2.14.1, production's
-  pin. Experiment 782 found that a change of PyTorch version moves the median by 1.3% of capacity on
-  average, so the image build's version check is the guard.
+- **The PyTorch version.** The maintainer decided on 2026-12-11 that production moves to torch
+  2.15.0 for the v1.0 release, in PR 1757. Production serves experiment 785's torch 2.15.0 bundle,
+  `bundle/2026-12-torch-2.15.0/`. The torch 2.14.1 bundle beside it, `bundle/2026-12/`, is not
+  served. In experiment 785, the two bundles' served medians differ by 0.17 points of capacity on
+  average and by 2.4 points at most, so the image build's version check is the guard. This PR
+  cannot merge before PR 1757.
 - **A truncated or partial day's run gives climatology where an older run could do better.** See
   "Review findings rejected". Recommendation: accept for v1.0, and revisit if the
   `day_run_incomplete` report fires in practice.
