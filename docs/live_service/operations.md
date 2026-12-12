@@ -538,10 +538,12 @@ bundle's rows from another's. The research repository sets `model_release` in th
 3. **Build, verify, push, and deploy the image** with the bundle directory as the scripts' one
    argument, following [Redeploying new code](aws.md#redeploying-new-code). The build copies the
    bundle into the image, leaving out the fixtures and the PyTorch checkpoints. The build then
-   checks every file's SHA-256 hash against the manifest, checks the image's `holidays`, `pvlib`,
-   and `torch` versions against the versions the manifest records, and loads the bundle the way the
-   asset does. A bundle with an unknown format version, a recipe the code does not implement, or
-   CAMS columns the service cannot compute fails this check, before the image is pushed.
+   checks every file's SHA-256 hash against the manifest, checks the image's `torch`, `holidays`,
+   and `pvlib` versions against the versions the manifest records, and loads the bundle the way the
+   asset does. A bundle that does not use `holidays` or `pvlib` lists it in the manifest's
+   `libraries_not_applicable`, and the check then skips that library. A bundle with an unknown
+   format version, a recipe the code does not implement, or CAMS columns the service cannot compute
+   fails this check, before the image is pushed.
 
 4. **Check the next day's run metadata.** `model_release`, `research_commit`, and `refit_month`
    should name the new bundle.

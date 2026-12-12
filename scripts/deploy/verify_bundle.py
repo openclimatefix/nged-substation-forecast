@@ -7,8 +7,9 @@ image leaves out the bundle's `fixtures/` folder and its `.pt` weights, which on
 
 Exits 1 with one line per fault if a file's SHA-256 differs from `manifest.json`, a file the
 image needs is missing, the image holds a file the manifest does not list, or an installed
-library's version differs from the version research exported the bundle with. Exits non-zero, with
-a traceback, if `load_bundle` or `require_servable_bundle` rejects the bundle.
+library's version differs from the version research exported the bundle with. A bundle that does
+not use `holidays` or `pvlib` says so in its manifest's `libraries_not_applicable` list. Exits
+non-zero, with a traceback, if `load_bundle` or `require_servable_bundle` rejects the bundle.
 """
 
 import hashlib
@@ -65,20 +66,38 @@ def _base_version(version: str) -> str:
 def library_faults(bundle_dir: Path) -> list[str]:
     """Return one line per installed library whose version differs from the bundle's manifest.
 
-    `holidays` and `pvlib` must match exactly, and the manifest must record both. `torch` is
-    compared without its local label, because research's CUDA wheel and the image's CPU wheel of
-    one release differ only in that label, and only when the manifest records a `torch` version.
+    The manifest must record a `torch` version, which is compared without its local label, because
+    research's CUDA wheel and the image's CPU wheel of one release differ only in that label.
+
+    Each of `holidays` and `pvlib` must either match the version in `library_versions` exactly, or
+    appear in the manifest's `libraries_not_applicable` list, which says the bundle does not use
+    that library. A library that is neither recorded nor listed is a fault, so a forgotten version
+    is not mistaken for "not applicable". A library that is both recorded and listed is a fault too.
     """
     manifest = json.loads((bundle_dir / "manifest.json").read_text())
     recorded: dict[str, str] = manifest.get("library_versions", {})
-    faults = []
+    not_applicable: list[str] = manifest.get("libraries_not_applicable", [])
+    faults = [
+        f"libraries_not_applicable names {name}, which can only be {' or '.join(PINNED_LIBRARIES)}"
+        for name in not_applicable
+        if name not in PINNED_LIBRARIES
+    ]
     for name in PINNED_LIBRARIES:
+        if name in not_applicable:
+            if name in recorded:
+                faults.append(f"{name} is both recorded and listed in libraries_not_applicable")
+            continue
         installed = metadata.version(name)
         if name not in recorded:
-            faults.append(f"the manifest records no {name} version")
+            faults.append(
+                f"the manifest records no {name} version and does not list {name} in "
+                "libraries_not_applicable"
+            )
         elif installed != recorded[name]:
             faults.append(f"{name} {installed} is installed, the bundle needs {recorded[name]}")
-    if "torch" in recorded:
+    if "torch" not in recorded:
+        faults.append("the manifest records no torch version")
+    else:
         installed = _base_version(metadata.version("torch"))
         if installed != _base_version(recorded["torch"]):
             faults.append(f"torch {installed} is installed, the bundle needs {recorded['torch']}")
