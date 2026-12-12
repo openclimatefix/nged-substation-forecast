@@ -7,10 +7,10 @@ Each run writes one dated snapshot directory under ``--destination``, such as
   ``local_artifacts_path`` — which on the workstation are all ``data/``, and so hold the NWP and
   NGED power tables, the forecasts, the metrics, the research outputs under ``data/studies/``, and
   the study submission log;
-- ``~/cold-ml-experiments/``, which holds the experiment folders with an id below 500 that the
-  maintainer moved off the 18 TB data disk. Each moved folder leaves a symlink in
-  ``data/ml-experiments/``, and ``rsync -a`` copies a symlink as a link, so without this source the
-  moved folders would be missing from every snapshot;
+- ``~/cold-ml-experiments/``, which holds the experiment folders with an id below 500. They live on
+  the root disk to free space on ``/mnt/data``, and ``data/ml-experiments/`` holds one symlink per
+  folder. ``rsync -a`` copies a symlink as a link, so without this source those folders would be
+  missing from every snapshot;
 - the MLflow artifacts directory ``mlruns/`` at the repository root, which holds the trained models;
 - ``literature/`` at the repository root, the git-ignored library of papers and reference documents;
 - Dagster's run history: ``dagster_history/`` at the repository root, which the ``base_dir`` in
