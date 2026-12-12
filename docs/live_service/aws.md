@@ -224,11 +224,11 @@ The script then runs two checks inside the image, both with `--network=none`:
   with the bundle's manifest, reports a missing or unlisted file, and loads the bundle the way
   `live_primary_substation_forecasts` does. The script also checks that the image's `torch` version
   matches the version the manifest records, without the local label such as `+cpu`, and fails if
-  the manifest records no `torch` version. The script checks `holidays` and `pvlib` the same way,
-  except that a bundle that does not use a library, such as a bundle with no sun or bank-holiday
-  columns, names it in the manifest's `libraries_not_applicable` list, and the script then skips
-  that library. A library that is neither recorded in `library_versions` nor listed is a fault. A
-  bundle the service cannot serve fails here.
+  the manifest records no `torch` version. The script checks `holidays` and `pvlib` the same way.
+  A bundle that does not use one of those libraries names that library in the manifest's
+  `libraries_not_applicable` list, and the script then skips that library. A library that is neither
+  recorded in `library_versions` nor listed is a fault. A bundle the service cannot serve fails
+  here.
 
 The bundle check prints the bundle's Primaries, seeds, `model_release`, refit month, and research
 commit, and the script ends by printing the image size. The script header

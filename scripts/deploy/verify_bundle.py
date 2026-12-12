@@ -75,8 +75,14 @@ def library_faults(bundle_dir: Path) -> list[str]:
     is not mistaken for "not applicable". A library that is both recorded and listed is a fault too.
     """
     manifest = json.loads((bundle_dir / "manifest.json").read_text())
-    recorded: dict[str, str] = manifest.get("library_versions", {})
-    not_applicable: list[str] = manifest.get("libraries_not_applicable", [])
+    recorded = manifest.get("library_versions", {})
+    not_applicable = manifest.get("libraries_not_applicable", [])
+    if not isinstance(recorded, dict) or not all(
+        isinstance(version, str) for version in recorded.values()
+    ):
+        return ["library_versions must be an object whose values are version strings"]
+    if not isinstance(not_applicable, list):
+        return ["libraries_not_applicable must be a list of library names"]
     faults = [
         f"libraries_not_applicable names {name}, which can only be {' or '.join(PINNED_LIBRARIES)}"
         for name in not_applicable

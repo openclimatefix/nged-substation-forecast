@@ -110,7 +110,7 @@ def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> 
         (_installed_versions() | {"pvlib": "0.1"}, "pvlib"),
         (_installed_versions() | {"torch": "1.0.0+cu130"}, "torch"),
         (
-            {"pvlib": metadata.version("pvlib"), "torch": "2.15.0"},
+            {"pvlib": metadata.version("pvlib"), "torch": _installed_versions()["torch"]},
             "the manifest records no holidays version",
         ),
         (
@@ -175,3 +175,22 @@ def test_a_contradictory_not_applicable_list_is_a_fault(
 ) -> None:
     _seal(bundle_dir, libraries_not_applicable=not_applicable)
     assert any(fault in line for line in verify_bundle.library_faults(bundle_dir))
+
+
+@pytest.mark.parametrize(
+    ("manifest_fields", "fault"),
+    [
+        ({"libraries_not_applicable": "holidays"}, "must be a list"),
+        ({"libraries_not_applicable": None}, "must be a list"),
+        ({"library_versions": None}, "must be an object"),
+        ({"library_versions": {"torch": None}}, "must be an object"),
+    ],
+    ids=["string", "null list", "null versions", "null torch"],
+)
+def test_a_malformed_library_field_is_a_fault_not_a_traceback(
+    bundle_dir: Path, manifest_fields: dict[str, object], fault: str
+) -> None:
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    (bundle_dir / "manifest.json").write_text(json.dumps(manifest | manifest_fields))
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert fault in line

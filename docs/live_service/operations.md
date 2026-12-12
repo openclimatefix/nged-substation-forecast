@@ -540,7 +540,7 @@ bundle's rows from another's. The research repository sets `model_release` in th
    bundle into the image, leaving out the fixtures and the PyTorch checkpoints. The build then
    checks every file's SHA-256 hash against the manifest, checks the image's `torch`, `holidays`,
    and `pvlib` versions against the versions the manifest records, and loads the bundle the way the
-   asset does. A bundle that does not use `holidays` or `pvlib` lists it in the manifest's
+   asset does. A bundle that does not use `holidays` or `pvlib` lists that library in the manifest's
    `libraries_not_applicable`, and the check then skips that library. A bundle with an unknown
    format version, a recipe the code does not implement, or CAMS columns the service cannot compute
    fails this check, before the image is pushed.
