@@ -39,12 +39,19 @@ def _installed_versions() -> dict[str, str]:
     return versions | {"torch": metadata.version("torch").split("+")[0] + "+cu130"}
 
 
-def _seal(root: Path, *, library_versions: dict[str, str] | None = None) -> None:
+def _seal(
+    root: Path,
+    *,
+    library_versions: dict[str, str] | None = None,
+    libraries_not_applicable: list[str] | None = None,
+) -> None:
     """Record every file's SHA-256 in the manifest, plus two entries the image does not ship."""
     manifest = json.loads((root / "manifest.json").read_text())
     manifest["library_versions"] = (
         _installed_versions() if library_versions is None else library_versions
     )
+    if libraries_not_applicable is not None:
+        manifest["libraries_not_applicable"] = libraries_not_applicable
     manifest["sha256"] = {
         str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(root.rglob("*"))
@@ -102,9 +109,16 @@ def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> 
         (_installed_versions() | {"holidays": "0.1"}, "holidays"),
         (_installed_versions() | {"pvlib": "0.1"}, "pvlib"),
         (_installed_versions() | {"torch": "1.0.0+cu130"}, "torch"),
-        ({"pvlib": metadata.version("pvlib")}, "the manifest records no holidays version"),
+        (
+            {"pvlib": metadata.version("pvlib"), "torch": _installed_versions()["torch"]},
+            "the manifest records no holidays version",
+        ),
+        (
+            {name: _installed_versions()[name] for name in ("holidays", "pvlib")},
+            "the manifest records no torch version",
+        ),
     ],
-    ids=["holidays", "pvlib", "torch", "holidays unrecorded"],
+    ids=["holidays", "pvlib", "torch", "holidays unrecorded", "torch unrecorded"],
 )
 def test_a_library_version_the_bundle_was_not_exported_with_fails_the_check(
     bundle_dir: Path, library_versions: dict[str, str], fault: str
@@ -115,10 +129,68 @@ def test_a_library_version_the_bundle_was_not_exported_with_fails_the_check(
     assert verify_bundle.main(bundle_dir) == 1
 
 
-def test_torch_is_compared_without_its_local_label_and_only_when_recorded(
+def test_torch_is_compared_without_its_local_label(bundle_dir: Path) -> None:
+    versions = _installed_versions()
+    for torch_version in (versions["torch"], metadata.version("torch").split("+")[0]):
+        _seal(bundle_dir, library_versions=versions | {"torch": torch_version})
+        assert verify_bundle.library_faults(bundle_dir) == []
+
+
+def test_a_library_the_bundle_does_not_use_is_skipped_when_the_manifest_says_so(
     bundle_dir: Path,
 ) -> None:
-    versions = _installed_versions()
-    for recorded in (versions, {name: versions[name] for name in ("holidays", "pvlib")}):
-        _seal(bundle_dir, library_versions=recorded)
-        assert verify_bundle.library_faults(bundle_dir) == []
+    only_torch = {"torch": _installed_versions()["torch"]}
+    _seal(bundle_dir, library_versions=only_torch, libraries_not_applicable=["holidays", "pvlib"])
+    assert verify_bundle.library_faults(bundle_dir) == []
+    assert verify_bundle.main(bundle_dir) == 0
+
+
+def test_a_library_that_is_not_applicable_is_not_checked_but_the_other_still_is(
+    bundle_dir: Path,
+) -> None:
+    versions = _installed_versions() | {"pvlib": "0.1"}
+    del versions["holidays"]
+    _seal(bundle_dir, library_versions=versions, libraries_not_applicable=["holidays"])
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert "pvlib" in line
+
+
+def test_a_forgotten_version_is_not_taken_for_not_applicable(bundle_dir: Path) -> None:
+    only_torch = {"torch": _installed_versions()["torch"]}
+    _seal(bundle_dir, library_versions=only_torch, libraries_not_applicable=["holidays"])
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert "records no pvlib version" in line
+
+
+@pytest.mark.parametrize(
+    ("not_applicable", "fault"),
+    [
+        (["torch"], "libraries_not_applicable names torch"),
+        (["holidays"], "both recorded and listed"),
+    ],
+    ids=["torch cannot be skipped", "recorded and listed"],
+)
+def test_a_contradictory_not_applicable_list_is_a_fault(
+    bundle_dir: Path, not_applicable: list[str], fault: str
+) -> None:
+    _seal(bundle_dir, libraries_not_applicable=not_applicable)
+    assert any(fault in line for line in verify_bundle.library_faults(bundle_dir))
+
+
+@pytest.mark.parametrize(
+    ("manifest_fields", "fault"),
+    [
+        ({"libraries_not_applicable": "holidays"}, "must be a list"),
+        ({"libraries_not_applicable": None}, "must be a list"),
+        ({"library_versions": None}, "must be an object"),
+        ({"library_versions": {"torch": None}}, "must be an object"),
+    ],
+    ids=["string", "null list", "null versions", "null torch"],
+)
+def test_a_malformed_library_field_is_a_fault_not_a_traceback(
+    bundle_dir: Path, manifest_fields: dict[str, object], fault: str
+) -> None:
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    (bundle_dir / "manifest.json").write_text(json.dumps(manifest | manifest_fields))
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert fault in line
