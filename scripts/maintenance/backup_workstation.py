@@ -7,6 +7,10 @@ Each run writes one dated snapshot directory under ``--destination``, such as
   ``local_artifacts_path`` — which on the workstation are all ``data/``, and so hold the NWP and
   NGED power tables, the forecasts, the metrics, the research outputs under ``data/studies/``, and
   the study submission log;
+- ``~/cold-ml-experiments/``, which holds the experiment folders with an id below 500 that the
+  maintainer moved off the 18 TB data disk. Each moved folder leaves a symlink in
+  ``data/ml-experiments/``, and ``rsync -a`` copies a symlink as a link, so without this source the
+  moved folders would be missing from every snapshot;
 - the MLflow artifacts directory ``mlruns/`` at the repository root, which holds the trained models;
 - ``literature/`` at the repository root, the git-ignored library of papers and reference documents;
 - Dagster's run history: ``dagster_history/`` at the repository root, which the ``base_dir`` in
@@ -86,6 +90,9 @@ _LOGGER: Final[logging.Logger] = logging.getLogger(__name__)
 
 DEFAULT_DESTINATION: Final[Path] = Path("/mnt/wd_18tb/nged-substation-forecast-backups")
 """Where snapshots go unless ``--destination`` says otherwise: the workstation's 18 TB disk."""
+
+COLD_ML_EXPERIMENTS_PATH: Final[Path] = Path.home() / "cold-ml-experiments"
+"""Where the old experiment folders live on the root disk; ``data/ml-experiments/`` links to it."""
 
 SECRET_FILES: Final[tuple[str, ...]] = (
     ".env",
@@ -198,6 +205,7 @@ def build_candidates(
     local_artifacts_path: str,
     project_root: Path,
     dagster_home: str | None,
+    cold_ml_experiments_path: Path = COLD_ML_EXPERIMENTS_PATH,
 ) -> list[BackupSource]:
     """List every directory the backup copies, before ``collect_sources`` drops duplicates.
 
@@ -208,6 +216,8 @@ def build_candidates(
         project_root: The repository root, which holds ``mlruns/``, ``literature/``, and
             ``dagster_history/``.
         dagster_home: The ``DAGSTER_HOME`` environment variable, or ``None`` if it is unset.
+        cold_ml_experiments_path: The directory holding the experiment folders moved out of
+            ``data/ml-experiments/``.
 
     Returns:
         The three required ``Settings`` roots, then the optional directories. The two Dagster
@@ -228,6 +238,7 @@ def build_candidates(
         ),
         BackupSource(name="mlruns", path=project_root / "mlruns", required=False),
         BackupSource(name="literature", path=project_root / "literature", required=False),
+        BackupSource(name="cold_ml_experiments", path=cold_ml_experiments_path, required=False),
         BackupSource(
             name="dagster_history",
             path=project_root / "dagster_history",
@@ -582,6 +593,19 @@ def entries_changed_since(sources: Sequence[BackupSource], snapshot: Path) -> li
     return changed
 
 
+def log_sources(sources: Sequence[BackupSource]) -> None:
+    """Log the name and resolved path of every source the run is about to copy.
+
+    Args:
+        sources: The directories about to be copied, after ``collect_sources``.
+    """
+    _LOGGER.info(
+        "Copying %d sources:\n%s",
+        len(sources),
+        "\n".join(f"{source.name}: {source.path}" for source in sources),
+    )
+
+
 def main() -> None:
     """Parse arguments, back up, and report what changed while the backup ran."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -614,6 +638,7 @@ def main() -> None:
     )
     warn_about_unbacked_artifacts(db_path=db_path, sources=sources)
 
+    log_sources(sources)
     snapshot = run_backup(
         sources=sources,
         db_path=db_path,

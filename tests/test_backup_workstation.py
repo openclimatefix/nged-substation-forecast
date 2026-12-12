@@ -419,3 +419,67 @@ def test_sqlite_source_keeps_a_directory_and_a_symlink_named_like_a_database(
     copy = snapshot / "dagster_history"
     assert (copy / "logs.db" / "run.log").read_text() == "log"
     assert (copy / "latest.db").readlink() == Path("logs.db")
+
+
+def test_build_candidates_adds_the_cold_experiments_folder_as_an_optional_plain_source(
+    tmp_path: Path,
+) -> None:
+    cold = tmp_path / "cold-ml-experiments"
+    candidates = backup_workstation.build_candidates(
+        data_path_internal="/data",
+        data_path_delivery="/data",
+        local_artifacts_path="/data",
+        project_root=tmp_path,
+        dagster_home=None,
+        cold_ml_experiments_path=cold,
+    )
+
+    (source,) = (c for c in candidates if c.name == "cold_ml_experiments")
+    assert source.path == cold
+    assert not source.required
+    assert not source.holds_sqlite
+
+
+def test_the_default_cold_experiments_folder_is_cold_ml_experiments_in_the_home_directory() -> None:
+    assert Path.home() / "cold-ml-experiments" == backup_workstation.COLD_ML_EXPERIMENTS_PATH
+
+
+def test_a_folder_moved_out_of_data_is_backed_up_through_its_symlink(tmp_path: Path) -> None:
+    """The data source holds only the link, so the cold source must carry the folder's files."""
+    cold = tmp_path / "cold-ml-experiments"
+    (cold / "00123-old").mkdir(parents=True)
+    (cold / "00123-old" / "result.md").write_text("old result")
+    data = tmp_path / "data"
+    (data / "ml-experiments").mkdir(parents=True)
+    (data / "ml-experiments" / "00123-old").symlink_to(cold / "00123-old")
+    (data / "ml-experiments" / "00600-new").mkdir()
+    (data / "ml-experiments" / "00600-new" / "result.md").write_text("new result")
+
+    sources = backup_workstation.collect_sources(
+        candidates=[
+            BackupSource(name="data_internal", path=data),
+            BackupSource(name="cold_ml_experiments", path=cold, required=False),
+        ]
+    )
+    snapshot = _backup(tmp_path, sources, _FIRST_RUN)
+
+    assert [source.name for source in sources] == ["data_internal", "cold_ml_experiments"]
+    link = snapshot / "data_internal" / "ml-experiments" / "00123-old"
+    assert link.is_symlink()
+    assert (
+        snapshot / "cold_ml_experiments" / "00123-old" / "result.md"
+    ).read_text() == "old result"
+    assert (snapshot / "data_internal" / "ml-experiments" / "00600-new" / "result.md").is_file()
+
+
+def test_log_sources_names_every_source_and_its_path(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sources = _make_sources(tmp_path)
+
+    with caplog.at_level("INFO"):
+        backup_workstation.log_sources(sources)
+
+    assert "Copying 2 sources" in caplog.text
+    assert f"data: {tmp_path / 'data'}" in caplog.text
+    assert f"literature: {tmp_path / 'literature'}" in caplog.text
