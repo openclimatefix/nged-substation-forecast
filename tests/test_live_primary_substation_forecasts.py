@@ -659,9 +659,15 @@ def test_a_partition_before_the_bundles_refit_time_is_refused(
 def test_the_bundle_is_stale_a_week_into_the_month_after_its_refit_month(
     refit_month: str, day: datetime, stale: bool, degradations: list[dict[str, Any]]
 ) -> None:
-    bundle = cast("Any", SimpleNamespace(refit_month=refit_month))
-    module._report_stale_bundle(settings=Settings(), bundle=bundle, nwp_init_time=day)
-    assert [call["fingerprint"][1] for call in degradations] == (["bundle_stale"] if stale else [])
+    messages: list[str] = []
+    live.report_stale_bundle(
+        asset_name=module.ASSET_NAME,
+        refit_month=refit_month,
+        nwp_init_time=day,
+        consequence="The offset is held at the last knot's value",
+        report=messages.append,
+    )
+    assert len(messages) == int(stale)
 
 
 def test_a_day_run_missing_one_primarys_cell_is_forecast_and_reported(

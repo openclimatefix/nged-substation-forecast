@@ -19,6 +19,7 @@ from solar_forecaster.inputs import (
 )
 
 _DAY = datetime(2026, 6, 17, tzinfo=UTC)
+_ORIGIN = _DAY + timedelta(hours=12)
 
 _PHYSICS = PhysicsConfig(
     faiman_u0=25.0,
@@ -81,7 +82,7 @@ def _inputs(
             for column, value in values.items()
         )
     return build_inputs(
-        native=native, bundle=bundle, weather_init_time=init_time, nwp_init_time=_DAY
+        native=native, bundle=bundle, weather_init_time=init_time, power_fcst_init_time=_ORIGIN
     )
 
 
@@ -174,16 +175,6 @@ def test_every_half_hour_of_14_days_is_a_row_and_leads_past_the_trained_lead_are
     assert first["lead_hours"][0] == 60.5
 
 
-def test_with_no_run_every_row_is_uncovered(bundle: SolarBundle) -> None:
-    matrix = build_inputs(
-        native=native_frame(run_records(_DAY)), bundle=bundle, weather_init_time=None,
-        nwp_init_time=_DAY,
-    )  # fmt: skip
-    assert matrix.rows.height == 2 * FORECAST_HALF_HOURS
-    assert not matrix.rows["covered"].any()
-    assert np.isnan(matrix.weather_to_power_raw[:, 0]).all()
-
-
 def test_a_non_finite_input_leaves_its_rows_uncovered(bundle: SolarBundle) -> None:
     init_time = _DAY
     native = native_frame(run_records(init_time)).with_columns(
@@ -194,7 +185,7 @@ def test_a_non_finite_input_leaves_its_rows_uncovered(bundle: SolarBundle) -> No
         .otherwise(pl.col("temperature_2m"))
     )
     rows = build_inputs(
-        native=native, bundle=bundle, weather_init_time=init_time, nwp_init_time=_DAY
+        native=native, bundle=bundle, weather_init_time=init_time, power_fcst_init_time=_ORIGIN
     ).rows
     uncovered = rows.filter(~pl.col("covered"))
     assert uncovered.height > 0

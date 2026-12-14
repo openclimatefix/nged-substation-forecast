@@ -27,16 +27,14 @@ from nged_substation_forecast._sentry import (
     report_asset_degradation,
 )
 from nged_substation_forecast.defs._live_forecast import (
-    FORECAST_HORIZON,
     FORECAST_INIT_HOUR_UTC,
     TRANSIENT_READ_ERRORS,
-    bundle_is_stale,
     describe_run_faults,
     guarded,
-    months_past_refit,
     partition_nwp_init_time,
     read_native_nwp,
     refuse_a_forecast_before_the_refit_time,
+    report_stale_bundle,
     retry_transient_io,
     write_forecast,
 )
@@ -95,9 +93,6 @@ def contract_rows(
 ) -> pt.DataFrame[PowerForecast]:
     """Return the `PowerForecast` rows of one forecast, at the 12:00 UTC origin.
 
-    Keeps the valid times strictly after `power_fcst_init_time` and strictly before
-    `FORECAST_HORIZON` after it.
-
     Args:
         assembled: `solar_forecaster.forecast.assemble`'s output, in megawatts.
         bundle: The bundle's release number.
@@ -110,9 +105,7 @@ def contract_rows(
         Validated rows, `fold_id` `"live"`.
     """
     init = nwp_init_time + timedelta(hours=FORECAST_INIT_HOUR_UTC)
-    rows = assembled.filter(
-        pl.col("valid_time") > init, pl.col("valid_time") < init + FORECAST_HORIZON
-    ).select(
+    rows = assembled.select(
         "valid_time",
         "time_series_id",
         *(pl.col(column).cast(pl.Float32) for column in POWER_FCST_QUANTILE_COLUMNS),
@@ -147,10 +140,7 @@ def _report_day_run_missing(
     """Report a forecast whose weather did not come from the day's run, as `day_run_missing`.
 
     The message names the run used and its age in missed runs, which equals its age in days because
-    `ecmwf_ens` ingests one run a day, or says that no run was usable. It counts the daylight
-    half-hours that took climatology because the run used does not reach them,
-    `n_beyond_the_run`; `climatology_rows` counts the rest. Sends nothing when the weather came
-    from the day's run.
+    `ecmwf_ens` ingests one run a day, or says that no run was usable.
     """
     if weather_init_time == nwp_init_time:
         return
@@ -206,48 +196,6 @@ def _report_incomplete_run(
     _report_degradation(kind="day_run_incomplete", message=message, settings=settings)
 
 
-def _report_stale_bundle(
-    *, settings: Settings, bundle: SolarBundle, nwp_init_time: datetime
-) -> None:
-    """Report a bundle past its refit month, as `bundle_stale`."""
-    if bundle_is_stale(refit_month=bundle.refit_month, nwp_init_time=nwp_init_time):
-        months = months_past_refit(refit_month=bundle.refit_month, nwp_init_time=nwp_init_time)
-        _report_degradation(
-            kind="bundle_stale",
-            message=(
-                f"{ASSET_NAME} forecast the {nwp_init_time.date().isoformat()} 00Z ENS run with the"
-                f" {bundle.refit_month} bundle, {months} month(s) after its refit month, by when"
-                " the next monthly bundle should exist; deploy the current month's bundle."
-            ),
-            settings=settings,
-        )
-
-
-def _within_the_trained_lead(*, matrix: InputMatrix, bundle: SolarBundle) -> pl.Series:
-    """Return whether each row's lead is within the trained lead of the run used; null is not."""
-    return (matrix.rows["lead_hours"] <= bundle.trained_lead_hours).fill_null(value=False)
-
-
-def climatology_rows_beyond_the_trained_lead(
-    *, matrix: InputMatrix, assembled: pl.DataFrame, bundle: SolarBundle
-) -> int:
-    """Return how many climatology rows the run's age explains.
-
-    A daylight half-hour whose lead is beyond the trained lead, or which no run covers at all,
-    takes climatology because no usable weather reaches it.
-
-    Args:
-        matrix: The forecast's inputs, whose `lead_hours` places each row.
-        assembled: `solar_forecaster.forecast.assemble`'s output, row for row with `matrix.rows`.
-        bundle: The bundle's trained lead.
-
-    Returns:
-        The number of such half-hours, across every farm.
-    """
-    beyond = ~_within_the_trained_lead(matrix=matrix, bundle=bundle)
-    return int((assembled["from_climatology"] & beyond).sum())
-
-
 def climatology_rows_within_the_trained_lead(
     *, matrix: InputMatrix, assembled: pl.DataFrame, bundle: SolarBundle
 ) -> pl.DataFrame:
@@ -264,7 +212,7 @@ def climatology_rows_within_the_trained_lead(
     Returns:
         One row per farm with such half-hours: `time_series_id` (Int32) and `n` (UInt32).
     """
-    within_lead = _within_the_trained_lead(matrix=matrix, bundle=bundle)
+    within_lead = (matrix.rows["lead_hours"] <= bundle.trained_lead_hours).fill_null(value=False)
     return (
         assembled.filter(pl.col("from_climatology") & within_lead)
         .group_by("time_series_id")
@@ -384,7 +332,7 @@ def live_solar_forecasts(context: AssetExecutionContext) -> MaterializeResult:
         native=native,
         bundle=bundle,
         weather_init_time=weather_init_time,
-        nwp_init_time=nwp_init_time,
+        power_fcst_init_time=nwp_init_time + timedelta(hours=FORECAST_INIT_HOUR_UTC),
     )
     weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
     calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=weather_to_power.mean)
@@ -451,8 +399,11 @@ def _guarded_reports(
             settings=settings,
             nwp_init_time=nwp_init_time,
             weather_init_time=weather_init_time,
-            n_beyond_the_run=climatology_rows_beyond_the_trained_lead(
-                matrix=matrix, assembled=assembled, bundle=bundle
+            n_beyond_the_run=int(assembled["from_climatology"].sum())
+            - int(
+                climatology_rows_within_the_trained_lead(
+                    matrix=matrix, assembled=assembled, bundle=bundle
+                )["n"].sum()
             ),
         ),
     )
@@ -472,8 +423,14 @@ def _guarded_reports(
         context=context,
         asset_name=ASSET_NAME,
         what="check the bundle's age",
-        report=lambda: _report_stale_bundle(
-            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
+        report=lambda: report_stale_bundle(
+            asset_name=ASSET_NAME,
+            refit_month=bundle.refit_month,
+            nwp_init_time=nwp_init_time,
+            consequence="The forecast used the old bundle",
+            report=lambda message: _report_degradation(
+                kind="bundle_stale", message=message, settings=settings
+            ),
         ),
     )
     guarded(

@@ -602,13 +602,9 @@ partition replaces that `power_fcst_init_time`'s rows of this asset only.
   weights for the two stages of the neural network, the standardisers, the recipe's constants, and
   each farm's climatology quantiles for every month and half-hour of day.
 
-**The forecast passes each daylight half-hour through two stages.** The first stage,
-`weather_to_power`, turns the ensemble's mean and spread of the weather into 13 quantiles of power
-as a fraction of the farm's scale. The second stage, the calibrator, widens or narrows those
-quantiles around the median. A half-hour with the sun at or below the horizon at its midpoint is
-zero at every quantile. A daylight half-hour that no ENS run covers within the trained lead of 347.5
-hours, or whose weather input is NaN or infinite, takes the farm's climatology quantiles from the
-bundle.
+**A half-hour with the sun at or below the horizon at its midpoint is zero at every quantile.** A
+daylight half-hour that no ENS run covers within the trained lead of 347.5 hours, or whose weather
+input is NaN or infinite, takes the farm's climatology quantiles from the bundle.
 
 **Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the ENS run the
 forecast's weather came from, as for the Primary substation forecast. `none` means no run in the 14
@@ -638,9 +634,7 @@ events by kind. None of the four kinds stops the forecast:
 | `bundle_stale` | The day's run falls 2 or more months after the solar bundle's refit month, or 1 month after it and after the 7th of the month | Forecast with the old bundle | [Install the current month's solar bundle](#installing-a-new-solar-bundle) |
 
 **Storage faults, report failures, and our own faults are handled as for the Primary substation
-forecast.** A passing storage fault in the `nwp` read or the write is retried every 30 minutes, 8
-times. A `degraded_asset` event with a real stack trace means one of the four reports raised, and
-the forecast still ran. The asset raises on a bundle that is missing or has an unknown format
+forecast.** The asset raises on a bundle that is missing or has an unknown format
 version, component kind, quantile level, or input column, on output that fails the `PowerForecast`
 contract, and on a partition whose 12:00 UTC origin is before the bundle's refit time.
 
@@ -649,8 +643,8 @@ contract, and on a partition whose 12:00 UTC origin is before the bundle's refit
 **A solar bundle is installed with the steps of [Installing a new monthly
 bundle](#installing-a-new-monthly-bundle), with three differences:**
 
-- step 1 compares the bundle's `model_release` with the [released solar
-  bundles](#released-solar-bundles) table;
+- step 1 compares the bundle's `model_release` with the last released solar bundle's, which a
+  "Released solar bundles" table on this page lists from the first release on;
 - step 2 runs the solar golden tests, which read the `nwp` table under `DATA_PATH_INTERNAL` and skip
   when the bundle holds no fixtures:
 
@@ -660,15 +654,6 @@ bundle](#installing-a-new-monthly-bundle), with three differences:**
 
 - the solar bundle records no `holidays` version and lists `holidays` in its manifest's
   `libraries_not_applicable` list, because the solar recipe reads no calendar.
-
-### Released solar bundles
-
-**This table maps each `model_release` of the Solar farm neural net v1 to the refit that produced
-the bundle.** The columns mean what they mean in the [released bundles](#released-bundles) table of
-the Primary substation neural net v1. No solar bundle has been released yet.
-
-| `model_release` | Refit month | Refit time (UTC) | Research experiment | Research commit |
-|---|---|---|---|---|
 
 ## Inspecting forecasts
 

@@ -22,6 +22,7 @@ from solar_forecaster.forecast import (
 from solar_forecaster.inputs import FORECAST_HALF_HOURS, InputMatrix, build_inputs
 
 _DAY = datetime(2026, 6, 17, tzinfo=UTC)
+_ORIGIN = _DAY + timedelta(hours=12)
 _LEVELS = len(DELIVERY_QUANTILES)
 
 
@@ -31,7 +32,7 @@ def _matrix(bundle: SolarBundle, *, weather_days_back: int = 0) -> InputMatrix:
         native=native_frame(run_records(init_time)),
         bundle=bundle,
         weather_init_time=init_time,
-        nwp_init_time=_DAY,
+        power_fcst_init_time=_ORIGIN,
     )
 
 
@@ -66,7 +67,7 @@ def test_night_rows_are_zero_whatever_the_inputs(bundle: SolarBundle) -> None:
     # With no weather run, night is still zero and every daylight row takes climatology.
     no_run = build_inputs(
         native=native_frame(run_records(_DAY)), bundle=bundle, weather_init_time=None,
-        nwp_init_time=_DAY,
+        power_fcst_init_time=_ORIGIN,
     )  # fmt: skip
     _, assembled = _forecast(bundle, no_run)
     assert (_megawatts(assembled)[night] == 0.0).all()
@@ -101,7 +102,7 @@ def test_leads_beyond_trained_take_climatology(bundle: SolarBundle) -> None:
 def test_climatology_quantiles_are_clipped_to_zero_and_the_cap(bundle: SolarBundle) -> None:
     no_run = build_inputs(
         native=native_frame(run_records(_DAY)), bundle=bundle, weather_init_time=None,
-        nwp_init_time=_DAY,
+        power_fcst_init_time=_ORIGIN,
     )  # fmt: skip
     _, assembled = _forecast(bundle, no_run)
     megawatts = _megawatts(assembled)
@@ -113,20 +114,6 @@ def test_climatology_quantiles_are_clipped_to_zero_and_the_cap(bundle: SolarBund
     assert (megawatts <= bundle.quantile_cap * 10.0).all()
     assert (megawatts[assembled["from_climatology"].to_numpy(), 0] == 0.0).all()
     assert (np.diff(megawatts, axis=1) >= 0).all()
-
-
-def test_non_finite_input_takes_climatology(bundle: SolarBundle) -> None:
-    native = native_frame(run_records(_DAY)).with_columns(
-        temperature_2m=pl.when(pl.col("valid_time") == _DAY + timedelta(hours=36))
-        .then(float("nan"))
-        .otherwise(pl.col("temperature_2m"))
-    )
-    matrix = build_inputs(native=native, bundle=bundle, weather_init_time=_DAY, nwp_init_time=_DAY)
-    _, assembled = _forecast(bundle, matrix)
-    daylight = matrix.rows["daylight"].to_numpy()
-    covered = matrix.rows["covered"].to_numpy()
-    assert (daylight & ~covered).any()
-    np.testing.assert_array_equal(assembled["from_climatology"].to_numpy(), daylight & ~covered)
 
 
 def test_quantiles_clamped_to_cap_and_sorted(bundle: SolarBundle) -> None:

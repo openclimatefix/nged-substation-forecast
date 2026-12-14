@@ -50,13 +50,12 @@ from nged_substation_forecast.defs._live_forecast import (
     FORECAST_HORIZON,
     FORECAST_INIT_HOUR_UTC,
     TRANSIENT_READ_ERRORS,
-    bundle_is_stale,
     describe_run_faults,
     guarded,
-    months_past_refit,
     partition_nwp_init_time,
     read_native_nwp,
     refuse_a_forecast_before_the_refit_time,
+    report_stale_bundle,
     retry_transient_io,
     write_forecast,
 )
@@ -356,21 +355,6 @@ def _report_incomplete_day_run(
     _report_degradation(kind="day_run_incomplete", message=message, settings=settings)
 
 
-def _report_stale_bundle(*, settings: Settings, bundle: Bundle, nwp_init_time: datetime) -> None:
-    if bundle_is_stale(refit_month=bundle.refit_month, nwp_init_time=nwp_init_time):
-        months = months_past_refit(refit_month=bundle.refit_month, nwp_init_time=nwp_init_time)
-        _report_degradation(
-            kind="bundle_stale",
-            message=(
-                f"{ASSET_NAME} forecast the {nwp_init_time.date().isoformat()} 00Z ENS run with the"
-                f" {bundle.refit_month} bundle, {months} month(s) after its refit month, by when"
-                " the next monthly bundle should exist. The offset is held at the last knot's"
-                " value; deploy the current month's bundle."
-            ),
-            settings=settings,
-        )
-
-
 def _report_day_run_missing(
     *,
     context: AssetExecutionContext,
@@ -538,8 +522,14 @@ def _report_weather_degradation(
         context=context,
         asset_name=ASSET_NAME,
         what="check the bundle's age",
-        report=lambda: _report_stale_bundle(
-            settings=settings, bundle=bundle, nwp_init_time=nwp_init_time
+        report=lambda: report_stale_bundle(
+            asset_name=ASSET_NAME,
+            refit_month=bundle.refit_month,
+            nwp_init_time=nwp_init_time,
+            consequence="The offset is held at the last knot's value",
+            report=lambda message: _report_degradation(
+                kind="bundle_stale", message=message, settings=settings
+            ),
         ),
     )
     missing_runs = missing_history_runs(native=native, nwp_init_time=nwp_init_time)

@@ -19,7 +19,7 @@ files are keyed by `time_series_id` and `valid_time`:
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -81,7 +81,10 @@ def _build(*, fixture: Path, bundle: SolarBundle) -> Run:
     )
     weather_init_time = solar_forecast_assets.choose_weather_run(native)
     matrix = build_inputs(
-        native=native, bundle=bundle, weather_init_time=weather_init_time, nwp_init_time=day
+        native=native,
+        bundle=bundle,
+        weather_init_time=weather_init_time,
+        power_fcst_init_time=day + timedelta(hours=12),
     )
     weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
     calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=weather_to_power.mean)
@@ -166,7 +169,8 @@ def _compare_quantiles(*, run: Run, name: str, stage: Stage, quantiles: StageQua
 
 def test_weather_to_power_inputs(run: Run) -> None:
     run_rows = run.matrix.runs_the_model
-    raw = np.where(run_rows[:, None], run.matrix.weather_to_power_raw, np.nan)
+    raw = run.matrix.rows.select(run.bundle.weather_to_power.columns).to_numpy()
+    raw = np.where(run_rows[:, None], raw, np.nan)
     _compare_inputs(
         run=run, name="weather_to_power_inputs.parquet", stage=run.bundle.weather_to_power, raw=raw
     )

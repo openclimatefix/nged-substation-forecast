@@ -32,17 +32,33 @@ def _component(**changes: Any) -> dict[str, Any]:
     }
 
 
-def _eleven_levels(config: dict[str, Any]) -> None:
-    levels = [0.01, 0.05, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 0.95, 0.99]
-    config["components"]["solar_farm_nn_v1"]["calibrator"]["quantile_levels"] = levels
-
-
-def test_load_bundle_rejects_wrong_kind_and_levels(tmp_path: Path) -> None:
+def test_load_bundle_rejects_a_wrong_kind(tmp_path: Path) -> None:
     demand_kind = {"components": _component(kind="primary_substation_nn_v1")}
     with pytest.raises(ValueError, match="component kind"):
-        load_bundle(write_solar_bundle(tmp_path / "kind", manifest_overrides=demand_kind))
-    with pytest.raises(ValueError, match=r"calibrator\.quantile_levels"):
-        load_bundle(write_solar_bundle(tmp_path / "levels", edit_config=_eleven_levels))
+        load_bundle(write_solar_bundle(tmp_path, manifest_overrides=demand_kind))
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "match"),
+    [
+        (
+            "quantile_levels",
+            [0.01, 0.05, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 0.95, 0.99],
+            r"calibrator\.quantile_levels",
+        ),
+        ("shift", True, r"calibrator\.shift"),
+        ("quantile_cap", 1.0, r"calibrator\.quantile_cap"),
+    ],
+    ids=["eleven levels", "a shift output", "a different cap"],
+)
+def test_load_bundle_rejects_a_calibrator_config_it_does_not_implement(
+    tmp_path: Path, key: str, value: object, match: str
+) -> None:
+    def edit(config: dict[str, Any]) -> None:
+        config["components"]["solar_farm_nn_v1"]["calibrator"][key] = value
+
+    with pytest.raises(ValueError, match=match):
+        load_bundle(write_solar_bundle(tmp_path, edit_config=edit))
 
 
 @pytest.mark.parametrize("head", [10, 13])
@@ -77,26 +93,15 @@ def test_load_bundle_rejects_climatology_gap(tmp_path: Path) -> None:
         load_bundle(write_solar_bundle(tmp_path, drop_climatology_row=True))
 
 
-def test_load_bundle_rejects_a_calibrator_with_a_shift_output(tmp_path: Path) -> None:
-    def shift(config: dict[str, Any]) -> None:
-        config["components"]["solar_farm_nn_v1"]["calibrator"]["shift"] = True
-
-    with pytest.raises(ValueError, match=r"calibrator\.shift"):
-        load_bundle(write_solar_bundle(tmp_path, edit_config=shift))
-
-
-def test_load_bundle_rejects_stages_with_different_caps(tmp_path: Path) -> None:
-    def cap(config: dict[str, Any]) -> None:
-        config["components"]["solar_farm_nn_v1"]["calibrator"]["quantile_cap"] = 1.0
-
-    with pytest.raises(ValueError, match=r"calibrator\.quantile_cap"):
-        load_bundle(write_solar_bundle(tmp_path, edit_config=cap))
-
-
 @pytest.mark.parametrize(
     "missing",
-    ["manifest.json", "config.json", "components/solar_farm_nn_v1/climatology/22.parquet"],
-    ids=["manifest", "config", "climatology table"],
+    [
+        "manifest.json",
+        "config.json",
+        "components/solar_farm_nn_v1/climatology/22.parquet",
+        "components/solar_farm_nn_v1/calibrator/weights/seed8061.npz",
+    ],
+    ids=["manifest", "config", "climatology table", "weights"],
 )
 def test_load_bundle_raises_value_error_naming_a_missing_file(tmp_path: Path, missing: str) -> None:
     root = write_solar_bundle(tmp_path)

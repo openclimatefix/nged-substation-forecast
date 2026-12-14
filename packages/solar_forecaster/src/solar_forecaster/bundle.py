@@ -136,8 +136,6 @@ class Stage:
     seeds: tuple[int, ...]
     weights: tuple[dict[str, torch.Tensor], ...]
     """Each seed's tensors, keyed by their `state_dict` names, in `seeds` order."""
-    quantile_cap: float
-    """The upper bound on each seed's quantiles, as a fraction of `power_scale_mw`."""
 
 
 @dataclass(frozen=True)
@@ -172,9 +170,8 @@ class SolarBundle:
     """The refit's look-ahead boundary, from the manifest: the training rows are at or before it,
     so the bundle's forecasts are honest only for origins at or after it."""
     farms: pl.DataFrame
-    """One row per farm in `farm_index` order: `farm_index` (Int64), `time_series_id` (Int32),
-    `h3_index` (Int64), `latitude`, `longitude`, `altitude_m`, `pressure_pa`, and
-    `power_scale_mw` (Float64), and `unit` (String)."""
+    """One row per farm, in `farms.json` order: `time_series_id` (Int32), `h3_index` (Int64), and
+    `latitude`, `longitude`, `altitude_m`, `pressure_pa`, and `power_scale_mw` (Float64)."""
     weather_to_power: Stage
     calibrator: Stage
     mixture: MixtureConfig
@@ -182,15 +179,12 @@ class SolarBundle:
     physics: PhysicsConfig
     trained_lead_hours: float
     """The longest lead after the weather run's initialisation that the model trained on."""
+    quantile_cap: float
+    """Both stages' upper bound on the quantiles, as a fraction of `power_scale_mw`."""
     climatology: pl.DataFrame
     """One row per (farm, month, half-hour of day): `time_series_id` (Int32), `month` (Int8, 1 to
     12, of the half-hour's UTC end label), `half_hour` (Int8, 0 for the period ending 00:30 UTC to
     47 for the period ending 00:00 UTC), and the `CLIMATOLOGY_COLUMNS` (Float64, megawatts)."""
-
-    @property
-    def quantile_cap(self) -> float:
-        """Both stages' upper bound on the quantiles, as a fraction of `power_scale_mw`."""
-        return self.weather_to_power.quantile_cap
 
 
 def _read_json(path: Path) -> Any:
@@ -204,9 +198,8 @@ def _check(*, name: str, found: object, expected: object) -> None:
 
 
 def _farms(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
-    farms = pl.DataFrame(
+    return pl.DataFrame(
         {
-            "farm_index": [entry["farm_index"] for entry in entries],
             "time_series_id": [entry["time_series_id"] for entry in entries],
             "h3_index": [entry["h3_cell"] for entry in entries],
             "latitude": [entry["latitude"] for entry in entries],
@@ -214,10 +207,8 @@ def _farms(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
             "altitude_m": [entry["altitude_m"] for entry in entries],
             "pressure_pa": [entry["pressure_pa"] for entry in entries],
             "power_scale_mw": [entry["power_scale_mw"] for entry in entries],
-            "unit": [entry["unit"] for entry in entries],
         },
         schema={
-            "farm_index": pl.Int64,
             "time_series_id": pl.Int32,
             "h3_index": pl.Int64,
             "latitude": pl.Float64,
@@ -225,13 +216,8 @@ def _farms(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
             "altitude_m": pl.Float64,
             "pressure_pa": pl.Float64,
             "power_scale_mw": pl.Float64,
-            "unit": pl.String,
         },
     )
-    if farms["farm_index"].to_list() != list(range(farms.height)):
-        msg = "farms.json must list the farms in farm_index order from 0"
-        raise ValueError(msg)
-    return farms
 
 
 def _check_shared_constants(*, shared: dict[str, Any]) -> None:
@@ -277,11 +263,7 @@ def _load_weights(
 ) -> tuple[dict[str, torch.Tensor], ...]:
     weights = []
     for seed in seeds:
-        path = directory / "weights" / f"seed{seed}.npz"
-        if not path.is_file():
-            msg = f"bundle has no weights file {path} for seed {seed}"
-            raise ValueError(msg)
-        with np.load(path) as arrays:
+        with np.load(directory / "weights" / f"seed{seed}.npz") as arrays:
             weights.append({name: torch.from_numpy(arrays[name]) for name in arrays.files})
     return tuple(weights)
 
@@ -291,17 +273,13 @@ def _check_layers(
     n_inputs: int, n_outputs: int,
 ) -> None:  # fmt: skip
     """Raise unless the first layer reads `n_inputs` columns and the last emits `n_outputs`."""
-    for name in (f"{first}.weight", f"{last}.weight"):
-        if name not in weights:
-            msg = f"bundle {stage_name} weights have no tensor {name!r}"
-            raise ValueError(msg)
     found = (weights[f"{first}.weight"].shape[1], weights[f"{last}.weight"].shape[0])
     _check(name=f"{stage_name} (inputs, outputs)", found=found, expected=(n_inputs, n_outputs))
 
 
 def _stage(
     *, root: Path, component_dir: str, stage_name: str, seeds: list[int],
-    std_floor: float | None, quantile_cap: float, allowed_columns: tuple[str, ...],
+    std_floor: float | None, allowed_columns: tuple[str, ...],
 ) -> Stage:  # fmt: skip
     directory = root / component_dir / stage_name
     columns = tuple(str(column["name"]) for column in _read_json(directory / "columns.json"))
@@ -323,7 +301,6 @@ def _stage(
         std=std,
         seeds=tuple(int(seed) for seed in seeds),
         weights=_load_weights(directory=directory, seeds=tuple(int(seed) for seed in seeds)),
-        quantile_cap=quantile_cap,
     )
 
 
@@ -366,9 +343,8 @@ def load_bundle(path: Path) -> SolarBundle:
     Raises:
         ValueError: If the format version, the component kind, a quantile level, or another
             constant is one this package does not implement; if a stage reads a column this
-            package cannot build, or a seed has no weights file, or a weights file's first or
-            last layer does not match its stage; if the two stages' quantile caps differ; if
-            `farms.json` is not in `farm_index` order; if a farm's climatology table lacks a
+            package cannot build, or a weights file's first or last layer does not match its
+            stage; if the two stages' quantile caps differ; if a farm's climatology table lacks a
             (month, half-hour) row or holds a non-finite value; if a key this package reads is
             missing; or if a file this package reads is missing.
     """
@@ -422,7 +398,6 @@ def _read_bundle(path: Path) -> SolarBundle:
         stage_name="weather_to_power",
         seeds=component["stages"]["weather_to_power"]["seeds"],
         std_floor=float(weather_config["input_std_floor"]),
-        quantile_cap=quantile_cap,
         allowed_columns=FEATURE_COLUMNS,
     )
     calibrator = _stage(
@@ -431,7 +406,6 @@ def _read_bundle(path: Path) -> SolarBundle:
         stage_name="calibrator",
         seeds=component["stages"]["calibrator"]["seeds"],
         std_floor=None,
-        quantile_cap=quantile_cap,
         allowed_columns=(*QUANTILE_INPUT_COLUMNS, *FEATURE_COLUMNS),
     )
     mixture = MixtureConfig(
@@ -477,5 +451,6 @@ def _read_bundle(path: Path) -> SolarBundle:
         ),
         physics=_physics_config(shared=shared),
         trained_lead_hours=float(shared["lead_hours"]["max_inclusive"]),
+        quantile_cap=quantile_cap,
         climatology=_climatology(directory=path / component_dir / "climatology", farms=farms),
     )

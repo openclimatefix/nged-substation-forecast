@@ -1,12 +1,7 @@
 # solar_forecaster
 
 **This package computes the forecast of Solar farm neural net v1 for the metered solar farms, from
-an exported bundle and production's own `nwp` table.** The model has two stages, and every
-daylight half-hour a weather run covers passes through both. The first stage, `weather_to_power`,
-reads the ECMWF ensemble (ENS) mean weather and the sun's position and emits a Gaussian mixture over
-the farm's power. The second stage, the calibrator, keeps that mixture's median and rescales its
-other quantiles from the ENS spread, the lead, the sun's elevation, and the day of year. The model
-reads no power data.
+an exported bundle and production's own `nwp` table.** The model reads no power data.
 
 The model is trained in the research repository,
 [nged-ml-research](https://github.com/openclimatefix/nged-ml-research), which exports one bundle per

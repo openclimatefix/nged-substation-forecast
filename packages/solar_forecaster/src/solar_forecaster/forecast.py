@@ -85,6 +85,10 @@ def _seed_mean(*, per_seed: list[np.ndarray], run: np.ndarray, n_rows: int) -> S
     return StageQuantiles(per_seed=stacked, mean=np.sort(stacked.mean(axis=0), axis=1))
 
 
+def _standardise(*, stage: Stage, raw: np.ndarray) -> torch.Tensor:
+    return torch.from_numpy(np.ascontiguousarray((raw - stage.mean) / stage.std, np.float32))
+
+
 def weather_to_power_quantiles(*, bundle: SolarBundle, matrix: InputMatrix) -> StageQuantiles:
     """Return `weather_to_power`'s quantiles on the daylight rows a weather run covers.
 
@@ -101,9 +105,7 @@ def weather_to_power_quantiles(*, bundle: SolarBundle, matrix: InputMatrix) -> S
     """
     run = matrix.runs_the_model
     stage, mixture = bundle.weather_to_power, bundle.mixture
-    x = torch.from_numpy(
-        np.ascontiguousarray(matrix.weather_to_power_standardised[run], np.float32)
-    )
+    x = _standardise(stage=stage, raw=matrix.rows.select(stage.columns).to_numpy()[run])
     centre = torch.from_numpy(
         matrix.rows["pl_mean"].to_numpy()[run].astype(np.float32).astype(np.float64)
     )[:, None]
@@ -118,7 +120,7 @@ def weather_to_power_quantiles(*, bundle: SolarBundle, matrix: InputMatrix) -> S
                 bisection_range=mixture.bisection_range,
                 bisection_steps=mixture.bisection_steps,
             )
-            quantiles = (residuals + centre).clamp(0.0, stage.quantile_cap)
+            quantiles = (residuals + centre).clamp(0.0, bundle.quantile_cap)
             per_seed.append(torch.sort(quantiles, dim=1).values.numpy())
     return _seed_mean(per_seed=per_seed, run=run, n_rows=matrix.rows.height)
 
@@ -154,10 +156,6 @@ def calibrator_inputs(
     return np.stack(columns, axis=1).astype(np.float64)
 
 
-def _standardise(*, stage: Stage, raw: np.ndarray) -> torch.Tensor:
-    return torch.from_numpy(np.ascontiguousarray((raw - stage.mean) / stage.std, np.float32))
-
-
 def calibrate(
     *, bundle: SolarBundle, matrix: InputMatrix, weather_to_power: np.ndarray
 ) -> StageQuantiles:
@@ -191,7 +189,7 @@ def calibrate(
             factor = 2.0 ** (bundle.calibration.scale_range_log2 * torch.tanh(z))
             quantiles = base.clone()
             quantiles[:, non_median] = median + factor * (base[:, non_median] - median)
-            quantiles = torch.sort(quantiles, dim=1).values.clamp(0.0, stage.quantile_cap)
+            quantiles = torch.sort(quantiles, dim=1).values.clamp(0.0, bundle.quantile_cap)
             per_seed.append(quantiles.numpy())
     return _seed_mean(per_seed=per_seed, run=run, n_rows=matrix.rows.height)
 

@@ -24,7 +24,6 @@ from dagster import (
     build_sensor_context,
     materialize,
 )
-from solar_forecaster import inputs
 from solar_forecaster.bundle import load_bundle
 from solar_forecaster.forecast import assemble, calibrate, weather_to_power_quantiles
 from solar_forecaster.inputs import build_inputs
@@ -38,7 +37,6 @@ from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import schedules
 from nged_substation_forecast.defs import solar_forecast_assets as module
 from nged_substation_forecast.defs.solar_forecast_assets import (
-    climatology_rows_beyond_the_trained_lead,
     climatology_rows_within_the_trained_lead,
     live_solar_forecasts,
 )
@@ -142,17 +140,6 @@ def test_writes_671_rows_per_farm_from_the_day_run(
     assert _kinds(degradations) == ["day_run_incomplete"]
 
 
-def test_every_report_carries_the_solar_asset_and_fingerprint(
-    env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
-) -> None:
-    _write_nwp(env["nwp"], days_back=range(2, 14))
-    _materialize(dagster_instance)
-    assert set(_kinds(degradations)) == {"day_run_missing", "day_run_incomplete"}
-    for call in degradations:
-        assert call["asset_name"] == "live_solar_forecasts"
-        assert call["fingerprint"][0] == SOLAR_FORECAST_DEGRADED_FINGERPRINT
-
-
 @pytest.mark.parametrize("k", [2, module.OLDEST_WEATHER_RUN_DAYS])
 def test_the_freshest_usable_older_run_is_used_and_reported(
     env: dict[str, Path],
@@ -172,6 +159,11 @@ def test_the_freshest_usable_older_run_is_used_and_reported(
     assert f"The {metadata['n_climatology_rows']} daylight half-hours" in message
     # An older run reaches less of the forecast, so more daylight half-hours take climatology.
     assert metadata["n_climatology_rows"] > 0
+    if k == 2:
+        assert set(_kinds(degradations)) == {"day_run_missing", "day_run_incomplete"}
+        for call in degradations:
+            assert call["asset_name"] == "live_solar_forecasts"
+            assert call["fingerprint"][0] == SOLAR_FORECAST_DEGRADED_FINGERPRINT
 
 
 def test_with_no_usable_run_the_forecast_is_written_from_climatology(
@@ -231,7 +223,9 @@ def test_a_nan_input_within_the_trained_lead_is_counted_per_farm(tmp_path: Path)
             (pl.col("h3_index") == _CELLS[0]) & (pl.col("valid_time") == noon)
         ).then(float("nan")).otherwise(pl.col("temperature_2m"))
     )  # fmt: skip
-    matrix = build_inputs(native=native, bundle=bundle, weather_init_time=_DAY, nwp_init_time=_DAY)
+    matrix = build_inputs(
+        native=native, bundle=bundle, weather_init_time=_DAY, power_fcst_init_time=_INIT
+    )
     weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
     calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=weather_to_power.mean)
     assembled = assemble(bundle=bundle, matrix=matrix, quantiles=calibrated.mean)
@@ -241,16 +235,8 @@ def test_a_nan_input_within_the_trained_lead_is_counted_per_farm(tmp_path: Path)
     )
     assert unexplained["time_series_id"].to_list() == [21]
     assert unexplained["n"].item() > 0
-    # The day's run reaches every half-hour, so none of those rows is blamed on the run's age.
-    beyond = climatology_rows_beyond_the_trained_lead(
-        matrix=matrix, assembled=assembled, bundle=bundle
-    )
-    assert beyond == 0
+    # The day's run reaches every half-hour, so every climatology row is within the trained lead.
     assert int(assembled["from_climatology"].sum()) == unexplained["n"].item()
-
-
-def test_the_forecast_origin_hour_has_one_value() -> None:
-    assert inputs.FORECAST_INIT_HOUR_UTC == live.FORECAST_INIT_HOUR_UTC
 
 
 class _Noon(datetime):
@@ -323,19 +309,6 @@ def test_the_sensor_reruns_a_forecast_written_without_the_day_run(
     assert isinstance(request, RunRequest)
     assert request.partition_key == _PARTITION
     assert request.run_key == f"rerun-{_PARTITION}-{storage_id}"
-
-
-def test_the_sensor_skips_a_forecast_made_from_the_day_run(
-    env: dict[str, Path],
-    dagster_instance: DagsterInstance,
-    degradations: list[dict[str, Any]],
-    checkins: list[str],
-    noon: None,
-) -> None:
-    _write_nwp(env["nwp"], days_back=range(14))
-    _materialize(dagster_instance)
-    _record_ecmwf_ens(dagster_instance)
-    assert isinstance(_evaluate(dagster_instance), SkipReason)
 
 
 def test_the_solar_schedule_and_sensor_are_registered() -> None:

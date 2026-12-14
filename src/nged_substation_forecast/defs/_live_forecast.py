@@ -246,6 +246,32 @@ def bundle_is_stale(*, refit_month: str, nwp_init_time: datetime) -> bool:
     return months > 1 or (months == 1 and nwp_init_time.day > STALE_GRACE_DAYS)
 
 
+def report_stale_bundle(
+    *,
+    asset_name: str,
+    refit_month: str,
+    nwp_init_time: datetime,
+    consequence: str,
+    report: Callable[[str], None],
+) -> None:
+    """Pass `report` the `bundle_stale` message when the bundle is stale, otherwise do nothing.
+
+    Args:
+        asset_name: The asset, named in the message.
+        refit_month: The bundle's refit month, `YYYY-MM`.
+        nwp_init_time: The day's 00Z run.
+        consequence: The sentence that says what the old bundle does to the forecast.
+        report: Sends the message to Sentry as the asset's `bundle_stale` degradation.
+    """
+    if bundle_is_stale(refit_month=refit_month, nwp_init_time=nwp_init_time):
+        months = months_past_refit(refit_month=refit_month, nwp_init_time=nwp_init_time)
+        report(
+            f"{asset_name} forecast the {nwp_init_time.date().isoformat()} 00Z ENS run with the"
+            f" {refit_month} bundle, {months} month(s) after its refit month, by when the next"
+            f" monthly bundle should exist. {consequence}; deploy the current month's bundle."
+        )
+
+
 def refuse_a_forecast_before_the_refit_time(
     *, asset_name: str, refit_month: str, refit_time_utc: datetime, partition_key: str
 ) -> None:

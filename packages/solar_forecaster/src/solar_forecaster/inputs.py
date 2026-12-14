@@ -57,10 +57,6 @@ SUMMARISED_VARIABLES: Final[tuple[str, ...]] = (
 )
 """The per-member variables whose member mean and standard deviation the summary takes."""
 
-FORECAST_INIT_HOUR_UTC: Final[int] = 12
-"""The forecast's origin, in hours after the day's 00Z run. The package cannot import the Dagster
-application's copy, so `tests/test_solar_forecast_assets.py` asserts that the two are equal."""
-
 FORECAST_HALF_HOURS: Final[int] = 671
 """The half-hours of one farm's forecast: 12:30 UTC on the day to 11:30 UTC 14 days later."""
 
@@ -74,10 +70,6 @@ class InputMatrix:
     `FEATURE_COLUMNS` column (Float64, null where no run covers the half-hour); `lead_hours`
     (Float64, the end label minus the weather run's initialisation, null with no run); `daylight`
     and `covered` (Boolean)."""
-    weather_to_power_raw: np.ndarray
-    """Float64 (rows, columns) of `weather_to_power`'s columns, in its `columns.json` order."""
-    weather_to_power_standardised: np.ndarray
-    """`weather_to_power_raw` standardised with `weather_to_power`'s standardisers."""
 
     @property
     def runs_the_model(self) -> np.ndarray:
@@ -112,10 +104,12 @@ def relative_humidity(*, temp: pl.Expr, dew_point: pl.Expr, physics: PhysicsConf
     )
 
 
-def forecast_valid_times(nwp_init_time: datetime) -> list[datetime]:
-    """Return the `FORECAST_HALF_HOURS` end labels of the forecast from the day's 00Z run."""
-    origin = nwp_init_time + timedelta(hours=FORECAST_INIT_HOUR_UTC)
-    return [origin + timedelta(minutes=30 * step) for step in range(1, FORECAST_HALF_HOURS + 1)]
+def forecast_valid_times(power_fcst_init_time: datetime) -> list[datetime]:
+    """Return the `FORECAST_HALF_HOURS` end labels of the forecast after its origin."""
+    return [
+        power_fcst_init_time + timedelta(minutes=30 * step)
+        for step in range(1, FORECAST_HALF_HOURS + 1)
+    ]
 
 
 def _member_summary(
@@ -197,9 +191,9 @@ def build_inputs(
     native: pl.DataFrame,
     bundle: SolarBundle,
     weather_init_time: datetime | None,
-    nwp_init_time: datetime,
+    power_fcst_init_time: datetime,
 ) -> InputMatrix:
-    """Return the inputs of the forecast from the day's 00Z run, using one run's weather.
+    """Return the inputs of the forecast from one origin, using one run's weather.
 
     The rows are every farm times every half-hour of the forecast, whatever the weather: a stale
     run, a truncated run, or no run at all still gives all the rows, and a row no run covers is
@@ -211,12 +205,12 @@ def build_inputs(
             `valid_time`, and the `WEATHER_COLUMNS`; only the run at `weather_init_time` is read.
         bundle: The bundle's farms, constants, and standardisers.
         weather_init_time: The 00Z run the weather comes from, or `None` when no run is usable.
-        nwp_init_time: The day's 00Z run, which sets the forecast's half-hours.
+        power_fcst_init_time: The forecast's origin, which sets its half-hours.
 
     Returns:
         The input matrix.
     """
-    valid_times = forecast_valid_times(nwp_init_time)
+    valid_times = forecast_valid_times(power_fcst_init_time)
     rows = _sun(farms=bundle.farms, valid_times=valid_times)
     statistics = [
         f"{statistic}_{name}" for statistic in ("mean", "std") for name in SUMMARISED_VARIABLES
@@ -260,18 +254,13 @@ def build_inputs(
         (pl.col("lead_hours") <= bundle.trained_lead_hours).fill_null(value=False),
         *(pl.col(column).is_finite().fill_null(value=False) for column in sorted(read)),
     )
-    rows = rows.select(
-        "time_series_id",
-        "valid_time",
-        *(pl.col(column).cast(pl.Float64) for column in FEATURE_COLUMNS),
-        "lead_hours",
-        "daylight",
-        covered=covered,
-    )
-    stage = bundle.weather_to_power
-    raw = rows.select(stage.columns).to_numpy().astype(np.float64)
     return InputMatrix(
-        rows=rows,
-        weather_to_power_raw=raw,
-        weather_to_power_standardised=(raw - stage.mean) / stage.std,
+        rows=rows.select(
+            "time_series_id",
+            "valid_time",
+            *(pl.col(column).cast(pl.Float64) for column in FEATURE_COLUMNS),
+            "lead_hours",
+            "daylight",
+            covered=covered,
+        )
     )

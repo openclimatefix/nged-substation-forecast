@@ -247,12 +247,6 @@ takes those quantiles. A night half-hour, with the sun at or below the horizon a
 zero. The demand forecast fills the same gap with the training mean of each weather input instead,
 because the demand model reads lags that still carry information without the weather.
 
-**The model runs in two stages, both inside the image.** `weather_to_power` reads the ensemble's
-mean and spread of the weather, a simple physics model of the panel's output, and the sun's
-position, and gives a mixture of three distributions, from which 13 quantiles are read. The
-calibrator then rescales each quantile's distance from the median. Both stages are plain PyTorch
-forward passes in `packages/solar_forecaster`, with each stage's seeds averaged level by level.
-
 ## Send telemetry to Sentry
 
 Sentry carries both "we broke" and "the weather feed is late", and they need different responses, so
