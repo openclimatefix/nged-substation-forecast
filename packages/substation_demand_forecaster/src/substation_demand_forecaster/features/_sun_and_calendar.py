@@ -5,42 +5,15 @@ from datetime import timedelta
 import holidays
 import numpy as np
 import polars as pl
-from pvlib import spa
+from forecaster_common.sun_position import solar_position
 
 from substation_demand_forecaster.bundle import CALENDAR_TIMEZONE, CalendarConfig
 from substation_demand_forecaster.features._common import (
     _HAURWITZ_EXPONENT,
     _HAURWITZ_W_M2,
-    _SPA_ATMOSPHERIC_REFRACTION_DEG,
-    _SPA_DELTA_T_S,
-    _SPA_PRESSURE_MBAR,
-    _SPA_TEMPERATURE_C,
     SUN_OFFSET,
 )
 from substation_demand_forecaster.features._time import _series_of_microseconds
-
-
-# Production computes the sun's position twice: here, with pvlib's SPA, and in
-# `ml_core.features._radiation._half_hour_clear_sky`, with a NOAA approximation. Issue #1744
-# (https://github.com/openclimatefix/nged-substation-forecast/issues/1744), under the v1.1 epic,
-# tracks refactoring the two into one shared sun-position function.
-def _solar_position(*, microseconds: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
-    """Return the apparent zenith and azimuth in degrees at UTC stamps, shape (2, n).
-
-    The angles come from pvlib's solar position algorithm (SPA).
-    """
-    position = spa.solar_position(
-        microseconds.astype(np.float64) / 1e6,
-        latitude,
-        longitude,
-        0.0,
-        _SPA_PRESSURE_MBAR,
-        _SPA_TEMPERATURE_C,
-        _SPA_DELTA_T_S,
-        _SPA_ATMOSPHERIC_REFRACTION_DEG,
-    )
-    apparent_zenith, azimuth = position[0], position[4]
-    return np.stack([apparent_zenith, azimuth])
 
 
 def sun_columns(*, valid_microseconds: np.ndarray, latitude: float, longitude: float) -> np.ndarray:
@@ -57,7 +30,7 @@ def sun_columns(*, valid_microseconds: np.ndarray, latitude: float, longitude: f
     Returns:
         Float64 (n, 3).
     """
-    zenith, azimuth = _solar_position(
+    zenith, azimuth = solar_position(
         microseconds=valid_microseconds - int(SUN_OFFSET / timedelta(microseconds=1)),
         latitude=latitude,
         longitude=longitude,
@@ -71,7 +44,7 @@ def clear_sky_w_m2(
     *, valid_microseconds: np.ndarray, latitude: float, longitude: float
 ) -> np.ndarray:
     """Return Haurwitz clear-sky irradiance at each half-hour's midpoint, 0 with the sun down."""
-    zenith, _ = _solar_position(
+    zenith, _ = solar_position(
         microseconds=valid_microseconds - int(SUN_OFFSET / timedelta(microseconds=1)),
         latitude=latitude,
         longitude=longitude,

@@ -1,10 +1,8 @@
-"""Unit tests of the bundle loader, the ENS summary, and the neural network's read-out."""
+"""Unit tests of the bundle loader, the ENS summary, and the neural network's forecast."""
 
 import json
-import math
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from statistics import NormalDist
 
 import numpy as np
 import polars as pl
@@ -12,6 +10,7 @@ import pytest
 import torch
 from _primary_substation_nn_v1_bundle_test_data import write_bundle
 from contracts.weather_schemas import ECMWF_ENS_LEAD_TIME_HOURS
+from forecaster_common.mixture_quantiles import mixture_quantiles
 from substation_demand_forecaster.bundle import (
     PUBLICATION_DELAY,
     SUMMARY_HORIZON,
@@ -21,33 +20,9 @@ from substation_demand_forecaster.bundle import (
 )
 from substation_demand_forecaster.ens_summary import SOURCE_COLUMNS, SUMMARY_COLUMNS, summarise_runs
 from substation_demand_forecaster.features import PRIMARY_SUBSTATION_NN_V1_COLUMNS, ExpectedRows
-from substation_demand_forecaster.neural_network import forecast, forward, mixture_quantiles
+from substation_demand_forecaster.neural_network import forecast, forward
 
 _LEVELS = (0.01, 0.1, 0.5, 0.9, 0.99)
-
-
-def test_one_component_mixture_gives_the_normal_quantiles(bundle: Bundle) -> None:
-    raw = torch.tensor([[60.0, 0.0, 0.0, 0.7, 0.0, 0.0, math.log(1.3), 0.0, 0.0]])
-    out = mixture_quantiles(raw=raw, levels=_LEVELS, config=bundle.neural_net)
-    expected = [NormalDist(mu=0.7, sigma=1.3).inv_cdf(level) for level in _LEVELS]
-    np.testing.assert_allclose(out[0].numpy(), expected, rtol=0, atol=1e-5)
-
-
-def test_three_component_mixture_clamps_log_std_and_inverts_the_cdf(bundle: Bundle) -> None:
-    logits, means, log_stds = [0.2, -0.4, 1.1], [-1.0, 0.5, 2.0], [-4.0, 0.1, 3.5]
-    raw = torch.tensor([logits + means + log_stds])
-    # The widest component's standard deviation of e^3 puts the outer levels beyond the
-    # bisection range of 40, so the test reads the central levels.
-    levels = (0.2, 0.35, 0.5, 0.65, 0.8)
-    out = mixture_quantiles(raw=raw, levels=levels, config=bundle.neural_net)[0].numpy()
-    weights = np.exp(logits) / np.exp(logits).sum()
-    stds = np.exp(np.clip(log_stds, -3.0, 3.0))
-    for q, level in zip(out, levels, strict=True):
-        cdf = sum(
-            w * NormalDist(mu=m, sigma=s).cdf(q)
-            for w, m, s in zip(weights, means, stds, strict=True)
-        )
-        assert math.isclose(cdf, level, abs_tol=1e-6)
 
 
 def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle: Bundle) -> None:
@@ -75,7 +50,15 @@ def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle:
             w=weights, x=torch.from_numpy(matrix), primary=torch.from_numpy(primary),
             expected=(zeros, zeros), config=bundle.neural_net,
         )  # fmt: skip
-        standardised = mixture_quantiles(raw=raw, levels=_LEVELS, config=bundle.neural_net).numpy()
+        config = bundle.neural_net
+        standardised = mixture_quantiles(
+            raw=raw,
+            levels=_LEVELS,
+            mixture_components=config.mixture_components,
+            log_std_clamp=config.log_std_clamp,
+            bisection_range=config.bisection_range,
+            bisection_steps=config.bisection_steps,
+        ).numpy()
         expected = np.sort(standardised * std + mean, axis=1)
         np.testing.assert_allclose(out.per_seed[seed], expected, rtol=0, atol=1e-6)
     assert not np.allclose(out.per_seed[0], out.per_seed[1])
