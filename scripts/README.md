@@ -105,8 +105,8 @@ explanatory plots.
 ## `maintenance/` — looking after the workstation
 
 - `backup_workstation.py` — **run once a day by the systemd user units in `systemd/`.** Copies
-  `data/`, `mlruns/`, `literature/`, Dagster's run history, the credential files, and the MLflow
-  database into a dated snapshot on the workstation's backup disk, hard-linking every file unchanged
-  since the previous snapshot. [Backing up the
+  `data/`, `~/cold-ml-experiments/`, `mlruns/`, `literature/`, Dagster's run history, the
+  credential files, and the MLflow database into a dated snapshot on the workstation's backup disk,
+  hard-linking every file unchanged since the previous snapshot. [Backing up the
   workstation](https://openclimatefix.github.io/nged-substation-forecast/live_service/backup/)
   covers running it and restoring from it.

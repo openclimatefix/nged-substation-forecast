@@ -48,6 +48,8 @@ The script writes one snapshot directory per run, named after the time in UTC, s
 
 - `data_internal/` — the whole of `data/`: the NWP and NGED power tables, `power_forecasts`,
   `forecast_metrics`, and the research outputs under `data/studies/`
+- `cold_ml_experiments/` — `~/cold-ml-experiments/`, the experiment folders below 500 that
+  `data/ml-experiments/` links to
 - `mlruns/` — the MLflow artifacts, which hold the trained models
 - `literature/` — the git-ignored library of papers and reference documents
 - `dagster_history/` and `dagster_home/` — Dagster's run history and its `$DAGSTER_HOME` directory
@@ -119,6 +121,14 @@ corrupts the restored copy:
 rm -f mlflow.db-wal mlflow.db-shm mlflow.db-journal
 cp "${SNAPSHOT:?}/mlflow.db" mlflow.db
 rsync -aH --delete "${SNAPSHOT:?}/mlruns/" mlruns/
+```
+
+Restore the experiment folders below 500 from `cold_ml_experiments/`, because the copy of
+`data/ml-experiments/` in `data_internal/` holds only a symlink to each of those folders. The
+symlinks are absolute paths under `~/cold-ml-experiments/`, so restore the folders to that path:
+
+```bash
+rsync -aH --delete "${SNAPSHOT:?}/cold_ml_experiments/" ~/cold-ml-experiments/
 ```
 
 Restore Dagster's history the same way, with `dg dev` stopped, and copy the credential files back
