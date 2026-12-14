@@ -3,13 +3,13 @@
 Each member is interpolated to half-hours on its own, wind speed is derived from each member's
 interpolated components, and only then are the member mean and the population standard deviation
 taken. The order matters because averaging the members first biases the wind speed, as
-`forecaster_common.ens_summary` records.
+`forecaster_common.nwp_ens_processing` records.
 """
 
 from typing import Final
 
 import polars as pl
-from forecaster_common.ens_summary import summarise_members, upsample_members
+from forecaster_common.nwp_ens_processing import summarise_members, upsample_members
 
 from substation_demand_forecaster.bundle import PUBLICATION_DELAY, SUMMARY_HORIZON
 

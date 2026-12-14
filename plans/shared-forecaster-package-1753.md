@@ -70,7 +70,7 @@ function in `_radiation.py`, the quantile contracts, and the metrics. `ml_core` 
 dependency, so the mixture read-out, which is `torch` code, stays out of it.
 
 **Overlap with issue 1725.** This refactor does not move the upsample. After it, the upsample has
-one caller outside `ml_core` (`forecaster_common.ens_summary`) instead of one in
+one caller outside `ml_core` (`forecaster_common.nwp_ens_processing`) instead of one in
 `substation_demand_forecaster.ens_summary`, so issue 1725 still changes exactly one import.
 
 ## Solution
@@ -83,7 +83,7 @@ To forecast the 16 Primaries, `live_primary_substation_forecasts` calls
 `substation_demand_forecaster.ens_summary.summarise_runs` exactly as today. `summarise_runs` now
 makes three calls:
 
-1. `forecaster_common.ens_summary.upsample_members(nwp, sites, source_columns=...)` selects the
+1. `forecaster_common.nwp_ens_processing.upsample_members(nwp, sites, source_columns=...)` selects the
    `source_columns` from the `nwp` rows, joins each site to its H3 cell, upsamples each member to
    half-hours with `_upsample_nwp_to_half_hourly`, and renames each `nwp` column to its variable
    name. Demand passes the six served variables plus the two wind components (identity names). The
@@ -93,7 +93,7 @@ makes three calls:
 2. Demand adds `wind_speed_10m` from the two components with an ordinary `.with_columns`, as today.
    The solar forecaster will add its physics-based power and its Faiman cell temperature at this
    point, so each per-member variable is derived before the members are averaged.
-3. `forecaster_common.ens_summary.summarise_members(half_hourly, variables=..., origin_offset=...,
+3. `forecaster_common.nwp_ens_processing.summarise_members(half_hourly, variables=..., origin_offset=...,
    horizon=...)` keeps the valid times in `(init + origin_offset, init + origin_offset + horizon]`,
    takes the member mean and the population standard deviation of each of the `variables`, casts the
    summary columns to Float32, and sorts. Demand passes `WEATHER_VARIABLES`,
@@ -133,7 +133,7 @@ dropping `h3_index` and renaming `init_time` before the call.
 - `pyproject.toml`: build backend `uv_build`, as `weather_utils` and the demand package use;
   dependencies `ml_core`, `numpy`, `polars`, `pvlib==0.16.1`, `torch==2.15.0`, with the comment on
   why pvlib and torch are pinned moved from the demand package.
-- `ens_summary.py`: `upsample_members(nwp, sites, *, source_columns) -> pl.LazyFrame` and
+- `nwp_ens_processing.py`: `upsample_members(nwp, sites, *, source_columns) -> pl.LazyFrame` and
   `summarise_members(half_hourly, *, variables, origin_offset, horizon) -> pl.LazyFrame`, and the
   module docstring's account of why each member is upsampled before the mean (experiment 705's
   4.24 m/s finding).
@@ -195,7 +195,7 @@ The demand golden tests are the proof that no forecast changes: 31 tests pass on
 December bundle (run 2026-12-11), and the same 31 must pass, none skipped, before every push. The
 golden test file is not edited, so it tests the demand package through its unchanged public names.
 
-- **New `packages/forecaster_common/tests/test_ens_summary.py`:**
+- **New `packages/forecaster_common/tests/test_nwp_ens_processing.py`:**
     - `test_upsample_members_keeps_each_member_and_the_std_is_the_population_one` upsamples two members
       with a `sites` frame of its own, derives a product of two columns between the two calls, and
       asserts the summary mean equals the mean of the per-member products and the standard deviation

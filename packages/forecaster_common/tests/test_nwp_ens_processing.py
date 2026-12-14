@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import polars as pl
-from forecaster_common.ens_summary import summarise_members, upsample_members
+from forecaster_common.nwp_ens_processing import summarise_members, upsample_members
 
 _INIT = datetime(2026, 4, 17, tzinfo=UTC)
 _SITES = pl.DataFrame(
