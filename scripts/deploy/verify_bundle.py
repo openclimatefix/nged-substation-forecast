@@ -7,9 +7,9 @@ image leaves out the bundle's `fixtures/` folder and its `.pt` weights, which on
 
 Exits 1 with one line per fault if a file's SHA-256 differs from `manifest.json`, a file the
 image needs is missing, the image holds a file the manifest does not list, or an installed
-library's version differs from the version research exported the bundle with. A bundle that does
-not use `holidays` or `pvlib` says so in its manifest's `libraries_not_applicable` list. Exits
-non-zero, with a traceback, if `load_bundle` or `require_servable_bundle` rejects the bundle.
+library's version differs from the version research exported the bundle with, unless the
+manifest's `libraries_not_applicable` list names `holidays` or `pvlib` as unused by the bundle.
+Exits non-zero, with a traceback, if `load_bundle` or `require_servable_bundle` rejects the bundle.
 """
 
 import hashlib

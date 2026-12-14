@@ -136,6 +136,33 @@ def test_torch_is_compared_without_its_local_label(bundle_dir: Path) -> None:
         assert verify_bundle.library_faults(bundle_dir) == []
 
 
+@pytest.mark.parametrize("installed", ["2.15.0", "2.15.0+cpu"], ids=["no label", "cpu label"])
+def test_the_installed_torch_label_is_ignored_too(
+    bundle_dir: Path, monkeypatch: pytest.MonkeyPatch, installed: str
+) -> None:
+    real_version = verify_bundle.metadata.version
+    monkeypatch.setattr(
+        verify_bundle.metadata,
+        "version",
+        lambda name: installed if name == "torch" else real_version(name),
+    )
+    _seal(bundle_dir, library_versions=_installed_versions() | {"torch": "2.15.0+cu130"})
+    assert verify_bundle.library_faults(bundle_dir) == []
+
+
+def test_listing_torch_does_not_stop_a_torch_mismatch_from_being_reported(
+    bundle_dir: Path,
+) -> None:
+    _seal(
+        bundle_dir,
+        library_versions=_installed_versions() | {"torch": "1.0.0+cu130"},
+        libraries_not_applicable=["torch"],
+    )
+    lines = verify_bundle.library_faults(bundle_dir)
+    assert any("libraries_not_applicable names torch" in line for line in lines)
+    assert any("torch" in line and "1.0.0" in line for line in lines)
+
+
 def test_a_library_the_bundle_does_not_use_is_skipped_when_the_manifest_says_so(
     bundle_dir: Path,
 ) -> None:
