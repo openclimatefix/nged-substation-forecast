@@ -5,7 +5,9 @@ which otherwise defaults to `solar_bundle` under the local artifacts folder. The
 directory holds no fixtures. The fixtures are computed from NGED telemetry-trained weights on real
 weather, so they are not committed and the tests run on the workstation only. The tests read the
 weather from production's own `nwp` Delta table (through `get_settings()`), so they test the real
-read path, including the choice of weather run. The fixtures are the expected values only.
+read path, including the choice of weather run. Each origin reads the table only up to the
+weather run its `outputs_contract.parquet` names, so an origin built from an older run stays
+reproducible after the table gains that day's run. The fixtures are the expected values only.
 
 Each fixture origin is a directory `fixtures/solar_farm_nn_v1/origin=<YYYY-MM-DD>/` whose parquet
 files are keyed by `time_series_id` and `valid_time`:
@@ -79,10 +81,14 @@ def bundle() -> SolarBundle:
 
 def _build(*, fixture: Path, bundle: SolarBundle) -> Run:
     day = datetime.fromisoformat(fixture.name.removeprefix("origin=")).replace(tzinfo=UTC)
+    # The `nwp` table gains every past day's run, so a fixture made from an older run would see a
+    # fresher one. Reading only up to the fixture's own run reproduces the stale case.
+    (fixture_run,) = pl.read_parquet(fixture / "outputs_contract.parquet")["nwp_init_time"].unique()
     native = solar_forecast_assets._read_native_nwp(
-        settings=get_settings(), bundle=bundle, nwp_init_time=day
+        settings=get_settings(), bundle=bundle, nwp_init_time=fixture_run
     )
     weather_init_time = solar_forecast_assets.choose_weather_run(native)
+    assert weather_init_time == fixture_run
     matrix = build_inputs(
         native=native,
         bundle=bundle,
