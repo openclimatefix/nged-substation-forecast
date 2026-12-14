@@ -28,15 +28,15 @@ stack runs in — bring one up first:
   plane](connecting.md).
 
 Either UI shows every asset, most of which are nothing to do with running the service. Paste
-`tag:layer=production` into the asset-selection box to cut the view down to the five assets the
+`tag:layer=production` into the asset-selection box to cut the view down to the six assets the
 deployment runs: `power_time_series_and_metadata`, `clean_nged_power_data`, `h3_grid_weights`,
-`ecmwf_ens`, and `live_primary_substation_forecasts`. `tag:layer=research` is the rest: the
-cross-validation assets, which need MLflow and so run on your laptop whichever environment runs the
-ingest.
+`ecmwf_ens`, `live_primary_substation_forecasts`, and `live_solar_forecasts`.
+`tag:layer=research` is the rest: the cross-validation assets, which need MLflow and so run on your
+laptop whichever environment runs the ingest.
 
 ## The schedules
 
-Three schedules run the whole recurring pipeline. All three need the Dagster daemon running (see
+Four schedules run the whole recurring pipeline. All four need the Dagster daemon running (see
 [Prerequisites](#prerequisites-a-running-dagster-instance) above) to fire on time:
 
 - `power_time_series_and_metadata_schedule` fires at :55 past every hour. Its job runs
@@ -48,6 +48,9 @@ Three schedules run the whole recurring pipeline. All three need the Dagster dae
   `live_primary_substation_forecasts` partition, which forecasts from the 00Z run that `ecmwf_ens`
   has normally written by then. [The daily Primary substation
   forecast](#the-daily-primary-substation-forecast) below covers that asset.
+- `live_solar_forecasts_schedule` fires daily at 12:00 UTC and materialises today's
+  `live_solar_forecasts` partition, from the same 00Z run. [The daily solar
+  forecast](#the-daily-solar-forecast) below covers that asset.
 
 Nothing downstream waits on another job's run status: an asset that reads the ingested tables runs
 against whatever is already on disk — see [Inherent Stability → The
@@ -506,10 +509,14 @@ asset raises too on a partition whose 12:00 UTC origin is before the bundle's re
 ### Installing a new monthly bundle
 
 **A new monthly bundle reaches the service only through a new image.** The research repository
-exports one bundle per monthly refit. The image tag names both the code and the bundle, as
-`<git commit>-r<model_release>-<research commit>-<refit month>`, so a refit with no code change
-still gets a new tag. The previous image therefore stays in the Elastic Container Registry (ECR)
-under its own tag, ready for a rollback.
+exports one bundle per monthly refit of each neural network: the Primary substation neural net v1
+and the Solar farm neural net v1. The image carries one bundle of each. The image tag names the code
+and both bundles, as `<git commit>-d<demand model_release>-s<solar model_release>`, so a refit of
+either bundle with no code change still gets a new tag. The previous image therefore stays in the
+Elastic Container Registry (ECR) under its own tag, ready for a rollback.
+
+These steps install a demand bundle. A solar bundle is installed the same way, with the
+differences that [Installing a new solar bundle](#installing-a-new-solar-bundle) lists.
 
 **Every refit raises `model_release` by one.** The forecast rows carry `model_release` as
 `power_fcst_model_version`, and that column is the only field in `power_forecasts` that tells one
@@ -535,12 +542,13 @@ bundle's rows from another's. The research repository sets `model_release` in th
     `primary_substation_bundle` under the local artifacts folder, and skip when that directory
     holds no fixtures. A test run that reports only skips has therefore tested nothing.
 
-3. **Build, verify, push, and deploy the image** with the bundle directory as the scripts' one
-   argument, following [Redeploying new code](aws.md#redeploying-new-code). The build copies the
-   bundle into the image, leaving out the fixtures and the PyTorch checkpoints. The build then
-   checks every file's SHA-256 hash against the manifest, checks the image's `torch`, `holidays`,
-   and `pvlib` versions against the versions the manifest records, and loads the bundle the way the
-   asset does. A bundle that does not use `holidays` or `pvlib` lists that library in the manifest's
+3. **Build, verify, push, and deploy the image** with the demand and solar bundle directories as
+   the scripts' two arguments, following [Redeploying new code](aws.md#redeploying-new-code). The
+   build copies each bundle into the image, leaving out the fixtures and the PyTorch checkpoints.
+   The build then checks every file's SHA-256 hash against the manifest, checks the image's
+   `torch`, `holidays`, and `pvlib` versions against the versions the manifest records, and loads
+   the bundle the way its asset does. A bundle that does not use `holidays` or `pvlib` lists that
+   library in the manifest's
    `libraries_not_applicable` list, and the check then skips that library. A bundle whose manifest
    records `holiday_calendar_sha256` passes with a different or unrecorded `holidays` version, as
    long as the image's `holidays` gives the same England bank holidays for the years the manifest
@@ -570,6 +578,84 @@ The research commit is the first 8 characters of the manifest's `research_git.co
 |---|---|---|---|---|
 | 0 | 2026-10 | 2026-10-01 00:00 | 705, re-exported by 727 and 741 | `246984d2` |
 | 1 | 2026-12 | 2026-12-08 00:00 | 774, re-exported by 727 and 741 | `c50e2705` |
+
+## The daily solar forecast
+
+**Trigger:** a Sentry event tagged `degraded_asset:live_solar_forecasts`, a missed check-in on the
+`live-solar-forecasts` cron monitor, or a new monthly solar bundle to deploy.
+
+**`live_solar_forecasts` writes one 14-day forecast per day for each metered solar farm the bundle
+names.** Each run writes 671 half-hourly rows per farm to the `power_forecasts` table, with
+`power_fcst_init_time` at 12:00 UTC on the partition's day and valid times from 12:30 UTC that day
+to 11:30 UTC 14 days later. The rows carry `experiment_name="solar_farm_forecaster"`,
+`power_fcst_model_name="solar_forecaster"`, and `fold_id="live"`. The `power_fcst_model_version`
+column holds the deployed solar bundle's `model_release`. The 13 quantile columns are in megawatts,
+sorted, at least zero, and at most 1.025 times the farm's scale in the bundle. Re-materialising a
+partition replaces that `power_fcst_init_time`'s rows of this asset only.
+
+**The asset reads two inputs, and no power data:**
+
+- the day's 00Z ENS run and the 13 daily runs before the day's run, in the farms' H3 cells, from the
+  `nwp` table that `ecmwf_ens` writes;
+- the bundle of the Solar farm neural net v1, a directory that the production image carries at
+  `/app/solar_bundle`. The bundle holds the farms with their locations and scales, each seed's
+  weights for the two stages of the neural network, the standardisers, the recipe's constants, and
+  each farm's climatology quantiles for every month and half-hour of day.
+
+**A half-hour whose midpoint has the sun at or below the horizon is zero at every quantile.** A
+daylight half-hour that no ENS run covers within the trained lead of 347.5 hours, or for which no
+member has a finite value of an input, takes the farm's climatology quantiles from the bundle. A
+NaN or infinite value in one member is left out of the ensemble mean and spread.
+
+**Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the ENS run the
+forecast's weather came from, as for the Primary substation forecast. `none` means no run in the 14
+runs read was usable, and every daylight half-hour took the climatology quantiles. The metadata also
+gives `n_rows`, `n_time_series`, the bundle's `model_release`, `research_commit`, and
+`refit_month`, and two counts: `n_daylight_rows`, the daylight half-hours across all the farms, and
+`n_climatology_rows`, the daylight half-hours filled from the climatology table. On a normal day
+`n_climatology_rows` is 0, because the day's run covers every half-hour of the forecast.
+
+**The sensor `rerun_live_solar_forecasts_on_the_day_run` reruns today's forecast once the day's ENS
+run lands late**, under the same rule as the [Primary substation forecast's
+sensor](#the-daily-primary-substation-forecast). The sensor starts stopped, and [Step 16 of the AWS
+runbook](aws.md#step-16-turn-on-the-schedules-and-verify-end-to-end) switches it on with the
+schedules.
+
+**A missed check-in on `live-solar-forecasts` means no solar forecast landed today.** The causes
+and the first place to look are the same as for the Primary substation forecast's check-in, which
+[The daily Primary substation forecast](#the-daily-primary-substation-forecast) describes.
+
+**Each degradation reaches Sentry tagged `degraded_asset:live_solar_forecasts`.** Sentry groups the
+events by kind. None of the four kinds stops the forecast:
+
+| Kind | What happened | What the asset did | What to do |
+|---|---|---|---|
+| `day_run_missing` | The day's 00Z run was not in the `nwp` table when the forecast ran, or had no rows after its 09:00 UTC native origin in the farms' H3 cells | Forecast at once from the freshest usable run from the 13 days before the day's run, whose date and age in missed runs the message names. A run k days old does not reach the last k days of the forecast within the trained lead, so their daylight half-hours took the climatology quantiles; the message gives the count. With no usable run, every daylight half-hour took the climatology quantiles, and the rows' `nwp_init_time` is null. Either way the forecast was written, and today's partition checked in | Recover the `ecmwf_ens` partition. For today, the rerun sensor then reruns the forecast; for a past day, materialise that day's `live_solar_forecasts` partition |
+| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | Forecast from the values present: the mean and spread are those of the members with a finite value, and a lead missing from every member is interpolated from its neighbours, except for radiation. A daylight half-hour left with no value for an input took the climatology quantiles, and `climatology_rows` counts it | Chase Dynamical.org, then re-materialise the `ecmwf_ens` partition and then the `live_solar_forecasts` partition once the complete run is republished |
+| `climatology_rows` | Some daylight half-hours within the trained lead of the run used have no finite value from any member for an input: a radiation lead is missing or non-finite in every member, the farm's cell is missing, or the run stops short. The message counts them per time series | Filled those half-hours from the climatology quantiles | As for `day_run_incomplete` |
+| `bundle_stale` | The day's run falls 2 or more months after the solar bundle's refit month, or 1 month after it and after the 7th of the month | Forecast with the old bundle | [Install the current month's solar bundle](#installing-a-new-solar-bundle) |
+
+**Storage faults, report failures, and our own faults are handled as for the Primary substation
+forecast.** The asset raises on a bundle that is missing or has an unknown format
+version, component kind, quantile level, or input column, on output that fails the `PowerForecast`
+contract, and on a partition whose 12:00 UTC origin is before the bundle's refit time.
+
+### Installing a new solar bundle
+
+**A solar bundle is installed with the steps of [Installing a new monthly
+bundle](#installing-a-new-monthly-bundle), with three differences:**
+
+- steps 1 and 5 use a "Released solar bundles" table in place of the [released
+  bundles](#released-bundles) table, and the first solar release adds that table to this page;
+- step 2 runs the solar golden tests, which read the `nwp` table under `DATA_PATH_INTERNAL` and skip
+  when the bundle holds no fixtures:
+
+    ```bash
+    SOLAR_BUNDLE_PATH=<solar-bundle-dir> uv run pytest tests/test_solar_forecaster_golden.py
+    ```
+
+- the solar bundle records no `holidays` version and lists `holidays` in its manifest's
+  `libraries_not_applicable` list, because the solar recipe reads no calendar.
 
 ## Inspecting forecasts
 
@@ -613,6 +699,11 @@ the forecast recover differently:
   by name a partition whose earlier forecast was made from an older ENS run or from average weather,
   because the partition counts as materialised (see [The daily Primary substation
   forecast](#the-daily-primary-substation-forecast)).
+- **`live_solar_forecasts`** has the same daily partitions too, and is backfilled the same way.
+  Select by name a partition whose earlier forecast was made from an older ENS run or from the
+  climatology table alone (see [The daily solar forecast](#the-daily-solar-forecast)).
+
+The rest of this section applies to both forecast assets, each with its own bundle.
 
 **A backfill of the forecast sends no Sentry check-in, and does not retry a run more than 36 hours
 old.** Only today's partition sends a check-in. When a backfill's own 00Z run is absent from the

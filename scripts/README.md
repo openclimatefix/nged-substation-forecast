@@ -56,24 +56,26 @@ report as over-long. The sixth module is a library with no command line of its o
 ## `deploy/` — the two commands that ship a new production image
 
 Both scripts are run by hand by a person deploying the code, in the order given. Each script takes
-one argument, `<bundle-dir>`: the directory of the exported Primary substation neural net v1 bundle,
-which holds the bundle's `manifest.json`. Everything else is derived, so that nothing can be
-mistyped or drift. The two scripts together are the recurring half of the runbook at [Setting up the
+two arguments, `<demand-bundle-dir>` and `<solar-bundle-dir>`: the directories of the exported
+Primary substation neural net v1 bundle and Solar farm neural net v1 bundle, each holding the
+bundle's `manifest.json`. Everything else is derived, so that nothing can be mistyped or drift. The
+two scripts together are the recurring half of the runbook at [Setting up the
 live service on AWS](https://openclimatefix.github.io/nged-substation-forecast/live_service/aws/):
 the one-time infrastructure steps around those two scripts stay in the AWS console.
 
-Both scripts tag the image `<git commit>-r<model_release>-<research commit>-<refit month>`, as in
-`13932888-r0-246984d2-202610`: the first 8 characters of the git commit, the bundle's
-`model_release`, the first 8 characters of the research commit that trained the bundle, and the
-bundle's `refit_month` as `YYYYMM`. `_image_tag.sh` derives the tag for both scripts.
+Both scripts tag the image `<git commit>-d<demand model_release>-s<solar model_release>`, as in
+`13932888-d1-s2`: the first 8 characters of the git commit, then the `model_release` of the demand
+bundle and of the solar bundle. Every refit raises its bundle's `model_release` by one, so a refit
+gets a new tag. `_image_tag.sh` derives the tag for both scripts.
 
-- `build_and_verify_image.sh <bundle-dir>` — builds the production image with the bundle inside,
-  then smoke-tests the image with no network access. The smoke test runs `dagster definitions
-  validate`, so an import of a missing module fails the build rather than the deployed service, and
-  runs `verify_bundle.py`, which checks the bundle's files and library versions and loads the
-  bundle.
-- `push_and_deploy_image.sh <bundle-dir>` — pushes that image to the Elastic Container Registry and
-  registers a new Elastic Container Service task-definition revision pointing at the pushed image.
+- `build_and_verify_image.sh <demand-bundle-dir> <solar-bundle-dir>` — builds the production image
+  with both bundles inside, then smoke-tests the image with no network access. The smoke test runs
+  `dagster definitions validate`, so an import of a missing module fails the build rather than the
+  deployed service, and runs `verify_bundle.py` on each bundle to check the bundle's component kind,
+  files, and library versions and to load the bundle.
+- `push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>` — pushes that image to the
+  Elastic Container Registry and registers a new Elastic Container Service task-definition revision
+  pointing at the pushed image.
 
 ## `forecasting/` — study scoring and NWP-table maintenance scripts
 

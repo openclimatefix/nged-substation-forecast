@@ -12,6 +12,7 @@ from typing import Final
 
 import pytest
 from _primary_substation_nn_v1_bundle_test_data import write_bundle
+from _solar_farm_nn_v1_bundle_test_data import write_solar_bundle
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "deploy" / "verify_bundle.py"
 
@@ -79,7 +80,35 @@ def bundle_dir(tmp_path: Path) -> Path:
 
 def test_a_sealed_bundle_has_no_faults_and_loads(bundle_dir: Path) -> None:
     assert verify_bundle.bundle_faults(bundle_dir) == []
-    assert verify_bundle.main(bundle_dir) == 0
+    assert verify_bundle.main(bundle_dir, "primary_substation_nn_v1") == 0
+
+
+def test_a_solar_bundle_that_lists_holidays_as_not_applicable_loads_with_the_solar_loader(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_solar_bundle(tmp_path / "solar_bundle")
+    versions = _installed_versions()
+    del versions["holidays"]
+    _seal(root, library_versions=versions, libraries_not_applicable=["holidays"])
+    assert verify_bundle.main(root, "solar_farm_nn_v1") == 0
+    assert "2 solar farms, 2 weather_to_power seeds, 2 calibrator seeds" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("bundle", "expected_kind"),
+    [("demand", "solar_farm_nn_v1"), ("solar", "primary_substation_nn_v1")],
+)
+def test_a_bundle_at_the_other_assets_path_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], bundle: str, expected_kind: str
+) -> None:
+    root = (
+        write_bundle(tmp_path / "bundle")
+        if bundle == "demand"
+        else write_solar_bundle(tmp_path / "bundle")
+    )
+    _seal(root)
+    assert verify_bundle.main(root, expected_kind) == 1
+    assert f"this path must hold {expected_kind!r}" in capsys.readouterr().err
 
 
 def test_each_kind_of_fault_is_reported(bundle_dir: Path) -> None:
@@ -91,7 +120,7 @@ def test_each_kind_of_fault_is_reported(bundle_dir: Path) -> None:
         "not in the manifest: extra.json",
         "SHA-256 differs: config.json",
     ]
-    assert verify_bundle.main(bundle_dir) == 1
+    assert verify_bundle.main(bundle_dir, "primary_substation_nn_v1") == 1
 
 
 def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> None:
@@ -103,7 +132,7 @@ def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> 
     _seal(bundle_dir)
     assert verify_bundle.bundle_faults(bundle_dir) == []
     result = subprocess.run(
-        [sys.executable, str(_SCRIPT), str(bundle_dir)],
+        [sys.executable, str(_SCRIPT), str(bundle_dir), "primary_substation_nn_v1"],
         capture_output=True,
         text=True,
         check=False,
@@ -136,7 +165,7 @@ def test_a_library_version_the_bundle_was_not_exported_with_fails_the_check(
     _seal(bundle_dir, library_versions=library_versions)
     (line,) = verify_bundle.library_faults(bundle_dir)
     assert fault in line
-    assert verify_bundle.main(bundle_dir) == 1
+    assert verify_bundle.main(bundle_dir, "primary_substation_nn_v1") == 1
 
 
 def test_torch_is_compared_without_its_local_label(bundle_dir: Path) -> None:
@@ -179,7 +208,7 @@ def test_a_library_the_bundle_does_not_use_is_skipped_when_the_manifest_says_so(
     only_torch = {"torch": _installed_versions()["torch"]}
     _seal(bundle_dir, library_versions=only_torch, libraries_not_applicable=["holidays", "pvlib"])
     assert verify_bundle.library_faults(bundle_dir) == []
-    assert verify_bundle.main(bundle_dir) == 0
+    assert verify_bundle.main(bundle_dir, "primary_substation_nn_v1") == 0
 
 
 def test_a_library_that_is_not_applicable_is_not_checked_but_the_other_still_is(

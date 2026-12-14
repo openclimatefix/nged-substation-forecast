@@ -177,22 +177,24 @@ git rev-parse --short=8 HEAD
 ```
 
 An uncommitted change would be built into the image under the tag of a commit that does not contain
-the change. The build never contacts MLflow. The image carries one trained neural network, the
-Primary substation neural net v1, as a bundle. The
-build copies the bundle from a directory you name in [Step 4](#step-4-build-and-verify-the-image).
-Have that directory ready: it is the bundle the research repository exported for the month, the
-directory holding the bundle's `manifest.json`.
+the change. The build never contacts MLflow. The image carries two trained neural networks, each as
+a bundle: the Primary substation neural net v1 and the Solar farm neural net v1. The build copies
+each bundle from a directory you name in [Step 4](#step-4-build-and-verify-the-image). Have both
+directories ready: each is the bundle the research repository exported for the month, the directory
+holding the bundle's `manifest.json`.
 
 ## Step 4 — Build and verify the image
 
 One script builds the image and smoke-tests it with **zero network access**:
 
 ```bash
-scripts/deploy/build_and_verify_image.sh <bundle-dir>    # everything else is derived
+scripts/deploy/build_and_verify_image.sh <demand-bundle-dir> <solar-bundle-dir>
 ```
 
-`<bundle-dir>` is the Primary substation neural net v1 bundle directory from [Step 3](#step-3-check-out-the-commit-to-deploy).
-The script needs `jq`, which reads the bundle's `manifest.json` to derive the image tag.
+`<demand-bundle-dir>` and `<solar-bundle-dir>` are the Primary substation neural net v1 and Solar
+farm neural net v1 bundle directories from [Step 3](#step-3-check-out-the-commit-to-deploy).
+Everything else is derived. The script needs `jq`, which reads each bundle's `manifest.json` to
+derive the image tag.
 
 The script always builds for **linux/arm64**, whatever the host is, because the deployment is ARM
 end-to-end: the Fargate task definition declares ARM64 ([Step
@@ -206,37 +208,38 @@ than native but correct.** The script checks the emulator is registered and prin
 the one-time fix (`docker run --privileged --rm tonistiigi/binfmt --install arm64`) if it isn't.
 
 The script builds the image tagged `nged-forecast:<tag>`, where `<tag>` is
-`<commit>-r<model_release>-<research commit>-<refit month>`: the short git commit hash, the bundle's
-`model_release` from its manifest, the first 8 characters of the research commit that trained the
-bundle, and the bundle's `refit_month` as `YYYYMM`, as in `13932888-r0-246984d2-202610`. A monthly
-refit with no code change therefore gets a new tag, even when two refits come from one research
-commit. The script exits with status 2 if the manifest lacks any of the three fields. The bundle
-reaches the build as a second named build context, `primary_substation_bundle`, so the bundle never
-has to sit inside the checkout. The image holds the bundle at
-`/app/primary_substation_bundle`, without the bundle's fixtures and PyTorch checkpoints.
+`<commit>-d<demand model_release>-s<solar model_release>`: the short git commit hash, then the
+`model_release` from the manifest of the demand bundle and of the solar bundle, as in
+`13932888-d1-s2`. Every refit raises its bundle's `model_release` by one, so a monthly refit with no
+code change gets a new tag. The script exits with status 2 if either manifest lacks
+`model_release`. The bundles reach the build as named build contexts, `primary_substation_bundle`
+and `solar_bundle`, so neither bundle has to sit inside the checkout. The image holds the bundles at
+`/app/primary_substation_bundle` and `/app/solar_bundle`, without the bundles' fixtures and PyTorch
+checkpoints.
 
 The script then runs two checks inside the image, both with `--network=none`:
 
 - `dagster definitions validate -m nged_substation_forecast.definitions` imports every module the
   Dagster definitions load, so it catches a missing package or a broken import before the image is
   pushed.
-- `scripts/deploy/verify_bundle.py` compares the SHA-256 hash of every bundle file in the image
+- `scripts/deploy/verify_bundle.py`, run once on each bundle, fails if the bundle's component kind
+  is not the component kind its image path must hold, so two bundle directories given in the wrong
+  order fail the build. The script then compares the SHA-256 hash of every bundle file in the image
   with the bundle's manifest, reports a missing or unlisted file, and loads the bundle the way
-  `live_primary_substation_forecasts` does. The script also checks that the image's `torch` version
-  matches the version the manifest records, without the local label such as `+cpu`, and fails if
-  the manifest records no `torch` version. The script also checks that the image's `holidays`
-  and `pvlib` versions match the manifest's versions exactly. A bundle that does not use `holidays`
-  or `pvlib` names that library in the manifest's `libraries_not_applicable` list, and the script
-  then skips that library. A `holidays` or `pvlib` version that is neither recorded in
-  `library_versions` nor listed is a fault. A manifest that records `holiday_calendar_sha256` and
-  `holiday_calendar_years` is checked on the England bank-holiday calendar instead of the
-  `holidays` version. The script hashes the installed `holidays`' dates for those years and fails
-  if the hash differs from the manifest's. The manifest's `holidays` version may then differ from
-  the image's, or be absent. A bundle the service cannot
-  serve fails here.
+  `live_primary_substation_forecasts` or `live_solar_forecasts` does. The script also checks that
+  the image's `torch` version matches the version the manifest records, without the local label such
+  as `+cpu`, and fails if the manifest records no `torch` version. The script also checks that the
+  image's `holidays` and `pvlib` versions match the manifest's versions exactly. A bundle that does
+  not use `holidays` or `pvlib` names that library in the manifest's `libraries_not_applicable`
+  list, and the script then skips that library. A `holidays` or `pvlib` version that is neither
+  recorded in `library_versions` nor listed is a fault. A manifest that records
+  `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the England bank-holiday
+  calendar instead of the `holidays` version. The script hashes the installed `holidays`' dates for
+  those years and fails if the hash differs from the manifest's. The manifest's `holidays` version
+  may then differ from the image's, or be absent. A bundle the service cannot serve fails here.
 
-The bundle check prints the bundle's Primaries, seeds, `model_release`, refit month, and research
-commit, and the script ends by printing the image size. The script header
+The bundle check prints each bundle's Primaries or farms, seeds, `model_release`, refit month, and
+research commit, and the script ends by printing the image size. The script header
 documents every choice it makes and is the source of truth for the mechanics.
 
 ## Step 5 — Create the ECR repository
@@ -278,12 +281,13 @@ One script pushes the image built in [Step 4](#step-4-build-and-verify-the-image
 redeploys — points the ECS (Elastic Container Service) task definition at it:
 
 ```bash
-scripts/deploy/push_and_deploy_image.sh <bundle-dir>    # the same bundle directory as Step 4
+scripts/deploy/push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>    # as in Step 4
 ```
 
-The script takes only the bundle directory, so there is little to mistype: the tag is derived from
-the current git commit and the bundle's manifest exactly as Step 4's build script derives it (so
-only an image that was built and verified, from this commit and this bundle, can be pushed), and the
+The script takes only the two bundle directories, so there is little to mistype: the tag is derived
+from the current git commit and the bundles' manifests exactly as Step 4's build script derives it
+(so only an image that was built and verified, from this commit and these bundles, can be pushed),
+and the
 AWS account id comes from `aws sts get-caller-identity`. The script logs Docker into ECR, tags, and
 pushes; then, if the `nged-forecast` task-definition family already exists ([Step
 9](#step-9-create-the-ecs-cluster-and-fargate-task-definition)), it registers a new revision
@@ -1262,12 +1266,13 @@ daemons with green heartbeats.
 3. **First time only — backfill the 13 `ecmwf_ens` partitions before the latest partition.**
    `live_primary_substation_forecasts` reads the day's run of the ECMWF ensemble (ENS) and the 14
    daily runs before it, and reports any of the 13 history runs it finds missing as a degradation.
-   Backfill those 13 partitions from the UI before turning the forecast schedule on, so the first
+   Backfill those 13 partitions from the UI before turning the forecast schedules on, so the first
    scheduled forecast does not run on a partial history.
 4. **UI → Automation**: switch on `power_time_series_and_metadata_schedule`, `ecmwf_ens_schedule`,
-   and `live_primary_substation_forecasts_schedule`, and the sensor
-   `rerun_live_primary_substation_forecasts_on_the_day_run`, which reruns today's forecast when the
-   day's ENS run lands after the forecast was written. Schedule and sensor state live in Postgres,
+   `live_primary_substation_forecasts_schedule`, and `live_solar_forecasts_schedule`, and the
+   sensors `rerun_live_primary_substation_forecasts_on_the_day_run` and
+   `rerun_live_solar_forecasts_on_the_day_run`, each of which reruns today's forecast when the day's
+   ENS run lands after the forecast was written. Schedule and sensor state live in Postgres,
    so switching them on is a one-time action — it survives restarts and reboots. From then on each
    asset is kept fresh by its own schedule.
 5. **Run the first forecast by hand.** Once the first hourly power ingest, which runs at 55 minutes
@@ -1275,6 +1280,9 @@ daemons with green heartbeats.
    partition. The run's metadata should show `n_rows` 10736, which is 16 Primaries times 671
    half-hours, an `nwp_init_time` at 00:00 UTC on the partition's day, and an empty
    `missing_history_runs`. The rows land in `s3://nged-forecast-delivery/data/power_forecasts`.
+   Then materialise the latest `live_solar_forecasts` partition. The run's metadata should show
+   `n_rows` equal to 671 times `n_time_series`, an `nwp_init_time` at 00:00 UTC on the partition's
+   day, and `n_climatology_rows` 0.
 6. **Check the asset checks**: in the UI's Checks view, `power_data_is_fresh`,
    `cleaned_power_keeps_up_with_raw`, `power_sign_repair_matches_expected_readings` ([series 28's
    sign
@@ -1285,8 +1293,8 @@ daemons with green heartbeats.
    bring all four services back unattended. The UI comes back over Tailscale with run history
    intact.
 8. **Leave it running for several days**: a power ingest lands every hour, a fresh NWP ingest
-   after each daily 00Z publication, and a Primary substation forecast soon after 12:00 UTC each
-   day; check Cost Explorer against the [cost model](../architecture/aws-costs.md#v1-32-time-series).
+   after each daily 00Z publication, and a Primary substation forecast and a solar forecast soon
+   after 12:00 UTC each day; check Cost Explorer against the [cost model](../architecture/aws-costs.md#v1-32-time-series).
 
 If a run gets missed (box down, failed run), backfill it from the same UI — [Operating the live
 service: Backfilling a missed partition](operations.md#backfilling-a-missed-partition).
@@ -1317,11 +1325,12 @@ this page. [Operating the live service](operations.md#installing-a-new-monthly-b
 checks to run on a new bundle first.
 
 1. Check out the commit to deploy ([Step 3](#step-3-check-out-the-commit-to-deploy)), then build and
-   verify the new image with `scripts/deploy/build_and_verify_image.sh <bundle-dir>` ([Step
-   4](#step-4-build-and-verify-the-image)). A new commit or a new bundle gives a new tag. For a code
-   change alone, pass the bundle directory the deployed image was built from.
-2. `scripts/deploy/push_and_deploy_image.sh <bundle-dir>` ([Step
-   6](#step-6-push-the-image-to-ecr)), with the same bundle directory — one command that pushes the
+   verify the new image with `scripts/deploy/build_and_verify_image.sh <demand-bundle-dir>
+   <solar-bundle-dir>` ([Step 4](#step-4-build-and-verify-the-image)). A new commit or a new bundle
+   gives a new tag. For each bundle that is not changing, pass the bundle directory the deployed
+   image was built from.
+2. `scripts/deploy/push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>` ([Step
+   6](#step-6-push-the-image-to-ecr)), with the same bundle directories — one command that pushes the
    new tag and registers a new task-definition revision pointing at it. The run
    launcher resolves the family's latest revision at launch time, so the next scheduled run picks it
    up with no restart on the box.

@@ -21,9 +21,10 @@ laptops and CI need no Sentry configuration:
   warning for an asset that is about to retry: it sends the caught exception at *warning* level
   on the first failed attempt, so the operator learns of the fault hours before the last retry
   fails. It is called from inside the asset, so it also fires in a manual or backfill run.
-- **The missed-check-in alarm** — `send_primary_substation_forecast_checkin` sends a
+- **The missed-check-in alarm** — `send_forecast_checkin` sends a
   *success-only* check-in to a Sentry cron monitor after each daily
-  ``live_primary_substation_forecasts`` run that writes today's forecast. It is gated on
+  ``live_primary_substation_forecasts`` or ``live_solar_forecasts`` run that writes today's
+  forecast, one monitor per asset. It is gated on
   ``Settings.sentry_monitor_forecasts`` (not the DSN), so a laptop with a DSN set for error
   testing never checks in to the production monitor. Sentry fires the alarm on the *absence* of a
   check-in past the margin, because a dead daemon cannot report itself. In-band run errors are
@@ -83,12 +84,19 @@ logger = logging.getLogger(__name__)
 PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG: Final[str] = "live-primary-substation-forecasts"
 """Slug of the Sentry cron monitor that ``live_primary_substation_forecasts`` checks in to."""
 
-PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: UP037
-    # DUPLICATED SCHEDULE: this crontab must match `live_primary_substation_forecasts_schedule` in
-    # defs/schedules.py, because it is the cadence on which Sentry expects a check-in. It is copied
-    # rather than imported because defs/schedules.py imports this module for the failure hook, so
-    # importing back would be circular. `test_monitor_config_schedule_matches_the_schedule` in
-    # tests/test_sentry.py fails if the two drift apart.
+SOLAR_FORECAST_MONITOR_SLUG: Final[str] = "live-solar-forecasts"
+"""Slug of the Sentry cron monitor that ``live_solar_forecasts`` checks in to.
+
+The monitor shares ``FORECAST_MONITOR_CONFIG``, because both assets run at 12:00 UTC and retry on
+the same schedule."""
+
+FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: UP037
+    # DUPLICATED SCHEDULE: this crontab must match `live_primary_substation_forecasts_schedule` and
+    # `live_solar_forecasts_schedule` in defs/schedules.py, because it is the cadence on which
+    # Sentry expects a check-in. It is copied rather than imported because defs/schedules.py
+    # imports this module for the failure hook, so importing back would be circular.
+    # `test_monitor_config_schedule_matches_both_schedules` in tests/test_sentry.py fails if the
+    # three crontabs drift apart.
     "schedule": {"type": "crontab", "value": "0 12 * * *"},
     "timezone": "UTC",
     "checkin_margin": 300,
@@ -111,6 +119,10 @@ The caller adds the kind of degradation and ``Settings.sentry_environment``, for
 `POWER_DATA_STALE_FINGERPRINT` gives. Each event carries a synthesised exception, which has no
 stack trace, so Sentry would otherwise group on the message. The message names the ENS run, so
 each day's event would open a new issue rather than add to one ongoing issue per kind."""
+
+SOLAR_FORECAST_DEGRADED_FINGERPRINT: Final[str] = "nged-solar-forecast-degraded"
+"""Stable fingerprint root for the ``live_solar_forecasts`` degradations, for the reason
+``PRIMARY_SUBSTATION_FORECAST_DEGRADED_FINGERPRINT`` gives."""
 
 
 def init_sentry(settings: Settings) -> None:
@@ -348,9 +360,7 @@ def report_check_degradation(check_name: str, exc: BaseException) -> None:
     )
 
 
-def send_primary_substation_forecast_checkin(
-    settings: Settings, monitor_slug: str = PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG
-) -> None:
+def send_forecast_checkin(settings: Settings, monitor_slug: str) -> None:
     """Send a success check-in to the Sentry cron monitor, or do nothing if disabled.
 
     A no-op unless ``settings.sentry_monitor_forecasts`` is set. Sends a single ``OK`` check-in,
@@ -360,8 +370,8 @@ def send_primary_substation_forecast_checkin(
 
     Args:
         settings: The project settings carrying ``sentry_monitor_forecasts``.
-        monitor_slug: The Sentry monitor to check in to. Defaults to the production monitor;
-            laptop tests pass a throwaway slug.
+        monitor_slug: The Sentry monitor to check in to: `PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG`
+            or `SOLAR_FORECAST_MONITOR_SLUG` in production, or a throwaway slug from a laptop.
     """
     if not settings.sentry_monitor_forecasts:
         return
@@ -369,14 +379,14 @@ def send_primary_substation_forecast_checkin(
         capture_checkin(
             monitor_slug=monitor_slug,
             status=MonitorStatus.OK,
-            monitor_config=PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG,
+            monitor_config=FORECAST_MONITOR_CONFIG,
         )
         # Send now: a check-in left in the queue depends on the run worker's exit-time flush.
         sentry_sdk.flush(timeout=5)
     except Exception:
         # Telemetry is best-effort, but a genuine bug in here must still be visible, so log at ERROR
         # with the traceback rather than swallowing.
-        logger.exception("Failed to send the Primary substation forecast check-in to Sentry")
+        logger.exception("Failed to send the check-in to the Sentry monitor %s", monitor_slug)
 
 
 class AssetCheckWarning(Exception):

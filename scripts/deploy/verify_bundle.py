@@ -11,7 +11,12 @@ library's version differs from the version research exported the bundle with, un
 manifest's `libraries_not_applicable` list names `holidays` or `pvlib` as unused by the bundle. A
 manifest that records `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the
 England bank-holiday calendar instead of the `holidays` version.
-Exits non-zero, with a traceback, if `load_bundle` or `require_servable_bundle` rejects the bundle.
+The second argument names the component kind the bundle must hold, `primary_substation_nn_v1` or
+`solar_farm_nn_v1`, and the script exits 1 if the manifest names another kind. That kind chooses the
+loader: `solar_forecaster.bundle.load_bundle` for a Solar farm neural net v1 bundle, and
+`substation_demand_forecaster.bundle.load_bundle` followed by `require_servable_bundle` for a
+Primary substation neural net v1 bundle. Exits non-zero, with a traceback, if the loader rejects
+the bundle.
 """
 
 import hashlib
@@ -22,10 +27,15 @@ from pathlib import Path
 from typing import Final
 
 import holidays
+from solar_forecaster.bundle import SOLAR_FARM_NN_V1_KIND
+from solar_forecaster.bundle import load_bundle as load_solar_bundle
 from substation_demand_forecaster.bundle import load_bundle, require_servable_bundle
 
 NOT_SHIPPED_PREFIX: Final[str] = "fixtures/"
 NOT_SHIPPED_SUFFIX: Final[str] = ".pt"
+
+PRIMARY_SUBSTATION_NN_V1_KIND: Final[str] = "primary_substation_nn_v1"
+"""The component kind of a Primary substation neural net v1 bundle."""
 
 PINNED_LIBRARIES: Final[tuple[str, ...]] = ("holidays", "pvlib")
 """Libraries whose version can change the input columns, so the image's versions are checked.
@@ -171,13 +181,46 @@ def library_faults(bundle_dir: Path) -> list[str]:
     return faults
 
 
-def main(bundle_dir: Path) -> int:
+def kind_faults(bundle_dir: Path, expected_kind: str) -> list[str]:
+    """Return the fault, if any, when the manifest's component kind is not `expected_kind`.
+
+    The build script names the kind each image path must hold, so a demand bundle passed as the
+    solar bundle, or the reverse, fails here rather than shipping under a tag that names the
+    releases the wrong way round.
+    """
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    kinds = sorted(
+        str(component.get("kind")) for component in manifest.get("components", {}).values()
+    )
+    if kinds == [expected_kind]:
+        return []
+    return [f"the bundle's component kind is {kinds}, but this path must hold {expected_kind!r}"]
+
+
+def main(bundle_dir: Path, expected_kind: str) -> int:
     """Print the bundle's faults and return 1 if it has any, otherwise load it and return 0."""
-    faults = bundle_faults(bundle_dir) + library_faults(bundle_dir)
+    if expected_kind not in (PRIMARY_SUBSTATION_NN_V1_KIND, SOLAR_FARM_NN_V1_KIND):
+        print(f"  [FAIL] no loader for the kind {expected_kind!r}", file=sys.stderr)
+        return 1
+    faults = (
+        kind_faults(bundle_dir, expected_kind)
+        + bundle_faults(bundle_dir)
+        + library_faults(bundle_dir)
+    )
     for fault in faults:
         print(f"  [FAIL] {fault}", file=sys.stderr)
     if faults:
         return 1
+    if expected_kind == SOLAR_FARM_NN_V1_KIND:
+        solar = load_solar_bundle(bundle_dir)
+        print(
+            f"  {solar.farms.height} solar farms, {len(solar.weather_to_power.seeds)}"
+            f" weather_to_power seeds, {len(solar.calibrator.seeds)} calibrator seeds,"
+            " every SHA-256 matches."
+        )
+        print(f"  model_release {solar.model_release}, refit month {solar.refit_month}")
+        print(f"  research commit {solar.research_commit}")
+        return 0
     bundle = load_bundle(bundle_dir)
     require_servable_bundle(bundle)
     print(f"  {len(bundle.primaries)} Primaries, {len(bundle.seeds)} seeds, every SHA-256 matches.")
@@ -187,4 +230,4 @@ def main(bundle_dir: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    sys.exit(main(Path(sys.argv[1]), sys.argv[2]))

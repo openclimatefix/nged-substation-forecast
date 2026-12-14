@@ -8,13 +8,14 @@
 # published at <https://openclimatefix.github.io/nged-substation-forecast/live_service/aws/>.
 #
 # Usage:
-#   scripts/deploy/build_and_verify_image.sh <bundle-dir>
+#   scripts/deploy/build_and_verify_image.sh <demand-bundle-dir> <solar-bundle-dir>
 #
-# <bundle-dir> is the exported Primary substation neural net v1 bundle that the
-# live_primary_substation_forecasts asset serves: the directory holding its manifest.json. The
-# bundle reaches the image as a second named build context, `primary_substation_bundle`, so it never
-# has to sit inside the repository checkout or pass through .dockerignore. Everything else is
-# derived.
+# <demand-bundle-dir> is the exported Primary substation neural net v1 bundle that the
+# live_primary_substation_forecasts asset serves, and <solar-bundle-dir> is the exported Solar farm
+# neural net v1 bundle that the live_solar_forecasts asset serves: each is the directory holding the
+# bundle's manifest.json. The bundles reach the image as named build contexts,
+# `primary_substation_bundle` and `solar_bundle`, so neither bundle has to sit inside the repository
+# checkout or pass through .dockerignore. Everything else is derived.
 #
 # The image is built for linux/arm64 REGARDLESS of the host architecture. The Elastic Container
 # Service (ECS) task definition declares ARM64, and the control-plane box is a Graviton instance.
@@ -26,7 +27,7 @@
 # slower than native but correct. The script checks the emulator is registered and prints the fix if
 # it is not.
 #
-# The image tag is "<git commit>-r<model_release>-<research commit>-<refit month>", derived by
+# The image tag is "<git commit>-d<demand model_release>-s<solar model_release>", derived by
 # _image_tag.sh, which push_and_deploy_image.sh sources too. Every software release and every bundle
 # refit therefore gets a new tag, and the previous image stays available for rollback. The GIT_SHA
 # build arg becomes an Open Container Initiative (OCI) label purely for traceability (inspect with
@@ -39,26 +40,28 @@
 # network and no credentials, because loading the definitions reads no data. The script gates on
 # the command's exit code: 0 means every code location loaded.
 #
-# The bundle check then runs scripts/deploy/verify_bundle.py inside the image, also with
-# --network=none. It compares the SHA-256 of every bundle file the image holds against the bundle's
-# manifest.json, checks the image's torch, holidays, and pvlib versions against the manifest's
-# library_versions (a bundle lists a library it does not use in libraries_not_applicable), and loads
-# the bundle the way the asset does. The image cannot change after it is built, so this one check
-# at build time stands in for a check on every run. The script finally prints the bundle's research
-# commit and the image size, so both are on record for the release.
+# The bundle check then runs scripts/deploy/verify_bundle.py inside the image on each bundle, also
+# with --network=none. verify_bundle.py compares the SHA-256 of every bundle file the image holds
+# against the bundle's manifest.json, checks the image's torch, holidays, and pvlib versions against
+# the manifest's library_versions (a bundle lists a library it does not use in
+# libraries_not_applicable, as the solar bundle lists holidays), and loads the bundle the way its
+# asset does. The image cannot change after it is built, so this one check at build time stands in
+# for a check on every run. The script finally prints each bundle's
+# research commit and the image size, so both are on record for the release.
 
 set -euo pipefail
 
-if [[ $# -ne 1 || ! -d "$1" ]]; then
-  echo "usage: $0 <bundle-dir>" >&2
-  echo "       <bundle-dir> is the neural net's bundle directory, holding manifest.json." >&2
+if [[ $# -ne 2 || ! -d "$1" || ! -d "$2" ]]; then
+  echo "usage: $0 <demand-bundle-dir> <solar-bundle-dir>" >&2
+  echo "       each is a neural net's bundle directory, holding manifest.json." >&2
   exit 2
 fi
-BUNDLE_DIR="$(cd "$1" && pwd)"
+DEMAND_BUNDLE_DIR="$(cd "$1" && pwd)"
+SOLAR_BUNDLE_DIR="$(cd "$2" && pwd)"
 
 # shellcheck source=scripts/deploy/_image_tag.sh
 source "$(dirname "$0")/_image_tag.sh"
-IMAGE="nged-forecast:$(image_tag "$BUNDLE_DIR")"
+IMAGE="nged-forecast:$(image_tag "$DEMAND_BUNDLE_DIR" "$SOLAR_BUNDLE_DIR")"
 
 # See the header: the deployment is ARM end-to-end, so the build always targets linux/arm64. On a
 # non-ARM host the build needs a QEMU binfmt handler registered with the kernel. So fail fast with
@@ -74,7 +77,8 @@ echo "==> Building ${IMAGE} for linux/arm64"
 docker build \
   --platform linux/arm64 \
   --build-arg GIT_SHA="$(git rev-parse HEAD)" \
-  --build-context primary_substation_bundle="$BUNDLE_DIR" \
+  --build-context primary_substation_bundle="$DEMAND_BUNDLE_DIR" \
+  --build-context solar_bundle="$SOLAR_BUNDLE_DIR" \
   -t "$IMAGE" .
 
 echo
@@ -86,17 +90,24 @@ if ! docker run --rm --network=none --platform linux/arm64 \
   exit 1
 fi
 
-echo
-echo "==> Checking the bundle inside ${IMAGE} against its manifest, with zero network access"
-if ! docker run --rm -i --network=none --platform linux/arm64 --entrypoint python \
-  "$IMAGE" \
-  -I - /app/primary_substation_bundle <"$(dirname "$0")/verify_bundle.py"; then
-  echo "  [FAIL] The bundle in ${IMAGE} does not match its manifest. Read the log above." >&2
-  exit 1
-fi
+# Each image path is checked against the component kind it must hold, so two bundle directories
+# passed in the wrong order fail here.
+for BUNDLE_AND_KIND in "/app/primary_substation_bundle primary_substation_nn_v1" \
+  "/app/solar_bundle solar_farm_nn_v1"; do
+  read -r BUNDLE KIND <<<"$BUNDLE_AND_KIND"
+  echo
+  echo "==> Checking ${BUNDLE} inside ${IMAGE} against its manifest, with zero network access"
+  if ! docker run --rm -i --network=none --platform linux/arm64 --entrypoint python \
+    "$IMAGE" \
+    -I - "$BUNDLE" "$KIND" <"$(dirname "$0")/verify_bundle.py"; then
+    echo "  [FAIL] ${BUNDLE} in ${IMAGE} does not match its manifest. Read the log above." >&2
+    exit 1
+  fi
+done
 
 SIZE_BYTES="$(docker image inspect --format '{{.Size}}' "$IMAGE")"
 echo
 echo "==> ${IMAGE} passed the smoke test and the bundle check."
 echo "    Image size: $((SIZE_BYTES / 1024 / 1024)) MiB"
-echo "    Push + deploy it with scripts/deploy/push_and_deploy_image.sh ${BUNDLE_DIR} (aws.md Step 6)."
+echo "    Push + deploy it with scripts/deploy/push_and_deploy_image.sh ${DEMAND_BUNDLE_DIR} ${SOLAR_BUNDLE_DIR}"
+echo "    (aws.md Step 6)."

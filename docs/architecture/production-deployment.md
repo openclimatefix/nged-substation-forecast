@@ -154,9 +154,11 @@ operator-facing health state has one home rather than two.
 
 ## Forecast the Primary substations once a day, after the NWP download
 
-**`live_primary_substation_forecasts` is the one production asset that writes a forecast.** The
-other four production assets, `power_time_series_and_metadata`, `clean_nged_power_data`,
-`h3_grid_weights`, and `ecmwf_ens`, ingest or prepare the forecast's inputs. Once a day
+**`live_primary_substation_forecasts` is one of the two production assets that write a forecast.**
+The other is `live_solar_forecasts`, which the [next section](#forecast-the-solar-farms-from-the-same-weather-run)
+covers. The other four production assets, `power_time_series_and_metadata`,
+`clean_nged_power_data`, `h3_grid_weights`, and `ecmwf_ens`, ingest or prepare the forecasts'
+inputs. Once a day
 `live_primary_substation_forecasts` forecasts the demand of 16 Primary substations for 14 days with
 the Primary substation neural net v1, and writes 13 quantiles per half-hour to the `power_forecasts`
 delivery table under `fold_id="live"`. Primary substation neural net v1 is step 5 of the eight steps
@@ -223,6 +225,29 @@ time also proves that the image's `torch` loads.
 **The forecast itself runs on Fargate, well within the task's 16 GB.** The forecast of 2026-11-20
 took 6.3 s and peaked at 3.5 GB.
 
+## Forecast the solar farms from the same weather run
+
+**`live_solar_forecasts` forecasts, for 14 days, the metered solar farms that the bundle names, with
+the Solar farm neural net v1.** The asset follows the Primary substation forecast's design: the same
+daily partitions, the same 12:00 UTC schedule and origin, the same choice of the freshest usable 00Z
+ENS run, the same kind of rerun sensor, and the same retry, refit-time guard, and stale-bundle
+report, from the helpers both assets share in `defs/_live_forecast.py`. The asset writes 13
+quantiles in megawatts per half-hour to `power_forecasts` under
+`experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry cron
+monitor, `live-solar-forecasts`.
+
+**The solar forecast reads weather only.** The neural network has no power input, so the asset reads
+no telemetry. A weather run k days old therefore gives a forecast as good as that run's longer
+leads, rather than a forecast missing its lags.
+
+**Where no weather run covers a daylight half-hour, the forecast takes the farm's climatology.** The
+bundle carries each farm's 13 quantiles for every month and half-hour of day. Those quantiles fill
+every daylight half-hour that lies beyond the trained lead of 347.5 hours of the run used, or for
+which no member of the run has a finite value of an input. A night half-hour, with the sun at or
+below the horizon at the half-hour's midpoint, is zero. The demand forecast fills the same gap with
+the training mean of each weather input instead, because the demand neural network reads lags of
+each Primary's own power, which still carry information without the weather.
+
 ## Send telemetry to Sentry
 
 Sentry carries both "we broke" and "the weather feed is late", and they need different responses, so
@@ -234,7 +259,7 @@ the difference has to be legible in the event itself.
 | **Something degraded** | `warning` | a message and its context | nothing threw; an input is late, stale or thin, and the forecast carried on | `report_power_freshness` |
 | **Something will be retried** | `warning` | an exception | an asset failed in a way the asset retries, so the run has not failed yet | `report_asset_retry` |
 | **Stored data is wrong** | `warning` | an exception | a check read its inputs and found a fault in the stored data | `report_check_warning` |
-| **Today's forecast landed** | a cron check-in, not an event | the monitor's configuration | the day's forecast was written; Sentry raises a missed check-in when none arrives by 17:00 UTC | `send_primary_substation_forecast_checkin` |
+| **Today's forecast landed** | a cron check-in, not an event | the monitor's configuration | the day's forecast was written; Sentry raises a missed check-in when none arrives by 17:00 UTC | `send_forecast_checkin` |
 
 An error event always carries an exception. A warning event carries an exception only when the
 warning comes from `report_asset_retry`, which tags the event `retrying_asset`, or from
@@ -271,9 +296,10 @@ configured — so laptops and CI stay silent by default.
   with no stack trace, and — left at its default `event_level=ERROR` — it would turn *every* `ERROR`
   log in the process into a Sentry event, including Dagster's own startup and ad-hoc-run logs.
   Breadcrumbs — the integration's default `level=INFO` — stay on, so log context still rides along
-  with the events the senders below do send. The hook is attached to the three *scheduled* asset
-  jobs, `power_time_series_and_metadata_job`, `ecmwf_ens_job`, and
-  `live_primary_substation_forecasts_job`, so it covers the whole unattended production workload.
+  with the events the senders below do send. The hook is attached to the four *scheduled* asset
+  jobs, `power_time_series_and_metadata_job`, `ecmwf_ens_job`,
+  `live_primary_substation_forecasts_job`, and `live_solar_forecasts_job`, so it covers the whole
+  unattended production workload.
   Because log capture is off, the hook does not report failures in a manual UI
   materialisation, a backfill, or a `register_experiment_job` run, which the operator watches at
   the Dagster UI. The senders called from inside an asset, such as `report_asset_retry`, still fire
@@ -289,7 +315,9 @@ configured — so laptops and CI stay silent by default.
     list, when `clean_nged_power_data` cannot vacuum the cleaned table, and when
     `live_primary_substation_forecasts` meets any of the seven degradation kinds that [Operating the
     live service](../live_service/operations.md#the-daily-primary-substation-forecast) lists, from a
-    missing or incomplete ENS run to a stale bundle or a Primary with no recent readings. Since
+    missing or incomplete ENS run to a stale bundle or a Primary with no recent readings, and when
+    `live_solar_forecasts` meets any of the four degradation kinds that [The daily solar
+    forecast](../live_service/operations.md#the-daily-solar-forecast) lists. Since
     log capture is off, either handler's `ERROR` log alone would reach nobody.
     Absent `report_check_degradation`, a check that cannot read its own inputs would show up only as
     a yellow tick in Dagster's Checks view, and nobody would be told.
@@ -297,8 +325,8 @@ configured — so laptops and CI stay silent by default.
     `report_asset_retry` is the early warning for an asset that is about to retry. `ecmwf_ens` sends
     the warning on the first failed attempt, tagged `retrying_asset`, so an ECMWF run that upstream
     never repairs does not stay silent until the last retry fails about 4 hours later.
-    `live_primary_substation_forecasts` sends the warning on the first attempt that retries a
-    passing storage fault.
+    `live_primary_substation_forecasts` and `live_solar_forecasts` send the warning on the first
+    attempt that retries a passing storage fault.
 
     Those tags are what an alert rule routes on, and the failure hook is the one sender that would
     otherwise arrive with nothing to route on — so it tags `fault_category:run_failed`. That tag is
@@ -346,9 +374,10 @@ configured — so laptops and CI stay silent by default.
   `report_power_freshness` never raises, so a Sentry hiccup affects no more than its own event. Were
   it to raise, the check's catch-all would swallow it and discard the whole freshness evaluation
   with it — every late series, in the very hour they went late.
-- **The forecast check-in.** `send_primary_substation_forecast_checkin` sends one `OK` check-in to
+- **The forecast check-in.** `send_forecast_checkin` sends one `OK` check-in to
   the Sentry cron monitor `live-primary-substation-forecasts` after
-  `live_primary_substation_forecasts` has written today's forecast. Sentry raises a missed check-in
+  `live_primary_substation_forecasts` has written today's forecast, and one to
+  `live-solar-forecasts` after `live_solar_forecasts` has. Sentry raises a missed check-in
   when no check-in arrives by 17:00 UTC: the schedule's 12:00 UTC plus a 300-minute margin, which
   clears the asset's last retry of a passing storage fault at about 16:00 UTC. A rerun of the day's
   forecast by the rerun sensor sends a second `OK` check-in for the same day. Sentry raises an issue
@@ -356,7 +385,7 @@ configured — so laptops and CI stay silent by default.
   in Sentry, outside the deployment, so the check-in catches what no sender inside the deployment
   can report: a dead daemon, a stopped box, or a schedule that stopped firing. The check-in is a
   success-only signal, so a failed run shows up twice, as a `run_failed` event and then as the
-  missed check-in. `send_primary_substation_forecast_checkin` returns at once unless
+  missed check-in. `send_forecast_checkin` returns at once unless
   `Settings.sentry_monitor_forecasts` is true. Without a DSN the Sentry SDK is inactive, so the
   check-in also sends nothing. `Settings.sentry_monitor_forecasts` is true only in production, for
   the reason [below](#separating-laptop-telemetry-from-production). A backfill of a past day sends
@@ -428,11 +457,12 @@ never a failure.
 **The deployment runs no MLflow tracking server, so nothing the live service runs loads a model from
 MLflow.** Production runs are ephemeral Fargate tasks, dispatched by the always-on Dagster control
 plane described [above](#run-the-dagster-control-plane-continuously-on-one-small-vm). An ephemeral
-container has no persistent disk and no tracking server to reach. The live service runs one trained
-model, the Primary substation neural net v1 behind `live_primary_substation_forecasts`. The neural
-net therefore reaches the container inside the image, as a plain bundle directory that
-`substation_demand_forecaster.bundle.load_bundle` reads. The research repository exports the bundle,
-and the image build copies the bundle from a directory on disk and never contacts MLflow. (The
+container has no persistent disk and no tracking server to reach. The live service runs two trained
+neural networks: the Primary substation neural net v1 behind `live_primary_substation_forecasts`,
+and the Solar farm neural net v1 behind `live_solar_forecasts`. Each neural network therefore
+reaches the container inside the image, as a plain bundle directory that its package's `load_bundle`
+reads. The research repository exports the bundles, and the image build copies each bundle from a
+directory on disk and never contacts MLflow. (The
 rejected alternative — fetching the model from MLflow at container startup — is covered in
 [Considered but rejected designs](#fetching-a-model-from-mlflow-at-container-startup).)
 
