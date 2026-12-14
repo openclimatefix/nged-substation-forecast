@@ -121,8 +121,9 @@ every local Dagster process (the webserver and each run worker) has Sentry activ
 everything with your `SENTRY_ENVIRONMENT`. But the telemetry is deliberately narrow — running
 Dagster on your laptop does **not** forward everything to Sentry:
 
-- **Failures of the three scheduled jobs are sent.** `power_time_series_and_metadata_job`,
-  `ecmwf_ens_job`, and `live_primary_substation_forecasts_job` each attach the
+- **Failures of the four scheduled jobs are sent.** `power_time_series_and_metadata_job`,
+  `ecmwf_ens_job`, `live_primary_substation_forecasts_job`, and `live_solar_forecasts_job` each
+  attach the
   `sentry_capture_failure` hook, so a failed step in any of them forwards the live exception —
   traceback intact — to Sentry Issues, tagged with your environment. This fires whether the run was
   launched by its schedule or started by hand as that named job.
@@ -217,14 +218,20 @@ check-in, according to [Sentry's Crons
 documentation](https://docs.sentry.io/product/crons/job-monitoring/), so the second `OK` check-in
 raises nothing.
 
+**A second cron monitor, `live-solar-forecasts`, does the same for the solar forecast.** Each
+successful run of today's `live_solar_forecasts` partition sends one `OK` check-in to it, and the
+sensor `rerun_live_solar_forecasts_on_the_day_run` can send a second. Both monitors share one
+configuration, because both assets run at 12:00 UTC with the same retries, so everything below
+applies to both monitors.
+
 **The monitor's settings come from the code, and the first check-in creates the monitor.** Each
 check-in carries `PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG` from
 `nged_substation_forecast._sentry`. Sentry creates the monitor from that configuration, or updates
 the existing monitor to match:
 
 - **Schedule**: crontab `0 12 * * *`, timezone UTC, the cadence of
-  `live_primary_substation_forecasts_schedule`. The test
-  `test_monitor_config_schedule_matches_the_schedule` fails if the two drift apart.
+  `live_primary_substation_forecasts_schedule` and `live_solar_forecasts_schedule`. The test
+  `test_monitor_config_schedule_matches_both_schedules` fails if any of the three drift apart.
 - **Check-in margin**: 300 minutes. The asset retries a passing storage fault every 30 minutes until
   about 16:00 UTC. A forecast run then takes a few minutes, so a day whose reads or write kept
   failing can still check in as late as about 16:10 UTC. The margin puts the alarm at 17:00 UTC,
@@ -233,9 +240,10 @@ the existing monitor to match:
   no start time to time a run against.
 
 **Change the monitor's configuration in the code, because the next check-in overwrites a schedule
-or margin edited in the Sentry console.** The monitor appears under **Crons** in Sentry after the first
-production run that succeeds with `SENTRY_MONITOR_FORECASTS=true` in the task definition. Set who is
-told about a missed check-in on that monitor's page, as step 3 above describes.
+or margin edited in the Sentry console.** Each monitor appears under **Crons** in Sentry after the
+first production run of its asset that succeeds with `SENTRY_MONITOR_FORECASTS=true` in the task
+definition. Set who is told about a missed check-in on each monitor's page, as step 3 above
+describes.
 
 **Only production sends check-ins.** A backfill of a past day sends none, because the check-in says
 that the service is alive today. `SENTRY_MONITOR_FORECASTS` defaults to `false`, so a laptop sends

@@ -120,6 +120,11 @@ def _member_summary(
 ) -> pl.DataFrame:
     """Return the member mean and spread of one run, per farm and half-hour.
 
+    Args:
+        native: The native ENS rows, with every run read.
+        bundle: The bundle's farms and physics constants.
+        weather_init_time: The run to summarise.
+
     Returns:
         `time_series_id` (Int32), `valid_time` (Datetime, UTC), and `mean_<variable>` and
         `std_<variable>` (Float64) for each of the `SUMMARISED_VARIABLES`, for valid times whose

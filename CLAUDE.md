@@ -585,7 +585,8 @@ in
 | `geo` | H3 spatial indexing utilities |
 | `weather_utils` | Shared NWP query helpers used by both the dashboard and the feature pipeline (the analysis-proxy selection) |
 | `substation_demand_forecaster` | Serves the demand forecast for the 16 Primaries of Primary substation neural net v1 from a bundle the research repository exports: bundle loading, the summary of the ECMWF ensemble (ENS), the 60 input columns, and the PyTorch forward pass. Imports nothing from the research repository |
-| `forecaster_common` | Inference code the demand forecaster shares with the solar and wind forecasters planned in issue 1733, so that no forecaster package imports another: the ENS member summary, pvlib's sun position, and the read-out of quantiles from a Gaussian mixture |
+| `forecaster_common` | Inference code the demand and solar forecasters share, and the wind forecaster planned in issue 1733 will share, so that no forecaster package imports another: the ENS member summary, pvlib's sun position, and the read-out of quantiles from a Gaussian mixture |
+| `solar_forecaster` | Serves the solar forecast for the metered solar farms of Solar farm neural net v1 from a bundle the research repository exports: bundle loading, the input columns from the ENS summary and the sun's position, the two-stage PyTorch forward pass, and the climatology fallback. Imports nothing from the research repository |
 | `baseline_forecasters` | Naive baseline `BaseForecaster` implementations that any trained forecasting model must beat, currently `manual_heuristic` and `climatology` |
 | `plotting` | The OCF-brand Altair theme and shared plotting helpers |
 | `dashboard` | Marimo web apps for visualisation (`view_forecasts.py`, `map_and_timeseries.py`) plus their shared helpers in `src/dashboard/` |
@@ -593,7 +594,7 @@ in
 
 ### Dagster Assets (`src/nged_substation_forecast/defs/assets.py`)
 
-Five production assets:
+Six production assets:
 
 - `power_time_series_and_metadata` — pulls NGED telemetry from S3, appends to Delta Lake, upserts
   metadata parquet
@@ -610,6 +611,11 @@ Five production assets:
   substation neural net v1 (`Settings.primary_substation_bundle_path`, carried in the image), writes
   `fold_id="live"` rows to `power_forecasts`, and checks in to the Sentry cron monitor
   `live-primary-substation-forecasts`
+- `live_solar_forecasts` (in `defs/solar_forecast_assets.py`) — daily at 12:00 UTC, forecasts the
+  metered solar farms for 14 days from the freshest usable 00Z ENS run with the bundle of Solar farm
+  neural net v1 (`Settings.solar_bundle_path`, carried in the image), takes each farm's climatology
+  quantiles where no run covers a daylight half-hour, writes `fold_id="live"` rows to
+  `power_forecasts`, and checks in to the Sentry cron monitor `live-solar-forecasts`
 
 ### Data Contracts (`packages/contracts/`)
 

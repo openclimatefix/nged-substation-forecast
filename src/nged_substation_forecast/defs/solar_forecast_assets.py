@@ -2,6 +2,9 @@
 
 `live_solar_forecasts` runs `solar_forecaster` on the freshest usable 00Z ECMWF ENS run, normally
 the day's own run, and writes one row per farm and half-hour to the `power_forecasts` Delta table.
+The asset serves hypothesis H1, [a service that mostly runs
+itself](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/engineering-hypotheses/#h1-a-service-that-mostly-runs-itself),
+for the solar farms: it writes a forecast every day whatever its weather input does.
 """
 
 from datetime import datetime, timedelta
@@ -204,6 +207,7 @@ def _report_incomplete_run(
 def _report_stale_bundle(
     *, settings: Settings, bundle: SolarBundle, nwp_init_time: datetime
 ) -> None:
+    """Report a bundle past its refit month, as `bundle_stale`."""
     if bundle_is_stale(refit_month=bundle.refit_month, nwp_init_time=nwp_init_time):
         months = months_past_refit(refit_month=bundle.refit_month, nwp_init_time=nwp_init_time)
         _report_degradation(
@@ -225,6 +229,11 @@ def climatology_rows_within_the_trained_lead(
     A daylight half-hour within the run's trained lead takes climatology only because an input of
     the run is null or non-finite there.
 
+    Args:
+        matrix: The forecast's inputs, whose `lead_hours` places each row.
+        assembled: `solar_forecaster.forecast.assemble`'s output, row for row with `matrix.rows`.
+        bundle: The bundle's trained lead.
+
     Returns:
         One row per farm with such half-hours: `time_series_id` (Int32) and `n` (UInt32).
     """
@@ -245,6 +254,7 @@ def _report_climatology_rows(
     nwp_init_time: datetime,
     weather_init_time: datetime | None,
 ) -> None:
+    """Report the climatology rows within the run's trained lead, as `climatology_rows`."""
     if unexplained.is_empty() or weather_init_time is None:
         return
     by_series = ", ".join(f"{series}: {n}" for series, n in unexplained.iter_rows())
