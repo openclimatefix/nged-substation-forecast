@@ -267,6 +267,29 @@ def test_any_holidays_version_passes_when_the_calendar_matches(
 
 
 @pytest.mark.parametrize(
+    ("holiday_calendar_sha256", "faults"),
+    [
+        ("a9023cc9cc848157059765ae067e5be7931fb3e4e888580d086a88a7fd8035b7", 0),
+        (_HOLIDAY_CALENDAR_2015_TO_2035["holiday_calendar_sha256"], 1),
+    ],
+    ids=["2020 digest", "2015 to 2035 digest"],
+)
+def test_the_digest_is_taken_over_the_years_the_manifest_records(
+    bundle_dir: Path, holiday_calendar_sha256: str, faults: int
+) -> None:
+    # The first digest is of the nine 2020 England bank holidays, written out by hand. Boxing Day
+    # fell on a Saturday, so 26 December and its substitute day, 28 December, both count.
+    _seal(
+        bundle_dir,
+        holiday_calendar={
+            "holiday_calendar_sha256": holiday_calendar_sha256,
+            "holiday_calendar_years": [2020, 2020],
+        },
+    )
+    assert len(verify_bundle.library_faults(bundle_dir)) == faults
+
+
+@pytest.mark.parametrize(
     ("holidays_version", "exported_with"),
     [("0.110", "holidays 0.110"), (None, "an unrecorded holidays version")],
     ids=["different version", "no version"],
