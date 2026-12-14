@@ -16,6 +16,9 @@ files are keyed by `time_series_id` and `valid_time`:
   each seed and `mean__<label>` for the sorted seed mean, where `<label>` is `p1` to `p99`, null
   where the model did not run;
 - `outputs_contract.parquet`: the `PowerForecast` rows the asset writes.
+
+Every input column and every quantile column of both stages is null exactly on the rows where the
+model did not run: the night rows, and the rows no weather run covers.
 """
 
 from dataclasses import dataclass
@@ -190,7 +193,7 @@ def test_calibrator_inputs(run: Run) -> None:
         run=run,
         name="calibrator_inputs.parquet",
         stage=run.bundle.calibrator,
-        raw=run.calibrator_raw,
+        raw=np.where(run.matrix.runs_the_model[:, None], run.calibrator_raw, np.nan),
     )
 
 

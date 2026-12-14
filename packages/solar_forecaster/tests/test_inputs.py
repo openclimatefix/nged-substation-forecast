@@ -1,6 +1,7 @@
 """Tests of the forecast's input columns."""
 
 import math
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -219,3 +220,59 @@ def test_a_lead_with_no_finite_radiation_leaves_its_rows_uncovered(bundle: Solar
     assert uncovered.height > 0
     assert uncovered["ghi_mean"].is_null().all()
     assert rows.filter(pl.col("covered"))["ghi_mean"].is_finite().all()
+
+
+def test_each_feature_column_takes_its_own_summary(bundle: SolarBundle) -> None:
+    member = {
+        "temperature_2m": 10.0,
+        "wind_u_10m": 3.0,
+        "wind_v_10m": 4.0,
+        "precipitation_surface": 2.0**-13,
+        "pressure_surface": 100_000.0,
+    }
+    rows = _inputs(bundle, {0: member}).rows.filter(pl.col("ghi_mean") > 100.0)
+    assert rows.height > 0
+    np.testing.assert_allclose(rows["precipitation"].to_numpy(), 2.0**-13)
+    np.testing.assert_allclose(rows["pressure_surface"].to_numpy(), 100_000.0)
+    np.testing.assert_allclose(
+        rows["cell_mean"].to_numpy(),
+        10.0 + rows["ghi_mean"].to_numpy() / (25.0 + 6.84 * 5.0),
+        rtol=1e-6,
+    )
+
+
+def test_azimuth_and_day_of_year_columns(bundle: SolarBundle) -> None:
+    rows = _inputs(bundle, {0: {}, 1: {}}).rows.filter(pl.col("time_series_id") == 21)
+    farm = FARMS[0]
+    _, azimuth = solar_position(
+        microseconds=rows["valid_time"].dt.epoch("us").to_numpy() - 15 * 60_000_000,
+        latitude=farm["latitude"],
+        longitude=farm["longitude"],
+        altitude_m=farm["altitude_m"],
+        pressure_pa=farm["pressure_pa"],
+    )
+    np.testing.assert_allclose(rows["azimuth_sin"].to_numpy(), np.sin(np.radians(azimuth)))
+    np.testing.assert_allclose(rows["azimuth_cos"].to_numpy(), np.cos(np.radians(azimuth)))
+    # The day of year is that of the end label, so the half-hour ending 00:00 UTC on 18 June is
+    # day 169, not day 168.
+    midnight = rows.filter(pl.col("valid_time") == _DAY + timedelta(days=1))
+    angle = 169 * 2.0 * math.pi / 366.0
+    assert midnight["doy_sin"].item() == pytest.approx(math.sin(angle))
+    assert midnight["doy_cos"].item() == pytest.approx(math.cos(angle))
+
+
+def test_a_non_finite_calibrator_only_input_leaves_its_rows_uncovered(
+    bundle: SolarBundle,
+) -> None:
+    # `weather_to_power` reads only the sun's elevation, so only the calibrator's `ghi_sd` is left
+    # to be null under a radiation lead missing from every member.
+    sun_only = replace(
+        bundle, weather_to_power=replace(bundle.weather_to_power, columns=("elevation_deg",))
+    )
+    native = _with_nan_radiation(native_frame(run_records(_DAY)), members=(0, 1))
+    rows = build_inputs(
+        native=native, bundle=sun_only, weather_init_time=_DAY, power_fcst_init_time=_ORIGIN
+    ).rows
+    no_radiation = rows["ghi_sd"].is_null()
+    assert no_radiation.any()
+    assert not rows.filter(no_radiation)["covered"].any()

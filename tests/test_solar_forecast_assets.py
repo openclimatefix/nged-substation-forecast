@@ -5,6 +5,7 @@ The bundle has two farms with random weights (``_solar_farm_nn_v1_bundle_test_da
 on the two farms' cells, at the ENS lead schedule out to 360 hours.
 """
 
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,20 +19,18 @@ from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from dagster import (
     AssetKey,
     AssetMaterialization,
+    DagsterExecutionInterruptedError,
     DagsterInstance,
     RunRequest,
     SkipReason,
+    build_asset_context,
     build_sensor_context,
     materialize,
 )
 from solar_forecaster.bundle import load_bundle
 from solar_forecaster.forecast import assemble, calibrate, weather_to_power_quantiles
-from solar_forecaster.inputs import build_inputs
+from solar_forecaster.inputs import InputMatrix, build_inputs
 
-from nged_substation_forecast._sentry import (
-    SOLAR_FORECAST_DEGRADED_FINGERPRINT,
-    SOLAR_FORECAST_MONITOR_SLUG,
-)
 from nged_substation_forecast.definitions import defs
 from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import schedules
@@ -140,7 +139,8 @@ def test_writes_671_rows_per_farm_from_the_day_run(
     assert _kinds(degradations) == ["day_run_incomplete"]
 
 
-@pytest.mark.parametrize("k", [2, module.OLDEST_WEATHER_RUN_DAYS])
+# 13 days is the oldest run the read reaches, written out so that a change to the reach fails.
+@pytest.mark.parametrize("k", [2, 13])
 def test_the_freshest_usable_older_run_is_used_and_reported(
     env: dict[str, Path],
     dagster_instance: DagsterInstance,
@@ -163,20 +163,20 @@ def test_the_freshest_usable_older_run_is_used_and_reported(
         assert set(_kinds(degradations)) == {"day_run_missing", "day_run_incomplete"}
         for call in degradations:
             assert call["asset_name"] == "live_solar_forecasts"
-            assert call["fingerprint"][0] == SOLAR_FORECAST_DEGRADED_FINGERPRINT
+            assert call["fingerprint"][0] == "nged-solar-forecast-degraded"
 
 
 def test_with_no_usable_run_the_forecast_is_written_from_climatology(
     env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
 ) -> None:
     # The day's run stops at 06:00 UTC, before its 09:00 UTC native origin, so it is unusable; the
-    # run 14 days back is outside the read.
+    # run 14 days back is outside the read, although it would cover the first day's half-hours.
     short_day_run = [
         record
         for cell in _CELLS
         for record in nwp_records(cell, _DAY, (0, 1), valid_times=[_DAY, _DAY + timedelta(hours=6)])
     ]
-    _write_nwp(env["nwp"], days_back=[module.OLDEST_WEATHER_RUN_DAYS + 1], records=short_day_run)
+    _write_nwp(env["nwp"], days_back=[14], records=short_day_run)
     metadata = _materialize(dagster_instance)
 
     rows = pl.read_delta(str(env["forecasts"]))
@@ -279,7 +279,7 @@ def test_todays_partition_checks_in_to_the_solar_monitor(
 ) -> None:
     _write_nwp(env["nwp"], days_back=range(14))
     _materialize(dagster_instance)
-    assert checkins == [SOLAR_FORECAST_MONITOR_SLUG]
+    assert checkins == ["live-solar-forecasts"]
 
 
 def _record_ecmwf_ens(instance: DagsterInstance) -> int:
@@ -320,3 +320,82 @@ def test_the_solar_schedule_and_sensor_are_registered() -> None:
     assert repository.has_sensor_def(_SENSOR.name)
     assert repository.has_schedule_def(schedules.live_solar_forecasts_schedule.name)
     assert _SENSOR.default_status.value == "STOPPED"
+
+
+def test_climatology_rows_inside_and_beyond_an_older_runs_reach_are_counted_apart(
+    env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
+) -> None:
+    # The run 2 days old, the freshest written, lacks its noon lead in the first farm's cell. Its
+    # radiation there is missing from every member, so those daylight half-hours take climatology
+    # within the trained lead, as do the last 2 days' daylight half-hours beyond it.
+    run = _DAY - timedelta(days=2)
+    noon = _DAY + timedelta(days=2, hours=12)
+    gapped = [
+        record
+        for record in run_records(run, cells=_CELLS)
+        if (record["h3_index"], record["valid_time"]) != (_CELLS[0], noon)
+    ]
+    _write_nwp(env["nwp"], days_back=range(3, 15), records=gapped)
+    metadata = _materialize(dagster_instance)
+
+    within = re.search(r"filled (\d+) daylight", _message(degradations, "climatology_rows"))
+    beyond = re.search(r"The (\d+) daylight", _message(degradations, "day_run_missing"))
+    assert within is not None
+    assert beyond is not None
+    assert int(within[1]) > 0
+    assert int(beyond[1]) > 0
+    assert int(within[1]) + int(beyond[1]) == metadata["n_climatology_rows"]
+    assert f"time series: 21: {within[1]}." in _message(degradations, "climatology_rows")
+
+
+def test_climatology_rows_within_the_trained_lead_include_the_last_trained_lead(
+    tmp_path: Path,
+) -> None:
+    bundle = load_bundle(write_solar_bundle(tmp_path / "solar_bundle"))
+    matrix = InputMatrix(rows=pl.DataFrame({"lead_hours": [347.5, 348.0]}))
+    assembled = pl.DataFrame(
+        {"time_series_id": [21, 21], "from_climatology": [True, True]},
+        schema={"time_series_id": pl.Int32, "from_climatology": pl.Boolean},
+    )
+    unexplained = climatology_rows_within_the_trained_lead(
+        matrix=matrix, assembled=assembled, bundle=bundle
+    )
+    assert unexplained.rows() == [(21, 1)]
+
+
+@pytest.mark.parametrize(("last_lead_hours", "usable"), [(9, False), (12, True)])
+def test_a_run_is_usable_only_with_a_row_after_its_09_utc_native_origin(
+    last_lead_hours: int, usable: bool
+) -> None:
+    older = _DAY - timedelta(days=1)
+    day_run = nwp_records(
+        _CELLS[0], _DAY, (0,), valid_times=[_DAY, _DAY + timedelta(hours=last_lead_hours)]
+    )
+    native = native_frame(run_records(older, cells=_CELLS[:1]) + day_run)
+    assert module.choose_weather_run(native) == (_DAY if usable else older)
+
+
+@pytest.mark.parametrize(
+    "interrupt", [DagsterExecutionInterruptedError, KeyboardInterrupt, SystemExit]
+)
+def test_a_guarded_report_lets_an_interrupt_through(
+    interrupt: type[BaseException],
+    dagster_instance: DagsterInstance,
+    degradations: list[dict[str, Any]],
+) -> None:
+    def report() -> None:
+        raise interrupt
+
+    with pytest.raises(interrupt):
+        live.guarded(
+            context=build_asset_context(instance=dagster_instance),
+            asset_name=module.ASSET_NAME,
+            what="report",
+            report=report,
+        )
+    assert degradations == []
+
+
+def test_the_solar_job_materialises_only_the_solar_asset() -> None:
+    selection = schedules.live_solar_forecasts_job.selection
+    assert selection.resolve(defs.resolve_asset_graph()) == {AssetKey("live_solar_forecasts")}

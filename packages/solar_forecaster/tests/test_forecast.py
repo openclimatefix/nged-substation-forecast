@@ -1,6 +1,7 @@
 """Tests of the two stages and of the assembly of the forecast."""
 
 import math
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -8,6 +9,7 @@ import numpy as np
 import polars as pl
 import pytest
 import torch
+import torch.nn.functional as F  # noqa: N812
 from _solar_farm_nn_v1_bundle_test_data import climatology_value, native_frame, run_records
 from contracts.common import DELIVERY_QUANTILES
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
@@ -16,7 +18,9 @@ from solar_forecaster.forecast import (
     StageQuantiles,
     assemble,
     calibrate,
+    calibrator_forward,
     calibrator_inputs,
+    weather_to_power_forward,
     weather_to_power_quantiles,
 )
 from solar_forecaster.inputs import FORECAST_HALF_HOURS, InputMatrix, build_inputs
@@ -227,3 +231,54 @@ def test_calibrator_inputs_order_and_definitions(bundle: SolarBundle) -> None:
     assert row["elevation_deg"] == matrix.rows["elevation_deg"][i]
     assert row["ghi_sd"] == matrix.rows["ghi_sd"][i]
     assert list(row)[:2] == ["q50_frac", "off_q01"]
+
+
+def test_each_stage_averages_its_seeds(bundle: SolarBundle) -> None:
+    matrix = _matrix(bundle)
+    run = matrix.runs_the_model
+    weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
+    calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=weather_to_power.mean)
+    for stage in (weather_to_power, calibrated):
+        assert not np.allclose(stage.per_seed[0, run], stage.per_seed[1, run])
+        np.testing.assert_array_equal(
+            stage.mean[run], np.sort(stage.per_seed[:, run].mean(axis=0), axis=1)
+        )
+
+
+def test_model_rows_are_the_quantiles_times_the_farms_power_scale(bundle: SolarBundle) -> None:
+    matrix = _matrix(bundle)
+    run = matrix.runs_the_model
+    quantiles = _base(matrix)
+    assembled = assemble(bundle=bundle, matrix=matrix, quantiles=quantiles)
+    scale = matrix.rows["time_series_id"].replace_strict({21: 10.0, 22: 4.0}).to_numpy()[:, None]
+    assert not assembled["from_climatology"].to_numpy()[run].any()
+    np.testing.assert_array_equal(_megawatts(assembled)[run], (quantiles * scale)[run])
+
+
+@pytest.mark.parametrize(
+    ("forward", "activation", "prefixes"),
+    [
+        (weather_to_power_forward, F.gelu, ("net.0", "net.2", "net.4")),
+        (calibrator_forward, F.silu, ("body.0", "body.2", "head")),
+    ],
+    ids=["weather_to_power GELU", "calibrator SiLU"],
+)
+def test_forward_pass_activation_on_a_negative_input(
+    forward: Callable[..., torch.Tensor],
+    activation: Callable[[torch.Tensor], torch.Tensor],
+    prefixes: tuple[str, str, str],
+) -> None:
+    # Three 1-by-1 identity layers, so the output is the activation applied twice; a ReLU would
+    # give 0 for the negative input.
+    weights = {
+        name: tensor
+        for prefix in prefixes
+        for name, tensor in (
+            (f"{prefix}.weight", torch.ones(1, 1)),
+            (f"{prefix}.bias", torch.zeros(1)),
+        )
+    }
+    x = torch.tensor([[-1.0]])
+    output = forward(w=weights, x=x)
+    torch.testing.assert_close(output, activation(activation(x)))
+    assert output.item() != 0.0
