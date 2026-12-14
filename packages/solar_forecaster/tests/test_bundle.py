@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _solar_farm_nn_v1_bundle_test_data import CALIBRATOR_COLUMNS, write_solar_bundle
+from _solar_farm_nn_v1_bundle_test_data import (
+    CALIBRATOR_COLUMNS,
+    WEATHER_TO_POWER_COLUMNS,
+    write_solar_bundle,
+)
 from solar_forecaster.bundle import load_bundle
 
 
@@ -108,3 +112,11 @@ def test_load_bundle_raises_value_error_naming_a_missing_file(tmp_path: Path, mi
     (root / missing).unlink()
     with pytest.raises(ValueError, match=f"has no file .*{missing}"):
         load_bundle(root)
+
+
+def test_load_bundle_rejects_a_weather_to_power_stage_without_pl_mean(tmp_path: Path) -> None:
+    stage = write_solar_bundle(tmp_path) / "components/solar_farm_nn_v1/weather_to_power"
+    columns = ["ghi_sd" if name == "pl_mean" else name for name in WEATHER_TO_POWER_COLUMNS]
+    (stage / "columns.json").write_text(json.dumps([{"name": name} for name in columns]))
+    with pytest.raises(ValueError, match="pl_mean"):
+        load_bundle(tmp_path)

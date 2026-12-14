@@ -50,6 +50,7 @@ from substation_demand_forecaster.features import (
     native_origin,
 )
 
+from nged_substation_forecast._sentry import PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG
 from nged_substation_forecast.definitions import defs
 from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import primary_substation_forecast_assets as module
@@ -266,12 +267,18 @@ class _Noon(datetime):
 
 @pytest.fixture
 def checkins(monkeypatch: pytest.MonkeyPatch, env: dict[str, Path]) -> list[bool]:
-    """Record each check-in, as whether the forecasts table existed when it was sent."""
+    """Record each check-in, as whether it went to the demand monitor after the write.
+
+    Each entry is True only when the check-in names `PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG` and
+    the forecasts table already existed when the check-in was sent.
+    """
     calls: list[bool] = []
     monkeypatch.setattr(
         live,
         "send_forecast_checkin",
-        lambda settings, monitor_slug: calls.append(env["forecasts"].exists()),
+        lambda settings, monitor_slug: calls.append(
+            monitor_slug == PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG and env["forecasts"].exists()
+        ),
     )
     return calls
 

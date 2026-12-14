@@ -175,19 +175,47 @@ def test_every_half_hour_of_14_days_is_a_row_and_leads_past_the_trained_lead_are
     assert first["lead_hours"][0] == 60.5
 
 
-def test_a_non_finite_input_leaves_its_rows_uncovered(bundle: SolarBundle) -> None:
-    init_time = _DAY
-    native = native_frame(run_records(init_time)).with_columns(
-        temperature_2m=pl.when(
-            pl.col("valid_time") == init_time + timedelta(hours=36), pl.col("ensemble_member") == 1
+def _with_nan_radiation(native: pl.DataFrame, *, members: tuple[int, ...]) -> pl.DataFrame:
+    """Set the radiation of `members` to NaN at lead 36 hours."""
+    radiation = "downward_short_wave_radiation_flux_surface"
+    return native.with_columns(
+        pl.when(
+            pl.col("valid_time") == _DAY + timedelta(hours=36),
+            pl.col("ensemble_member").is_in(members),
         )
         .then(float("nan"))
-        .otherwise(pl.col("temperature_2m"))
+        .otherwise(pl.col(radiation))
+        .alias(radiation)
     )
+
+
+def test_one_members_nan_value_is_left_out_of_the_member_mean(bundle: SolarBundle) -> None:
+    native = native_frame(run_records(_DAY))
     rows = build_inputs(
-        native=native, bundle=bundle, weather_init_time=init_time, power_fcst_init_time=_ORIGIN
+        native=_with_nan_radiation(native, members=(1,)), bundle=bundle, weather_init_time=_DAY,
+        power_fcst_init_time=_ORIGIN,
+    ).rows  # fmt: skip
+    member_0 = build_inputs(
+        native=native.filter(pl.col("ensemble_member") == 0), bundle=bundle,
+        weather_init_time=_DAY, power_fcst_init_time=_ORIGIN,
+    ).rows  # fmt: skip
+    affected = (_DAY + timedelta(hours=33) < rows["valid_time"]) & (
+        rows["valid_time"] <= _DAY + timedelta(hours=36)
+    )
+    assert affected.any()
+    assert rows["covered"].all()
+    np.testing.assert_allclose(
+        rows.filter(affected)["ghi_mean"].to_numpy(),
+        member_0.filter(affected)["ghi_mean"].to_numpy(),
+    )
+
+
+def test_a_lead_with_no_finite_radiation_leaves_its_rows_uncovered(bundle: SolarBundle) -> None:
+    native = _with_nan_radiation(native_frame(run_records(_DAY)), members=(0, 1))
+    rows = build_inputs(
+        native=native, bundle=bundle, weather_init_time=_DAY, power_fcst_init_time=_ORIGIN
     ).rows
     uncovered = rows.filter(~pl.col("covered"))
     assert uncovered.height > 0
-    assert uncovered["temp_mean"].is_nan().all()
-    assert rows.filter(pl.col("covered"))["temp_mean"].is_finite().all()
+    assert uncovered["ghi_mean"].is_null().all()
+    assert rows.filter(pl.col("covered"))["ghi_mean"].is_finite().all()

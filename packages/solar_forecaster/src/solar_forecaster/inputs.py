@@ -127,7 +127,12 @@ def _member_summary(
         `std_<variable>` (Float64) for each of the `SUMMARISED_VARIABLES`, for valid times whose
         lead is above 12 hours and at most `bundle.trained_lead_hours`.
     """
-    run = native.filter(pl.col("init_time") == weather_init_time)
+    # A NaN or infinite member value is treated as missing, so the member mean and spread are those
+    # of the members with a value, as for a null.
+    run = native.filter(pl.col("init_time") == weather_init_time).with_columns(
+        pl.when(pl.col(column).is_finite()).then(pl.col(column)).alias(column)
+        for column in WEATHER_COLUMNS
+    )
     sites = pt.DataFrame(bundle.farms.select(NwpSite.columns)).set_model(NwpSite)
     half_hourly = upsample_members(
         nwp=pt.LazyFrame.from_existing(run.lazy()).set_model(Nwp),

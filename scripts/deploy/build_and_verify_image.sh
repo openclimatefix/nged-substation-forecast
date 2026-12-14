@@ -90,12 +90,16 @@ if ! docker run --rm --network=none --platform linux/arm64 \
   exit 1
 fi
 
-for BUNDLE in /app/primary_substation_bundle /app/solar_bundle; do
+# Each image path is checked against the component kind it must hold, so two bundle directories
+# passed in the wrong order fail here.
+for BUNDLE_AND_KIND in "/app/primary_substation_bundle primary_substation_nn_v1" \
+  "/app/solar_bundle solar_farm_nn_v1"; do
+  read -r BUNDLE KIND <<<"$BUNDLE_AND_KIND"
   echo
   echo "==> Checking ${BUNDLE} inside ${IMAGE} against its manifest, with zero network access"
   if ! docker run --rm -i --network=none --platform linux/arm64 --entrypoint python \
     "$IMAGE" \
-    -I - "$BUNDLE" <"$(dirname "$0")/verify_bundle.py"; then
+    -I - "$BUNDLE" "$KIND" <"$(dirname "$0")/verify_bundle.py"; then
     echo "  [FAIL] ${BUNDLE} in ${IMAGE} does not match its manifest. Read the log above." >&2
     exit 1
   fi

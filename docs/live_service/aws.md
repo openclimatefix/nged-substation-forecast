@@ -222,21 +222,21 @@ The script then runs two checks inside the image, both with `--network=none`:
 - `dagster definitions validate -m nged_substation_forecast.definitions` imports every module the
   Dagster definitions load, so it catches a missing package or a broken import before the image is
   pushed.
-- `scripts/deploy/verify_bundle.py`, run once on each bundle, compares the SHA-256 hash of every
-  bundle file in the image with the bundle's manifest, reports a missing or unlisted file, and loads
-  the bundle the way `live_primary_substation_forecasts` or `live_solar_forecasts` does. The script
-  also checks that the image's `torch` version
-  matches the version the manifest records, without the local label such as `+cpu`, and fails if
-  the manifest records no `torch` version. The script also checks that the image's `holidays`
-  and `pvlib` versions match the manifest's versions exactly. A bundle that does not use `holidays`
-  or `pvlib` names that library in the manifest's `libraries_not_applicable` list, and the script
-  then skips that library. A `holidays` or `pvlib` version that is neither recorded in
-  `library_versions` nor listed is a fault. A manifest that records `holiday_calendar_sha256` and
-  `holiday_calendar_years` is checked on the England bank-holiday calendar instead of the
-  `holidays` version. The script hashes the installed `holidays`' dates for those years and fails
-  if the hash differs from the manifest's. The manifest's `holidays` version may then differ from
-  the image's, or be absent. A bundle the service cannot
-  serve fails here.
+- `scripts/deploy/verify_bundle.py`, run once on each bundle, fails if the bundle's component kind
+  is not the one its image path must hold, so two bundle directories given in the wrong order fail
+  the build. It then compares the SHA-256 hash of every bundle file in the image with the bundle's
+  manifest, reports a missing or unlisted file, and loads the bundle the way
+  `live_primary_substation_forecasts` or `live_solar_forecasts` does. The script also checks that
+  the image's `torch` version matches the version the manifest records, without the local label such
+  as `+cpu`, and fails if the manifest records no `torch` version. The script also checks that the
+  image's `holidays` and `pvlib` versions match the manifest's versions exactly. A bundle that does
+  not use `holidays` or `pvlib` names that library in the manifest's `libraries_not_applicable`
+  list, and the script then skips that library. A `holidays` or `pvlib` version that is neither
+  recorded in `library_versions` nor listed is a fault. A manifest that records
+  `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the England bank-holiday
+  calendar instead of the `holidays` version. The script hashes the installed `holidays`' dates for
+  those years and fails if the hash differs from the manifest's. The manifest's `holidays` version
+  may then differ from the image's, or be absent. A bundle the service cannot serve fails here.
 
 The bundle check prints each bundle's Primaries or farms, seeds, `model_release`, refit month, and
 research commit, and the script ends by printing the image size. The script header

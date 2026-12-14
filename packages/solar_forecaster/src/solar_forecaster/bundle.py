@@ -26,6 +26,11 @@ import numpy as np
 import polars as pl
 import torch
 from contracts.common import DELIVERY_QUANTILES, quantile_label
+from forecaster_common.sun_position import (
+    SPA_ATMOSPHERIC_REFRACTION_DEG,
+    SPA_DELTA_T_S,
+    SPA_TEMPERATURE_C,
+)
 
 BUNDLE_FORMAT_VERSION: Final[str] = "2"
 """The `bundle_format_version` this package reads; the manifest stores it as a string."""
@@ -49,11 +54,11 @@ MAX_DAYLIGHT_APPARENT_ZENITH_DEG: Final[float] = 90.0
 """A half-hour is daylight when the sun's apparent zenith at its midpoint is below this angle."""
 
 _SPA_CONSTANTS: Final[dict[str, float]] = {
-    "temperature_c": 12.0,
-    "delta_t_s": 67.0,
-    "atmospheric_refraction_deg": 0.5667,
+    "temperature_c": SPA_TEMPERATURE_C,
+    "delta_t_s": SPA_DELTA_T_S,
+    "atmospheric_refraction_deg": SPA_ATMOSPHERIC_REFRACTION_DEG,
 }
-"""The constants `forecaster_common.sun_position` uses; the bundle must name the same ones."""
+"""The constants `forecaster_common.sun_position` uses, keyed as the bundle's config names them."""
 
 MEDIAN_INDEX: Final[int] = DELIVERY_QUANTILES.index(0.5)
 """The position of the median among the 13 delivery levels."""
@@ -343,10 +348,11 @@ def load_bundle(path: Path) -> SolarBundle:
     Raises:
         ValueError: If the format version, the component kind, a quantile level, or another
             constant is one this package does not implement; if a stage reads a column this
-            package cannot build, or a weights file's first or last layer does not match its
-            stage; if the two stages' quantile caps differ; if a farm's climatology table lacks a
-            (month, half-hour) row or holds a non-finite value; if a key this package reads is
-            missing; or if a file this package reads is missing.
+            package cannot build, or `weather_to_power` does not read `pl_mean`, or a weights
+            file's first or last layer does not match its stage; if the two stages' quantile caps
+            differ; if a farm's climatology table lacks a (month, half-hour) row or holds a
+            non-finite value; if a key this package reads is missing; or if a file this package
+            reads is missing.
     """
     try:
         return _read_bundle(path)
@@ -400,6 +406,10 @@ def _read_bundle(path: Path) -> SolarBundle:
         std_floor=float(weather_config["input_std_floor"]),
         allowed_columns=FEATURE_COLUMNS,
     )
+    # The mixture is centred on `pl_mean`, so `covered` must require it to be finite.
+    if "pl_mean" not in weather_to_power.columns:
+        msg = "bundle weather_to_power does not read pl_mean, on which its mixture is centred"
+        raise ValueError(msg)
     calibrator = _stage(
         root=path,
         component_dir=component_dir,

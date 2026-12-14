@@ -71,8 +71,8 @@ gets a new tag. `_image_tag.sh` derives the tag for both scripts.
 - `build_and_verify_image.sh <demand-bundle-dir> <solar-bundle-dir>` — builds the production image
   with both bundles inside, then smoke-tests the image with no network access. The smoke test runs
   `dagster definitions validate`, so an import of a missing module fails the build rather than the
-  deployed service, and runs `verify_bundle.py` on each bundle, which checks the bundle's files and
-  library versions and loads the bundle.
+  deployed service, and runs `verify_bundle.py` on each bundle, which checks the bundle's component
+  kind, files, and library versions and loads the bundle.
 - `push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>` — pushes that image to the
   Elastic Container Registry and registers a new Elastic Container Service task-definition revision
   pointing at the pushed image.

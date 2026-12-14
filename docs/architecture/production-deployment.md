@@ -240,12 +240,13 @@ monitor, `live-solar-forecasts`.
 telemetry. A run k days old therefore gives a forecast as good as that run's longer leads, rather
 than one missing its lags.
 
-**Where no weather run covers a daylight half-hour, the forecast takes the farm's climatology.**
-The bundle carries each farm's 13 quantiles for every month and half-hour of day. A daylight
-half-hour beyond the trained lead of 347.5 hours of the run used, or whose input is NaN or infinite,
-takes those quantiles. A night half-hour, with the sun at or below the horizon at its midpoint, is
-zero. The demand forecast fills the same gap with the training mean of each weather input instead,
-because the demand model reads lags that still carry information without the weather.
+**Where no weather run covers a daylight half-hour, the forecast takes the farm's climatology.** The
+bundle carries each farm's 13 quantiles for every month and half-hour of day. A daylight half-hour
+beyond the trained lead of 347.5 hours of the run used, or for which no member of the run has a
+finite value of an input, takes those quantiles. A night half-hour, with the sun at or below the
+horizon at its midpoint, is zero. The demand forecast fills the same gap with the training mean of
+each weather input instead, because the demand model reads lags that still carry information without
+the weather.
 
 ## Send telemetry to Sentry
 

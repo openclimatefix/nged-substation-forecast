@@ -603,8 +603,9 @@ partition replaces that `power_fcst_init_time`'s rows of this asset only.
   each farm's climatology quantiles for every month and half-hour of day.
 
 **A half-hour with the sun at or below the horizon at its midpoint is zero at every quantile.** A
-daylight half-hour that no ENS run covers within the trained lead of 347.5 hours, or whose weather
-input is NaN or infinite, takes the farm's climatology quantiles from the bundle.
+daylight half-hour that no ENS run covers within the trained lead of 347.5 hours, or for which no
+member has a finite value of an input, takes the farm's climatology quantiles from the bundle. A
+NaN or infinite value in one member is left out of the ensemble mean and spread.
 
 **Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the ENS run the
 forecast's weather came from, as for the Primary substation forecast. `none` means no run in the 14
@@ -629,8 +630,8 @@ events by kind. None of the four kinds stops the forecast:
 | Kind | What happened | What the asset did | What to do |
 |---|---|---|---|
 | `day_run_missing` | The day's 00Z run was not in the `nwp` table when the forecast ran, or had no rows after its 09:00 UTC native origin in the farms' H3 cells | Forecast at once from the freshest usable run from the 13 days before the day's run, whose date and age in missed runs the message names. A run k days old does not reach the last k days of the forecast within the trained lead, so their daylight half-hours took the climatology quantiles; the message gives the count. With no usable run, every daylight half-hour took the climatology quantiles, and the rows' `nwp_init_time` is null. Either way the forecast was written, and today's partition checked in | Recover the `ecmwf_ens` partition. For today, the rerun sensor then reruns the forecast; for a past day, materialise that day's `live_solar_forecasts` partition |
-| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | Forecast from the values present: a missing lead is interpolated from its neighbours, and fewer members give the mean and spread of the members present | Chase Dynamical.org, then re-materialise both partitions once the complete run is republished |
-| `climatology_rows` | Some daylight half-hours within the trained lead of the run used have a NaN or infinite input after the half-hourly interpolation; the message counts them per time series | Filled those half-hours from the climatology quantiles | As for `day_run_incomplete` |
+| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | Forecast from the values present: the mean and spread are those of the members with a finite value, and a lead missing from every member is interpolated from its neighbours, except for radiation. A daylight half-hour left with no value for an input took the climatology quantiles, and `climatology_rows` counts it | Chase Dynamical.org, then re-materialise both partitions once the complete run is republished |
+| `climatology_rows` | Some daylight half-hours within the trained lead of the run used have no finite value from any member for an input: a radiation lead is missing or non-finite in every member, the farm's cell is missing, or the run stops short. The message counts them per time series | Filled those half-hours from the climatology quantiles | As for `day_run_incomplete` |
 | `bundle_stale` | The day's run falls 2 or more months after the solar bundle's refit month, or 1 month after it and after the 7th of the month | Forecast with the old bundle | [Install the current month's solar bundle](#installing-a-new-solar-bundle) |
 
 **Storage faults, report failures, and our own faults are handled as for the Primary substation

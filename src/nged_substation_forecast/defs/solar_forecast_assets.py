@@ -187,10 +187,11 @@ def _report_incomplete_run(
         return
     message = (
         f"{ASSET_NAME} forecast from an incomplete {weather_init_time.date().isoformat()} 00Z ENS"
-        f" run: {'; '.join(faults)}. The forecast used what is present: a missing lead is"
-        " interpolated from its neighbours, fewer members give the ensemble mean and spread of"
-        " the members present, and a daylight half-hour with an input still missing took the"
-        " farm's climatology quantiles."
+        f" run: {'; '.join(faults)}. The forecast used what is present: the ensemble mean and"
+        " spread are those of the members with a finite value; a lead missing from every member"
+        " is interpolated from its neighbours, except for radiation; and a daylight half-hour"
+        " left with no value for an input, such as one under a missing radiation lead, in a"
+        " missing cell, or past a short run's last lead, took the farm's climatology quantiles."
     )
     context.log.warning(message)
     _report_degradation(kind="day_run_incomplete", message=message, settings=settings)
@@ -201,8 +202,9 @@ def climatology_rows_within_the_trained_lead(
 ) -> pl.DataFrame:
     """Return the climatology rows that the run's age does not explain.
 
-    A daylight half-hour within the run's trained lead takes climatology only because an input of
-    the run is null or non-finite there.
+    A daylight half-hour within the run's trained lead takes climatology only because no member of
+    the run has a finite value there for one of the inputs: a radiation lead is missing, the farm's
+    cell is missing, or the run stops short.
 
     Args:
         matrix: The forecast's inputs, whose `lead_hours` places each row.
@@ -237,8 +239,9 @@ def _report_climatology_rows(
         f"{ASSET_NAME} for the {nwp_init_time.date().isoformat()} partition filled"
         f" {unexplained['n'].sum()} daylight half-hour(s) within the trained lead of the"
         f" {weather_init_time.date().isoformat()} 00Z ENS run from the climatology table, because"
-        f" an input of that run is null or non-finite there. Half-hours by time series:"
-        f" {by_series}."
+        " no member of that run has a finite value there for one of the inputs: a missing or"
+        " non-finite radiation lead, a missing cell, or a run that stops short. Half-hours by"
+        f" time series: {by_series}."
     )
     context.log.warning(message)
     _report_degradation(kind="climatology_rows", message=message, settings=settings)
@@ -285,9 +288,11 @@ def live_solar_forecasts(context: AssetExecutionContext) -> MaterializeResult:
       climatology quantiles, the rows' ``nwp_init_time`` is null, and ``day_run_missing`` says so.
       Either way the forecast is written, and today's partition checks in.
     - The run used is incomplete (fewer members, a missing lead, a short run, a missing cell, or a
-      null, NaN, or infinite weather value), judged cell by cell: the forecast uses the values
-      present and the asset reports ``day_run_incomplete``, naming the faults.
-    - A daylight half-hour within the run's trained lead has a null or non-finite input: that
+      null, NaN, or infinite weather value), judged cell by cell: the forecast takes the mean and
+      spread of the members with a finite value, interpolates a lead missing from every member
+      except for radiation, and reports ``day_run_incomplete``, naming the faults.
+    - A daylight half-hour within the run's trained lead has no finite value from any member for an
+      input (under a missing radiation lead, in a missing cell, or past a short run's end): that
       half-hour takes the climatology quantiles, and the asset reports ``climatology_rows`` with the
       count per time series.
     - The day's run falls two or more months after the bundle's refit month, or one month after it

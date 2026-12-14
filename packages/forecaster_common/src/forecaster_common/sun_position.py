@@ -6,9 +6,9 @@ import numpy as np
 from pvlib import spa
 
 _SEA_LEVEL_PRESSURE_PA: Final[float] = 101325.0
-_SPA_TEMPERATURE_C: Final[float] = 12.0
-_SPA_ATMOSPHERIC_REFRACTION_DEG: Final[float] = 0.5667
-_SPA_DELTA_T_S: Final[float] = 67.0
+SPA_TEMPERATURE_C: Final[float] = 12.0
+SPA_ATMOSPHERIC_REFRACTION_DEG: Final[float] = 0.5667
+SPA_DELTA_T_S: Final[float] = 67.0
 """`pvlib.solarposition.get_solarposition`'s defaults, as the research repository used.
 
 `get_solarposition` passes no `delta_t`, so `spa_python` uses the fixed default of 67 seconds rather
@@ -52,9 +52,9 @@ def solar_position(
         altitude_m,
         # `spa.solar_position` takes millibars.
         pressure_pa / 100.0,
-        _SPA_TEMPERATURE_C,
-        _SPA_DELTA_T_S,
-        _SPA_ATMOSPHERIC_REFRACTION_DEG,
+        SPA_TEMPERATURE_C,
+        SPA_DELTA_T_S,
+        SPA_ATMOSPHERIC_REFRACTION_DEG,
     )
     apparent_zenith, azimuth = position[0], position[4]
     return np.stack([apparent_zenith, azimuth])

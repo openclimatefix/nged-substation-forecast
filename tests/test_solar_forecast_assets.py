@@ -215,14 +215,18 @@ def test_a_bundle_past_its_refit_month_is_reported(
     assert "2026-04 bundle, 2 month(s) after" in _message(degradations, "bundle_stale")
 
 
-def test_a_nan_input_within_the_trained_lead_is_counted_per_farm(tmp_path: Path) -> None:
+def test_radiation_missing_in_every_member_within_the_trained_lead_is_counted_per_farm(
+    tmp_path: Path,
+) -> None:
     bundle = load_bundle(write_solar_bundle(tmp_path / "solar_bundle"))
     noon = _DAY + timedelta(days=2, hours=12)
+    radiation = "downward_short_wave_radiation_flux_surface"
     native = native_frame(run_records(_DAY, cells=_CELLS)).with_columns(
-        temperature_2m=pl.when(
-            (pl.col("h3_index") == _CELLS[0]) & (pl.col("valid_time") == noon)
-        ).then(float("nan")).otherwise(pl.col("temperature_2m"))
-    )  # fmt: skip
+        pl.when((pl.col("h3_index") == _CELLS[0]) & (pl.col("valid_time") == noon))
+        .then(float("nan"))
+        .otherwise(pl.col(radiation))
+        .alias(radiation)
+    )
     matrix = build_inputs(
         native=native, bundle=bundle, weather_init_time=_DAY, power_fcst_init_time=_INIT
     )
