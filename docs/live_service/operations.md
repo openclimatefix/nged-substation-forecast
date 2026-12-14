@@ -671,11 +671,12 @@ commit is the first 8 characters of the manifest's `research_git.commit` field.
 | 0 | 2026-12 | 2026-11-30 00:00 | 795 (first stage, arm A2), 807 (calibrator V-clean), 812 (refit and export) | `76b94691` |
 
 **To find the training code behind a forecast row, look up the row's `power_fcst_model_version` in
-this table, then open the listed experiments in the research repository.** The Dagster run
+this table, then open the listed experiments in the research repository.** The materialization
 metadata of `live_solar_forecasts` also carries the full research commit as `research_commit`. The
-research commit of release 0 is the head of the branch of research's pull request 560 before that
-pull request was squash-merged, so the commit is reachable on that branch and not in the history of
-the research repository's main branch. The squash commit on `main` holds the same changes.
+research commit of release 0 is the head of the branch of research's pull request 560, taken before
+that pull request was squash-merged. The commit is reachable on that branch and is not in the
+history of the research repository's main branch. The squash commit on `main` holds the changes of
+that pull request.
 
 ## Inspecting forecasts
 

@@ -12,7 +12,7 @@ members, the sun position, and the mixture quantile read-out from `forecaster_co
 
 The [released solar bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-solar-bundles)
 table in the operations guide maps each release to the research experiments and the research commit
-that trained it.
+that trained the release.
 
 **The modules run in the order of the forecast:**
 
