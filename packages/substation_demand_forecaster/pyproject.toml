@@ -18,7 +18,7 @@ dependencies = [
     "patito",
     "polars>=1.0.0",
     "pvlib==0.16.1",
-    "torch==2.14.1",
+    "torch==2.15.0",
     "weather_utils",
 ]
 
