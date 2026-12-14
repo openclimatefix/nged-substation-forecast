@@ -207,7 +207,7 @@ class Settings(BaseSettings):
         default=str(PROJECT_ROOT / "data"),
         description=(
             "Root of the always-local artifacts (the study submission log and the Primary"
-            " substation forecast's bundle). Kept separate from"
+            " substation and solar forecasts' bundles). Kept separate from"
             " the data-table roots because these back local-filesystem-only libraries and"
             " must stay local even when the data tables live on S3."
         ),
@@ -329,6 +329,16 @@ class Settings(BaseSettings):
         ),
     )
 
+    solar_bundle_path: str = Field(
+        default="",
+        description=(
+            "Directory of the exported Solar farm neural net v1 bundle that the"
+            " live_solar_forecasts asset loads with solar_forecaster.bundle.load_bundle. The"
+            " production image copies the bundle here at build time, from the solar_bundle build"
+            " context."
+        ),
+    )
+
     # --- Sentry observability (all optional; an empty data source name (DSN) disables Sentry) ---
 
     sentry_dsn: str = Field(
@@ -360,10 +370,10 @@ class Settings(BaseSettings):
     sentry_monitor_forecasts: bool = Field(
         default=False,
         description=(
-            "Send the live_primary_substation_forecasts success check-in to Sentry's cron monitor"
-            " (the missed-check-in alarm). True only on the always-on production deployment; left"
-            " False on laptops so an intermittently-run laptop never registers a monitor"
-            " environment that Sentry would then mark as missed."
+            "Send the live_primary_substation_forecasts and live_solar_forecasts success"
+            " check-ins to Sentry's cron monitors (the missed-check-in alarms). True only on the"
+            " always-on production deployment; left False on laptops so an intermittently-run"
+            " laptop never registers a monitor environment that Sentry would then mark as missed."
         ),
     )
 
@@ -415,6 +425,9 @@ class Settings(BaseSettings):
         # Always-local artifacts.
         self.primary_substation_bundle_path = self.primary_substation_bundle_path or uri_join(
             self.local_artifacts_path, "primary_substation_bundle"
+        )
+        self.solar_bundle_path = self.solar_bundle_path or uri_join(
+            self.local_artifacts_path, "solar_bundle"
         )
         return self
 

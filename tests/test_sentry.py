@@ -277,14 +277,16 @@ def test_the_alarm_clears_the_forecasts_last_retry_by_an_hour() -> None:
     assert margin_seconds >= MAX_RETRIES * RETRY_DELAY_SECONDS + 3600
 
 
-def test_monitor_config_schedule_matches_the_schedule() -> None:
-    """Drift guard: the monitor's crontab is a hand-kept copy of the asset's schedule."""
-    from nged_substation_forecast.defs.schedules import live_primary_substation_forecasts_schedule
-
-    assert (
-        _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG["schedule"]["value"]
-        == live_primary_substation_forecasts_schedule.cron_schedule
+def test_monitor_config_schedule_matches_both_schedules() -> None:
+    """Drift guard: the monitors' crontab is a hand-kept copy of both forecast assets' schedules."""
+    from nged_substation_forecast.defs.schedules import (
+        live_primary_substation_forecasts_schedule,
+        live_solar_forecasts_schedule,
     )
+
+    crontab = _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG["schedule"]["value"]
+    assert crontab == live_primary_substation_forecasts_schedule.cron_schedule
+    assert crontab == live_solar_forecasts_schedule.cron_schedule
 
 
 def test_failure_hook_captures_the_real_exception(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -517,6 +519,7 @@ def test_failure_hook_is_attached_to_the_scheduled_jobs() -> None:
         schedules.power_time_series_and_metadata_job,
         schedules.ecmwf_ens_job,
         schedules.live_primary_substation_forecasts_job,
+        schedules.live_solar_forecasts_job,
     )
     for job in scheduled_jobs:
         hooks = job.hooks

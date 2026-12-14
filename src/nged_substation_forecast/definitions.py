@@ -13,10 +13,11 @@ from nged_substation_forecast.defs import (
     primary_substation_forecast_assets,
     schedules,
     sign_repair_check,
+    solar_forecast_assets,
 )
 
 all_assets = load_assets_from_modules(
-    [assets, cleaning_assets, cv_assets, primary_substation_forecast_assets]
+    [assets, cleaning_assets, cv_assets, primary_substation_forecast_assets, solar_forecast_assets]
 )
 
 # Initialise Sentry once per process. This module is imported by every Dagster process — the
@@ -36,6 +37,10 @@ defs = Definitions(
         schedules.power_time_series_and_metadata_schedule,
         schedules.ecmwf_ens_schedule,
         schedules.live_primary_substation_forecasts_schedule,
+        schedules.live_solar_forecasts_schedule,
     ],
-    sensors=[schedules.rerun_live_primary_substation_forecasts_on_the_day_run],
+    sensors=[
+        schedules.rerun_live_primary_substation_forecasts_on_the_day_run,
+        schedules.rerun_live_solar_forecasts_on_the_day_run,
+    ],
 )

@@ -83,12 +83,19 @@ logger = logging.getLogger(__name__)
 PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG: Final[str] = "live-primary-substation-forecasts"
 """Slug of the Sentry cron monitor that ``live_primary_substation_forecasts`` checks in to."""
 
+SOLAR_FORECAST_MONITOR_SLUG: Final[str] = "live-solar-forecasts"
+"""Slug of the Sentry cron monitor that ``live_solar_forecasts`` checks in to.
+
+The monitor shares ``PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG``, because both assets run at
+12:00 UTC and retry on the same schedule."""
+
 PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: UP037
-    # DUPLICATED SCHEDULE: this crontab must match `live_primary_substation_forecasts_schedule` in
-    # defs/schedules.py, because it is the cadence on which Sentry expects a check-in. It is copied
-    # rather than imported because defs/schedules.py imports this module for the failure hook, so
-    # importing back would be circular. `test_monitor_config_schedule_matches_the_schedule` in
-    # tests/test_sentry.py fails if the two drift apart.
+    # DUPLICATED SCHEDULE: this crontab must match `live_primary_substation_forecasts_schedule` and
+    # `live_solar_forecasts_schedule` in defs/schedules.py, because it is the cadence on which
+    # Sentry expects a check-in. It is copied rather than imported because defs/schedules.py
+    # imports this module for the failure hook, so importing back would be circular.
+    # `test_monitor_config_schedule_matches_the_schedule` in tests/test_sentry.py fails if they
+    # drift apart.
     "schedule": {"type": "crontab", "value": "0 12 * * *"},
     "timezone": "UTC",
     "checkin_margin": 300,
@@ -111,6 +118,10 @@ The caller adds the kind of degradation and ``Settings.sentry_environment``, for
 `POWER_DATA_STALE_FINGERPRINT` gives. Each event carries a synthesised exception, which has no
 stack trace, so Sentry would otherwise group on the message. The message names the ENS run, so
 each day's event would open a new issue rather than add to one ongoing issue per kind."""
+
+SOLAR_FORECAST_DEGRADED_FINGERPRINT: Final[str] = "nged-solar-forecast-degraded"
+"""Stable fingerprint root for the ``live_solar_forecasts`` degradations, for the reason
+``PRIMARY_SUBSTATION_FORECAST_DEGRADED_FINGERPRINT`` gives."""
 
 
 def init_sentry(settings: Settings) -> None:
