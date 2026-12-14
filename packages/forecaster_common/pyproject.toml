@@ -11,8 +11,10 @@ requires-python = ">=3.14"
 # because the sun columns and the quantile read-out must reproduce the values research trained the
 # neural networks on.
 dependencies = [
+    "contracts",
     "ml_core",
     "numpy>=1.24",
+    "patito",
     "polars>=1.0.0",
     "pvlib==0.16.1",
     "torch==2.15.0",

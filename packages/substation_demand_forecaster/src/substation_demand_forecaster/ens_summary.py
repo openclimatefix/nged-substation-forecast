@@ -8,7 +8,9 @@ taken. The order matters because averaging the members first biases the wind spe
 
 from typing import Final
 
+import patito as pt
 import polars as pl
+from contracts.weather_schemas import Nwp, NwpSite
 from forecaster_common.nwp_ens_processing import summarise_members, upsample_members
 
 from substation_demand_forecaster.bundle import PUBLICATION_DELAY, SUMMARY_HORIZON
@@ -60,8 +62,8 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
         the `SUMMARY_COLUMNS` (Float32).
     """
     half_hourly = upsample_members(
-        nwp=nwp,
-        sites=primaries,
+        nwp=pt.LazyFrame.from_existing(nwp).set_model(Nwp),
+        sites=pt.DataFrame(primaries.select(NwpSite.columns)).set_model(NwpSite),
         source_columns=SOURCE_COLUMNS | {component: component for component in WIND_COMPONENTS},
     )
     u, v = (pl.col(component) for component in WIND_COMPONENTS)
