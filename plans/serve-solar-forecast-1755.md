@@ -2,23 +2,24 @@
 
 **The problem.** The live service forecasts only the 16 Primaries. NGED also needs a 14-day
 probabilistic forecast for the six metered solar farms, `time_series_id` 21, 22, 23, 29, 30, and 31.
-The release candidate is C-med from research experiment 806, which the maintainer chose on
-2026-12-14. C-med is one model with two stages, and every half-hour with the sun above the horizon
-passes through both. The first stage is arm A2 of research experiment 795: network PLP, trained on
-estimates of past weather (CAMS satellite irradiance and the ERA5 reanalysis) and fed production's
-half-hourly ECMWF ensemble (ENS) inputs when it forecasts. The second stage is a small calibration
-network (the calibrator) that keeps A2's median and rescales A2's other quantiles from the ENS
-spread, the lead, the sun's elevation, and the day of year. Production has no code that builds the
-model's inputs, runs it, or writes its forecast.
+The model to serve is Solar farm neural net v1, which the maintainer chose on 2026-12-14; research
+calls it C-med, from research experiment 806. Solar farm neural net v1 is one model with two stages,
+and every half-hour with the sun above the horizon passes through both. The first stage,
+`weather_to_power`, is arm A2 of research experiment 795: network PLP, trained on estimates of past
+weather (CAMS satellite irradiance and the ERA5 reanalysis) and fed production's half-hourly ECMWF
+ensemble (ENS) inputs when it forecasts. The second stage is a small calibration network (the
+calibrator) that keeps `weather_to_power`'s median and rescales `weather_to_power`'s other quantiles
+from the ENS spread, the lead, the sun's elevation, and the day of year. Production has no code that
+builds the model's inputs, runs it, or writes its forecast.
 
 **The solution.** A new package, `solar_forecaster`, loads the solar bundle, which holds the one
-model. It builds A2's 11 inputs from the `nwp` table with the shared `forecaster_common` code of PR
-1754, runs each A2 seed, reads the 13 delivery quantiles off each Gaussian mixture, and averages the
-seeds. On every row with the sun above the horizon, it then runs each calibrator seed on A2's
-quantiles and the ENS spread, and averages those seeds. The 1.025 quantile cap applies at both
-stages. A new daily
-asset, `live_solar_forecasts`, runs the package at 12:00 UTC and writes 671 half-hourly rows per farm
-to `power_forecasts`. Where no ENS run covers a half-hour, the asset writes the bundle's climatology
+model. It builds `weather_to_power`'s 11 inputs from the `nwp` table with the shared
+`forecaster_common` code of PR 1754, runs each `weather_to_power` seed, reads the 13 delivery
+quantiles off each Gaussian mixture, and averages the seeds. On every row with the sun above the
+horizon, it then runs each calibrator seed on `weather_to_power`'s quantiles and the ENS spread, and
+averages those seeds. The 1.025 quantile cap applies at both stages. A new daily asset,
+`live_solar_forecasts`, runs the package at 12:00 UTC and writes 671 half-hourly rows per farm to
+`power_forecasts`. Where no ENS run covers a half-hour, the asset writes the bundle's climatology
 quantiles instead and reports the degradation, and night half-hours are zero. Those two are
 degradation and physical rules, not a second model (see "Degradation rules, not model switching").
 The asset reads no power data, because the model has no power input. Golden tests compare every
@@ -35,8 +36,8 @@ three pieces: the shared-package refactor (issue 1753, PR 1754), the solar bundl
 below), and this serving code. The decisions that bind it are in the comments on issue 1733: the
 solar decisions (issuecomment-7628334714), the quantile cap of 1.025 (issuecomment-7630162104), and
 the change of candidate to C-med (issuecomment-7700141671). On 2026-12-14 the maintainer also
-decided that C-med ships as one model trained on every sun position, with no switching between
-models in production. The C-med layout was agreed with the ML research manager on 2026-12-14;
+decided that the model ships as one model trained on every sun position, with no switching between
+models in production. The layout was agreed with the ML research manager on 2026-12-14;
 research's answers, with code citations, are in
 `$DATA_PATH_INTERNAL/ml-experiments/briefs/solar_cmed_bundle_answers_2026-12-14.md`.
 
@@ -63,8 +64,8 @@ diff reviews in `implement-issue`.
   11 levels. Research refits the calibrator at the 13 delivery levels in experiment 807, and the
   export uses that refit, so production never interpolates between levels.
 - **The cap applies at both stages.** Experiment 806 clipped at 1.0 times `new_mw`. Research agreed
-  to apply `quantile_cap` 1.025 times `new_mw` to each A2 seed and to each calibrator seed, as
-  experiments 783 and 785 apply the cap.
+  to apply `quantile_cap` 1.025 times `new_mw` to each `weather_to_power` seed and to each
+  calibrator seed, as experiments 783 and 785 apply the cap.
 - **The per-refit scale lives in the bundle's `farms.json`.** It is not computed in production.
 - **Wind is out of scope.** It waits for research experiment 784.
 - **`forecast_type` is ignored.** The agreed layout's `manifest.json` field `forecast_type`
@@ -75,24 +76,24 @@ diff reviews in `implement-issue`.
 
 ### The bundle, as agreed with research
 
-The layout is restated here so this plan stands alone. It follows the demand bundle's format 2,
-with one component, the model, of kind `"solar_cmed"`, holding its two stages in `a2/` and
-`calibrator/`. Research exports it after experiment 807, which refits the calibrator at the 13
-delivery levels on every half-hour with the sun above the horizon, reports scores by band of sun
-elevation, and may change the calibrator's loss or inputs.
+The layout is restated here so this plan stands alone. It follows the demand bundle's format 2, with
+one component, the model, of kind `"solar_farm_nn_v1"`, holding its two stages in
+`weather_to_power/` and `calibrator/`. Research exports it after experiment 807, which refits the
+calibrator at the 13 delivery levels on every half-hour with the sun above the horizon, reports
+scores by band of sun elevation, and may change the calibrator's loss or inputs.
 
 - **`manifest.json`:**
     - format version `"2"`;
-    - the component kind, `"solar_cmed"`, the value production checks;
+    - the component kind, `"solar_farm_nn_v1"`, the value production checks;
     - `model_release`, which starts at 0 and forms a sequence separate from demand's;
     - `refit_month` and `refit_time_utc`;
-    - `training_cutoff_utc` per stage: A2's last analysis-weather half-hour, and the
+    - `training_cutoff_utc` per stage: `weather_to_power`'s last analysis-weather half-hour, and the
       calibrator's last training valid time;
-    - the A2 forecast months the calibrator trained on;
+    - the `weather_to_power` forecast months the calibrator trained on;
     - `research_git`, and the pinned production commit;
     - `library_versions`: torch 2.15.0, pvlib, numpy, scipy, polars, Python, and the `uv.lock`
       hash, documented as the lock the bundle was built with;
-    - the seeds of each stage (A2: 10 seeds; calibrator: 5 seeds);
+    - the seeds of each stage (`weather_to_power`: 10 seeds; calibrator: 5 seeds);
     - the fixture origins, the export checks, and the SHA-256 hash of every file.
 - **`config.json`:**
     - the origins and the lead rule;
@@ -100,10 +101,10 @@ elevation, and may change the calibrator's loss or inputs.
     - the physics-lite and Faiman constants (U0 25, U1 6.84, gamma −0.004, 1000 W/m², clip 0 to 1);
     - the Magnus constants (17.625, 243.04);
     - the daylight rule and its SPA constants;
-    - under `components.solar_cmed.a2`: the mixture read-out constants (3 components, log standard-deviation
-      clamp of −6 to 1, 40 bisection steps over −2 to +2 around `pl_mean`, the 13 levels), the input
-      standard-deviation floor 1e-6, and `quantile_cap` 1.025;
-    - under `components.solar_cmed.calibrator`: 2 hidden layers of 32 units with SiLU,
+    - under `components.solar_farm_nn_v1.weather_to_power`: the mixture read-out constants (3
+      components, log standard-deviation clamp of −6 to 1, 40 bisection steps over −2 to +2 around
+      `pl_mean`, the 13 levels), the input standard-deviation floor 1e-6, and `quantile_cap` 1.025;
+    - under `components.solar_farm_nn_v1.calibrator`: 2 hidden layers of 32 units with SiLU,
       `scale_range_log2` 3.0, no shift output, `lead_divisor_hours` 348.0, the day-of-year divisor
       366, the 13 levels, the zero-deviation-to-1 standardiser rule, and `quantile_cap` 1.025.
 - **`farms.json`:** for each farm:
@@ -113,17 +114,19 @@ elevation, and may change the calibrator's loss or inputs.
       `Location(latitude, longitude).get_solarposition`, which looks up each farm's altitude and
       sets the pressure from it, and experiment 785's export records both per farm;
     - `h3_cell`, the nearest store cell;
-    - `capacity_scale_mw`, which is research's `new_mw`: the 99.9th percentile of the farm's cleaned
-      power over the 730 days before the refit. Both networks work in fractions of this scale, the
-      cap multiplies it, and the final quantiles are fractions times this scale;
-    - `effective_capacity_mw`, which production does not read.
-- **`components/solar_cmed/a2/`:**
+    - `power_scale_mw`, the neural network's unit: the 99.9th percentile of the farm's cleaned
+      power over the 730 days before the refit (research's `new_mw`). Both stages work in fractions
+      of this scale, the cap multiplies it, and the final quantiles are fractions times this scale.
+      Production's separate `effective_capacity_mw` (the 99th percentile of |power| over the whole
+      history) is a different number, so the bundle does not carry it; unifying the two is a v1.1
+      issue;
+- **`components/solar_farm_nn_v1/weather_to_power/`:**
     - `columns.json`, the 11 columns in order: `ghi_mean`, `temp_mean`, `wind_mean`,
       `relative_humidity`, `precipitation`, `pressure_surface`, `pl_mean`, `cell_mean`,
       `elevation_deg`, `azimuth_sin`, and `azimuth_cos`;
-    - `standardisers.json`, fitted on the analysis weather that A2 trained on;
+    - `standardisers.json`, fitted on the analysis weather that `weather_to_power` trained on;
     - `weights/seed<N>.npz`.
-- **`components/solar_cmed/calibrator/`:**
+- **`components/solar_farm_nn_v1/calibrator/`:**
     - `columns.json`, the 21 columns in order: `q50_frac`, the 12 offsets `off_p01` to `off_p99`
       (the 13 levels without the median), `ghi_sd`, `temp_sd`, `wind_sd`, `pl_sd`, `lead_scaled`,
       `elevation_deg`, `doy_sin`, and `doy_cos`. Experiment 807 may drop or add columns; production
@@ -133,10 +136,10 @@ elevation, and may change the calibrator's loss or inputs.
 - **`climatology/<time_series_id>.parquet`:** one file per farm, with month, half-hour of day, `n`,
   and the columns `p1` to `p99` in MW, as in experiment 785.
 - **`fixtures/origin=<date>/`:**
-    - `ens_native`, `ens_halfhourly`, `a2_inputs`, `a2_outputs_native` (each seed's raw outputs and
-      13 quantiles before and after the clamp, and the seed mean), `calibrator_inputs`,
-      `calibrator_outputs` (each seed's raw outputs and quantiles, and the seed mean), and
-      `outputs_contract`;
+    - `ens_native`, `ens_halfhourly`, `weather_to_power_inputs`, `weather_to_power_outputs_native`
+      (each seed's raw outputs and 13 quantiles before and after the clamp, and the seed mean),
+      `calibrator_inputs`, `calibrator_outputs` (each seed's raw outputs and quantiles, and the seed
+      mean), and `outputs_contract`;
     - experiment 785's four origins: the brightest summer run, the dullest winter run, the run when
       the clocks went back, and a run used one day late, which reaches the climatology fallback;
     - `reference_check.py`, which reproduces every stage from the bundle files.
@@ -151,10 +154,10 @@ elevation, and may change the calibrator's loss or inputs.
 2. **The asset loads and checks the bundle.** `solar_forecaster.bundle.load_bundle` reads
    `Settings().solar_bundle_path`. It checks these facts:
     - the format version is `"2"`;
-    - the component kind is `"solar_cmed"`, with both stages present;
+    - the component kind is `"solar_farm_nn_v1"`, with both stages present;
     - both stages' 13 quantile levels equal `DELIVERY_QUANTILES`;
     - each seed of each stage has one weights file, whose first layer matches the stage's column
-      count; A2's head has 9 outputs (3 mixture components times weight, mean, and
+      count; `weather_to_power`'s head has 9 outputs (3 mixture components times weight, mean, and
       standard deviation) and the calibrator's has 12 (the 13 levels without the median);
     - the calibrator has no shift output;
     - each farm's climatology table holds all 576 (month, half-hour) rows with finite values.
@@ -169,8 +172,8 @@ elevation, and may change the calibrator's loss or inputs.
     then refuses a partition whose 12:00 UTC origin is before `refit_time_utc`, with a Dagster
     `Failure`, before anything is read.
 3. **The asset reads the ENS rows.** `_read_native_nwp` reads the `nwp` table: the six farms'
-   `h3_cell`s, runs from 13 days before the day's run up to the day's run, and the seven ENS
-   columns A2 needs: shortwave, temperature, dew point, the two 10 m wind components,
+   `h3_cell`s, runs from 13 days before the day's run up to the day's run, and the seven ENS columns
+   `weather_to_power` needs: shortwave, temperature, dew point, the two 10 m wind components,
    precipitation, and surface pressure. The read is retried on a passing storage fault.
     - A run 13 days old still covers the first day of the forecast. A run 14 days old covers no
       forecast half-hour within the trained lead of 347.5 hours, so it is never read.
@@ -199,8 +202,8 @@ elevation, and may change the calibrator's loss or inputs.
        2π / 366.
 
     The units need no conversion. The `nwp` table already holds temperature in degrees C, wind in
-    m/s, pressure in Pa, radiation in W m⁻², and precipitation in kg m⁻² s⁻¹, the units A2 trained
-    in.
+    m/s, pressure in Pa, radiation in W m⁻², and precipitation in kg m⁻² s⁻¹, the units
+    `weather_to_power` trained in.
 
     The rows come from a grid built independently of the ENS rows: every farm times every
     half-hour end label in the forecast window (12:30 UTC on the day to 11:30 UTC 14 days later,
@@ -210,17 +213,17 @@ elevation, and may change the calibrator's loss or inputs.
     is called with `origin_offset` of 12 hours and `horizon` of 335.5 hours: leads above 12 and up
     to 347.5 hours from the weather run, the window research trained on. The weather run's
     half-hours outside that window stay null, so they are uncovered. `covered` also tests the lead
-    directly, so a wrong `horizon` cannot feed A2 an untrained lead.
+    directly, so a wrong `horizon` cannot feed `weather_to_power` an untrained lead.
 
-    The result, `InputMatrix`, holds the keys (`time_series_id`, `valid_time`), A2's 11 raw and
-    standardised columns (in `components/solar_cmed/a2/columns.json` order; `summarise_members` returns
-    Float32 values, which are standardised in float64), the four
+    The result, `InputMatrix`, holds the keys (`time_series_id`, `valid_time`), `weather_to_power`'s
+    11 raw and standardised columns (in `components/solar_farm_nn_v1/weather_to_power/columns.json`
+    order; `summarise_members` returns Float32 values, which are standardised in float64), the four
     spread columns, the lead, the day-of-year columns, the elevation, the daylight flag, and a
-    `covered` flag. `covered` is true where the lead is at most 347.5 hours and every A2 input and
-    spread column is finite, computed as `is_finite().fill_null(False)` so a null input makes the
-    row uncovered rather than null.
-5. **`solar_forecaster.forecast.a2_quantiles` runs A2 on the covered daylight rows only.** For each
-   of the 10 seeds:
+    `covered` flag. `covered` is true where the lead is at most 347.5 hours and every
+    `weather_to_power` input and spread column is finite, computed as `is_finite().fill_null(False)`
+    so a null input makes the row uncovered rather than null.
+5. **`solar_forecaster.forecast.weather_to_power_quantiles` runs `weather_to_power` on the covered
+   daylight rows only.** For each of the 10 seeds:
     1. A float32 forward pass runs through two `Linear(64)` and GELU layers, then `Linear(9)`.
     2. `forecaster_common.mixture_quantiles.mixture_quantiles` reads the 13 levels off the mixture
        with the bundle's constants. Each residual quantile is added to the row's raw `pl_mean`
@@ -233,23 +236,24 @@ elevation, and may change the calibrator's loss or inputs.
 6. **`solar_forecaster.forecast.calibrate` runs the calibrator on every covered daylight row.**
    Experiment 807 trains and scores the calibrator on every half-hour with the sun above the
    horizon, so the second stage runs wherever the first does.
-    1. `calibrator_inputs` builds the 21 columns in `components/solar_cmed/calibrator/columns.json` order.
-       `q50_frac` is A2's mean median, and each `off_pXX` is A2's mean quantile minus that median.
-       The four spread columns, `lead_scaled` (`lead_hours` / 348), `elevation_deg`, `doy_sin`, and
-       `doy_cos` follow. The columns are standardised in float64 with the calibrator's
-       standardisers, then cast to float32.
+    1. `calibrator_inputs` builds the 21 columns in
+       `components/solar_farm_nn_v1/calibrator/columns.json` order. `q50_frac` is
+       `weather_to_power`'s mean median, and each `off_pXX` is `weather_to_power`'s mean quantile
+       minus that median. The four spread columns, `lead_scaled` (`lead_hours` / 348),
+       `elevation_deg`, `doy_sin`, and `doy_cos` follow. The columns are standardised in float64
+       with the calibrator's standardisers, then cast to float32.
     2. For each of the 5 seeds, a forward pass through two `Linear(32)` and SiLU layers, then
-       `Linear(12)`, gives z, cast to float64. Each non-median level q becomes
-       q50 + 2^(3 tanh z) (q − q50), and the median stays A2's. The quantiles are sorted, then
-       clamped to 0 to `quantile_cap`.
+       `Linear(12)`, gives z, cast to float64. Each non-median level q becomes q50 + 2^(3 tanh z) (q
+       − q50), and the median stays `weather_to_power`'s. The quantiles are sorted, then clamped to
+       0 to `quantile_cap`.
     3. The seeds' quantiles are averaged level by level and sorted again.
 
-    Every scale factor is positive and A2's mean quantiles are sorted, so no level crosses the
-    median, and each calibrator seed's median equals A2's mean median exactly. After the 5-seed mean
-    the two agree to within floating-point rounding.
+    Every scale factor is positive and `weather_to_power`'s mean quantiles are sorted, so no level
+    crosses the median, and each calibrator seed's median equals `weather_to_power`'s mean median
+    exactly. After the 5-seed mean the two agree to within floating-point rounding.
 7. **`solar_forecaster.forecast.assemble` puts every half-hour into one quantile frame.**
     - **Covered daylight rows** take the model's quantiles (the calibrator's output) times
-      `capacity_scale_mw`.
+      `power_scale_mw`.
     - **Uncovered daylight rows** take the climatology row for that farm, month, and half-hour of
       day. The climatology values are clipped at 0 and sorted.
     - **Night rows** take zero at every level, whatever their coverage. Night is decided by the sun
@@ -266,7 +270,7 @@ elevation, and may change the calibrator's loss or inputs.
 8. **The asset writes the forecast.** `contract_rows` keeps the valid times strictly after the
    12:00 UTC origin and before 14 days after it: 671 rows per farm, 4,026 rows in all. Each row
    carries:
-    - `experiment_name="solar_cmed_forecaster"`, `power_fcst_model_name=solar_forecaster.MODEL_NAME`
+    - `experiment_name="solar_farm_forecaster"`, `power_fcst_model_name=solar_forecaster.MODEL_NAME`
       (`"solar_forecaster"`), and `power_fcst_model_version=model_release`;
     - `fold_id="live"`;
     - `nwp_init_time` set to the weather run, or null when no usable run exists.
@@ -339,13 +343,13 @@ elevation, and may change the calibrator's loss or inputs.
     - `SolarBundle`, a frozen dataclass, holding:
         - `model_release`, `research_commit`, `refit_month`, and `refit_time_utc`;
         - `farms`, a Polars frame with `farm_index`, `time_series_id`, `h3_index`, `latitude`,
-          `longitude`, `capacity_scale_mw`, and `unit`;
-        - `a2` and `calibrator`, one `Stage` each: a small frozen dataclass holding the
-          column names, the standardiser mean and standard deviation as float64 arrays, the seeds,
-          and the weights as tensors loaded from `.npz` files;
-        - `config`, the `config.json` sections as plain dicts, from which A2's read-out constants
-          are passed to `mixture_quantiles` as keyword arguments, the physics constants to the
-          input functions, and the calibrator constants to `calibrate`;
+          `longitude`, `power_scale_mw`, and `unit`;
+        - `weather_to_power` and `calibrator`, one `Stage` each: a small frozen dataclass holding
+          the column names, the standardiser mean and standard deviation as float64 arrays, the
+          seeds, and the weights as tensors loaded from `.npz` files;
+        - `config`, the `config.json` sections as plain dicts, from which `weather_to_power`'s
+          read-out constants are passed to `mixture_quantiles` as keyword arguments, the physics
+          constants to the input functions, and the calibrator constants to `calibrate`;
         - `quantile_cap` (both stages' caps must be equal, checked at load),
           and `trained_lead_hours` (347.5, from the lead rule in `config.json`);
         - `climatology`, one Polars frame over all farms.
@@ -360,12 +364,12 @@ elevation, and may change the calibrator's loss or inputs.
     - `InputMatrix`;
     - `build_inputs(native, bundle, weather_init_time, nwp_init_time) -> InputMatrix`.
 - **`src/solar_forecaster/forecast.py`:**
-    - `a2_forward(weights, x)` and `calibrator_forward(weights, x)`, each about ten lines of
-      `torch.nn.functional` calls on the loaded tensors;
-    - `a2_quantiles(bundle, matrix) -> np.ndarray`, returning fractions of the scale, shape
-      (rows, 13), NaN for rows not run;
-    - `calibrator_inputs(bundle, matrix, a2) -> np.ndarray` and
-      `calibrate(bundle, matrix, a2) -> np.ndarray`, which returns the calibrated quantiles for the
+    - `weather_to_power_forward(weights, x)` and `calibrator_forward(weights, x)`, each about ten
+      lines of `torch.nn.functional` calls on the loaded tensors;
+    - `weather_to_power_quantiles(bundle, matrix) -> np.ndarray`, returning fractions of the scale,
+      shape (rows, 13), NaN for rows not run;
+    - `calibrator_inputs(bundle, matrix, weather_to_power) -> np.ndarray` and `calibrate(bundle,
+      matrix, weather_to_power) -> np.ndarray`, which returns the calibrated quantiles for the
       covered daylight rows, NaN elsewhere;
     - `assemble(bundle, matrix, quantiles) -> pl.DataFrame`, which applies the climatology fallback,
       the night zeros, and the scaling to MW.
@@ -397,7 +401,7 @@ asset tests must pass unchanged.
 
 #### New asset module `src/nged_substation_forecast/defs/solar_forecast_assets.py`
 
-- `ASSET_NAME = "live_solar_forecasts"` and `EXPERIMENT_NAME = "solar_cmed_forecaster"`.
+- `ASSET_NAME = "live_solar_forecasts"` and `EXPERIMENT_NAME = "solar_farm_forecaster"`.
 - `FORECAST_INIT_HOUR_UTC = 12`, `FORECAST_HORIZON = 14 days`, and `OLDEST_WEATHER_RUN_DAYS = 13`.
 - `contract_rows(...)`.
 - The degradation reports `_report_day_run_missing`, `_report_incomplete_day_run`, and
@@ -431,7 +435,7 @@ asset tests must pass unchanged.
   both bundles.
 - **`scripts/deploy/verify_bundle.py`.** `main` loads the bundle with the loader that matches the
   component kind: demand's `load_bundle` for demand, `solar_forecaster.bundle.load_bundle` for
-  `"solar_cmed"`. `bundle_faults` is unchanged.
+  `"solar_farm_nn_v1"`. `bundle_faults` is unchanged.
     - `library_faults` takes the libraries to pin as an argument, chosen by `kind`: demand keeps
       `("holidays", "pvlib")`, and solar uses `("pvlib",)`, because the solar recipe reads no
       calendar. Today `PINNED_LIBRARIES` is fixed and a library the manifest omits is a fault, so a
@@ -462,17 +466,17 @@ that `reference_check.py` reproduces:
 
 - `upsample_members`, plus the per-member derived columns, with `ens_halfhourly.parquet`, to a
   relative 1e-5, because `pressure_surface` is about 1e5 Pa;
-- A2's 11 raw and standardised columns from `build_inputs` with `a2_inputs.parquet`, to a relative
-  1e-5 (the demand golden test's `_max_relative`). Both comparisons are kept: `_max_relative`
-  divides by at least 1, so on raw `precipitation` (about 1e-4 kg m⁻² s⁻¹) only the standardised
-  comparison would catch a units error;
-- each A2 seed's 9 raw outputs with `a2_outputs_native.parquet`, to 1e-5, its 13 quantiles before
-  and after the clamp, and the 10-seed mean, to 2e-5 of the scale;
+- `weather_to_power`'s 11 raw and standardised columns from `build_inputs` with
+  `weather_to_power_inputs.parquet`, to a relative 1e-5 (the demand golden test's `_max_relative`).
+  Both comparisons are kept: `_max_relative` divides by at least 1, so on raw `precipitation` (about
+  1e-4 kg m⁻² s⁻¹) only the standardised comparison would catch a units error;
+- each `weather_to_power` seed's 9 raw outputs with `weather_to_power_outputs_native.parquet`, to
+  1e-5, its 13 quantiles before and after the clamp, and the 10-seed mean, to 2e-5 of the scale;
 - the calibrator's 21 raw and standardised inputs with `calibrator_inputs.parquet`, to a relative
   1e-5;
 - each calibrator seed's 12 raw outputs z and its calibrated quantiles, and the 5-seed mean, with
-  `calibrator_outputs.parquet`, to 2e-5 of the scale, and the calibrated median equal to A2's mean
-  median within 1e-12;
+  `calibrator_outputs.parquet`, to 2e-5 of the scale, and the calibrated median equal to
+  `weather_to_power`'s mean median within 1e-12;
 - the assembled MW quantiles, including the climatology rows of the stale-run origin, the night
   zeros, with `outputs_contract.parquet`, after dropping
   the 12.0-hour row, to 2e-5 of the scale.
@@ -560,10 +564,10 @@ package does not exist:
 - `test_load_bundle_rejects_calibrator_shape_mismatch`: calibrator weights whose head has 10 or 13
   outputs, or whose first layer does not match the column count, raise `ValueError`.
 - `test_calibrator_keeps_a2_median`: random calibrator weights leave one seed's median column equal
-  to A2's mean median bit for bit, the 5-seed mean's median equal to within 1e-12, and the
-  quantiles non-decreasing.
-- `test_calibrator_zero_head_is_identity`: a zero last layer (scale factor 1) returns A2's mean
-  quantiles unchanged, below the cap.
+  to `weather_to_power`'s mean median bit for bit, the 5-seed mean's median equal to within 1e-12,
+  and the quantiles non-decreasing.
+- `test_calibrator_zero_head_is_identity`: a zero last layer (scale factor 1) returns
+  `weather_to_power`'s mean quantiles unchanged, below the cap.
 - `test_calibrator_scale_factor_formula`: a known z on one level gives q50 + 2^(3 tanh z) (q − q50)
   for that level.
 - `test_calibrated_quantiles_clamped_to_cap`: a factor that pushes the upper levels above
@@ -657,7 +661,7 @@ CI has no bundle.
 The green-before-push set from `implement-issue`, plus:
 
 - `uv run pytest packages/solar_forecaster tests/test_solar_forecast_assets.py`;
-- `SOLAR_BUNDLE_PATH=<the C-med bundle research exports after experiment 807>
+- `SOLAR_BUNDLE_PATH=<the Solar farm neural net v1 bundle research exports after experiment 807>
   DATA_PATH_INTERNAL=<data> uv run pytest tests/test_solar_forecaster_golden.py`. The output must
   report passes, not skips;
 - `PRIMARY_SUBSTATION_BUNDLE_PATH=<2026-12 demand bundle> DATA_PATH_INTERNAL=<data> uv run pytest
@@ -671,7 +675,7 @@ The green-before-push set from `implement-issue`, plus:
 
 ### Review findings rejected
 
-- **Correctness review of the C-med revision (2026-12-14).** Every finding was accepted: the
+- **Correctness review of the revision for C-med (2026-12-14).** Every finding was accepted: the
   per-farm altitude and pressure for the sun position, the `summarise_members` horizon of 335.5
   hours, the median equality after the seed mean, the root dependency for the image, the Float32
   summary, the relative tolerance on the upsampled columns, the null-safe `covered` flag, the
@@ -690,33 +694,36 @@ The green-before-push set from `implement-issue`, plus:
 - **Simplicity review, item 6: drop the unit tests for relative humidity, physics-lite power, and
   the sorted seed mean.** Rejected because the golden tests skip in CI, so these cheap tests are
   the only CI guard on the formulas.
-- **Simplicity review, item 4, option: move the `defs/` helpers in a separate precursor PR.** Left to
-  the implementer. The move stays in this PR unless the diff becomes hard to review.
+- **Simplicity review, item 4, option: move the `defs/` helpers in a separate precursor PR.** Left
+  to the implementer. The move stays in this PR unless the diff becomes hard to review.
 
 ### Risks and open questions
 
-- **The implementation needs research's C-med export, which waits for experiment 807.** Should
-  implementation start before the bundle exists? Recommendation: yes. The unit and asset tests use
-  a synthetic bundle, and only the golden tests and the local materialisation wait for the export.
-  Experiment 807 may change the calibrator's inputs (adding total cloud cover, or dropping the day
-  of year); production reads the column list from `columns.json`, so only a new input definition
-  would need new code. **Decided 2026-12-14: the maintainer accepted the recommendation.**
-- **The component kind name is proposed, not yet agreed.** The plan uses `"solar_cmed"`. Research's
-  export sets the name, and the implementer copies it.
-- **No bundle can be built yet, and the refit date is later than demand's.** A2 trains on CAMS and
-  ERA5 up to the refit minus one day. Research's experiment 795 page puts CAMS 1 to 2 days late and
-  final ERA5 about 5 days late, so a monthly refit cannot be built on the first of the month. The
-  stale-bundle rule warns 1 month after the refit month and past the 7th. Recommendation: keep the
-  rule, because the report only warns. Keep `refit_time_utc` as the training cut-off, because the
-  refit guard refuses partitions before it and a build date there would refuse legitimate
-  backfills; ask research for a separate `built_utc` field if the build date is wanted.
+- **The implementation needs research's export of Solar farm neural net v1, which waits for
+  experiment 807.** Should implementation start before the bundle exists? Recommendation: yes. The
+  unit and asset tests use a synthetic bundle, and only the golden tests and the local
+  materialisation wait for the export. Experiment 807 may change the calibrator's inputs (adding
+  total cloud cover, or dropping the day of year); production reads the column list from
+  `columns.json`, so only a new input definition would need new code. **Decided 2026-12-14: the
+  maintainer accepted the recommendation.**
+- **The component kind name is proposed, not yet agreed.** The plan uses `"solar_farm_nn_v1"`.
+  Research's export sets the name, and the implementer copies it.
+- **No bundle can be built yet, and the refit date is later than demand's.** `weather_to_power`
+  trains on CAMS and ERA5 up to the refit minus one day. Research's experiment 795 page puts CAMS 1
+  to 2 days late and final ERA5 about 5 days late, so a monthly refit cannot be built on the first
+  of the month. The stale-bundle rule warns 1 month after the refit month and past the 7th.
+  Recommendation: keep the rule, because the report only warns. Keep `refit_time_utc` as the
+  training cut-off, because the refit guard refuses partitions before it and a build date there
+  would refuse legitimate backfills; ask research for a separate `built_utc` field if the build date
+  is wanted.
 - **The calibrator never trained on a stale run's forecast served on a later day.** The plan feeds
   a stale run's own lead, which follows research's definition, but research has not scored the
   case. The case arises only on the degradation path, and the climatology fallback still covers the
   leads beyond 347.5 hours. Recommendation: accept for v1.0.
-- **The calibrator must train on capped A2 quantiles.** Experiment 806 trained the calibrator on A2
-  quantiles capped at 1.0 times `new_mw`. Production feeds it A2 quantiles capped at 1.025. The
-  refit in experiment 807 must train on 1.025-capped A2 quantiles, which has been asked of research.
+- **The calibrator must train on capped `weather_to_power` quantiles.** Experiment 806 trained the
+  calibrator on `weather_to_power` quantiles capped at 1.0 times `new_mw`. Production feeds it
+  `weather_to_power` quantiles capped at 1.025. The refit in experiment 807 must train on
+  1.025-capped `weather_to_power` quantiles, which has been asked of research.
 - **Production's sun position must match research's.** Research computes the apparent zenith with
   pvlib's `Location.get_solarposition` at its defaults, and production with
   `forecaster_common.sun_position.solar_position` and the SPA constants experiment 785 recorded.
@@ -728,16 +735,17 @@ The green-before-push set from `implement-issue`, plus:
   accepted the recommendation.**
 - **Should one uncovered input give a whole climatology forecast, or a climatology row?** The plan
   uses one row. Recommendation: per row, because a single bad stamp should not discard 13 good days.
-- **What is the experiment name?** The plan uses `experiment_name="solar_cmed_forecaster"` and
+- **What is the experiment name?** The plan uses `experiment_name="solar_farm_forecaster"` and
   `power_fcst_model_name="solar_forecaster"`. Issue 1750 (make each `power_forecasts` row name its
   model architecture and its refit) may change these columns in v1.1.
 - **The PyTorch version.** The maintainer decided on 2026-12-11 that production moves to torch
   2.15.0 for the v1.0 release, in PR 1757. Experiment 806's calibrator fits assert torch 2.15.0, and
-  the C-med manifest records it, so the image build's version check is the guard. This PR cannot
+  the manifest records it, so the image build's version check is the guard. This PR cannot
   merge before PR 1757.
 - **A truncated or partial day's run gives climatology where an older run could do better.** See
   "Review findings rejected". Recommendation: accept for v1.0, and revisit if the
-  `day_run_incomplete` report fires in practice. **Decided 2026-12-14: the maintainer accepted the recommendation.**
+  `day_run_incomplete` report fires in practice. **Decided 2026-12-14: the maintainer accepted the
+  recommendation.**
 - **Both live assets write `power_forecasts` at 12:00 UTC.** A `CommitFailedError` from two
   concurrent commits is retried, but 30 minutes later. Recommendation: accept the risk. The
   forecast still lands long before the 17:00 UTC alarm, and staggering the schedule would need a
