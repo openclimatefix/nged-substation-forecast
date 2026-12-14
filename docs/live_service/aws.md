@@ -229,10 +229,10 @@ The script then runs two checks inside the image, both with `--network=none`:
   or `pvlib` names that library in the manifest's `libraries_not_applicable` list, and the script
   then skips that library. A `holidays` or `pvlib` version that is neither recorded in
   `library_versions` nor listed is a fault. A manifest that records `holiday_calendar_sha256` and
-  `holiday_calendar_years` is held to the England bank-holiday calendar instead of the `holidays`
-  version: the script hashes the installed `holidays`' dates for those years and fails only if the
-  hash differs from the manifest's, naming both hashes and the `holidays` versions. The manifest's
-  `holidays` version may then differ from the image's, or be absent. A bundle the service cannot
+  `holiday_calendar_years` is checked on the England bank-holiday calendar instead of the
+  `holidays` version. The script hashes the installed `holidays`' dates for those years and fails
+  if the hash differs from the manifest's. The manifest's `holidays` version may then differ from
+  the image's, or be absent. A bundle the service cannot
   serve fails here.
 
 The bundle check prints the bundle's Primaries, seeds, `model_release`, refit month, and research

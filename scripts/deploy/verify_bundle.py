@@ -9,8 +9,8 @@ Exits 1 with one line per fault if a file's SHA-256 differs from `manifest.json`
 image needs is missing, the image holds a file the manifest does not list, or an installed
 library's version differs from the version research exported the bundle with, unless the
 manifest's `libraries_not_applicable` list names `holidays` or `pvlib` as unused by the bundle. A
-manifest that records `holiday_calendar_sha256` is checked on the GB holiday calendar instead of
-the `holidays` version.
+manifest that records `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the
+England bank-holiday calendar instead of the `holidays` version.
 Exits non-zero, with a traceback, if `load_bundle` or `require_servable_bundle` rejects the bundle.
 """
 
@@ -28,7 +28,7 @@ NOT_SHIPPED_PREFIX: Final[str] = "fixtures/"
 NOT_SHIPPED_SUFFIX: Final[str] = ".pt"
 
 PINNED_LIBRARIES: Final[tuple[str, ...]] = ("holidays", "pvlib")
-"""Libraries whose version can change the input columns, so the image is checked against research's.
+"""Libraries whose version can change the input columns, so the image's versions are checked.
 
 `holidays` supplies the dates behind the bank-holiday columns, and `pvlib` computes the sun
 columns."""
@@ -67,8 +67,8 @@ def holiday_calendar_sha256(*, first_year: int, last_year: int) -> str:
     The digest is taken over UTF-8 text holding one ISO date `YYYY-MM-DD` per line, each line
     ending in a newline, sorted ascending, for every GB holiday with `subdiv="ENG"` from
     `first_year` to `last_year` inclusive. Holiday names are left out. This definition must match
-    the copy in the research repository's bundle export exactly, because the image build compares
-    this digest with the `holiday_calendar_sha256` that export writes to the manifest.
+    the definition the research repository's bundle export uses exactly, because the image build
+    compares this digest with the `holiday_calendar_sha256` that export writes to the manifest.
     """
     dates = sorted(
         holidays.country_holidays("GB", subdiv="ENG", years=range(first_year, last_year + 1))
@@ -77,11 +77,9 @@ def holiday_calendar_sha256(*, first_year: int, last_year: int) -> str:
 
 
 def _holiday_calendar_faults(
-    manifest: dict[str, object], recorded_version: str | None
+    recorded_digest: object, years: object, recorded_version: str | None, installed_version: str
 ) -> list[str]:
     """Return the fault, if any, from comparing the manifest's holiday calendar with the image's."""
-    recorded_digest = manifest["holiday_calendar_sha256"]
-    years = manifest.get("holiday_calendar_years")
     if not isinstance(recorded_digest, str):
         return ["holiday_calendar_sha256 must be a string"]
     match years:
@@ -95,11 +93,11 @@ def _holiday_calendar_faults(
     exported_with = (
         "an unrecorded holidays version"
         if recorded_version is None
-        else (f"holidays {recorded_version}")
+        else f"holidays {recorded_version}"
     )
     fault = (
-        f"the GB holiday calendar for {first} to {last} differs: holidays "
-        f"{metadata.version('holidays')} gives {installed_digest}, the bundle was exported with "
+        f"the England bank-holiday calendar for {first} to {last} differs: holidays "
+        f"{installed_version} gives {installed_digest}, the bundle was exported with "
         f"{exported_with}, which gives {recorded_digest}"
     )
     return [fault]
@@ -121,10 +119,10 @@ def library_faults(bundle_dir: Path) -> list[str]:
     that library. A library that is neither recorded nor listed is a fault, so a forgotten version
     is not mistaken for "not applicable". A library that is both recorded and listed is a fault too.
 
-    A manifest that records `holiday_calendar_sha256` and `holiday_calendar_years` is held to the
-    GB holiday calendar instead of the `holidays` version: the installed `holidays` may differ from
-    the recorded version, or the manifest may record no `holidays` version, as long as
-    `holiday_calendar_sha256` gives the recorded digest.
+    A manifest that records `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the
+    England bank-holiday calendar instead of the `holidays` version. The installed `holidays` may
+    differ from the recorded version, or the manifest may record no `holidays` version, as long as
+    the installed `holidays` gives the digest the manifest records for those years.
     """
     manifest = json.loads((bundle_dir / "manifest.json").read_text())
     recorded = manifest.get("library_versions", {})
@@ -152,7 +150,10 @@ def library_faults(bundle_dir: Path) -> list[str]:
         installed = metadata.version(name)
         if name == "holidays" and "holiday_calendar_sha256" in manifest:
             faults += _holiday_calendar_faults(
-                manifest=manifest, recorded_version=recorded.get(name)
+                recorded_digest=manifest["holiday_calendar_sha256"],
+                years=manifest.get("holiday_calendar_years"),
+                recorded_version=recorded.get(name),
+                installed_version=installed,
             )
         elif name not in recorded:
             faults.append(

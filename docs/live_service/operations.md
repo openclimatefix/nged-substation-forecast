@@ -543,9 +543,9 @@ bundle's rows from another's. The research repository sets `model_release` in th
    asset does. A bundle that does not use `holidays` or `pvlib` lists that library in the manifest's
    `libraries_not_applicable` list, and the check then skips that library. A bundle whose manifest
    records `holiday_calendar_sha256` passes with a different or unrecorded `holidays` version, as
-   long as the image's `holidays` gives the same England bank holidays. A bundle with an unknown
-   format version, a recipe the code does not implement, or CAMS columns the service cannot compute
-   fails this check, before the image is pushed.
+   long as the image's `holidays` gives the same England bank holidays for the years the manifest
+   records. A bundle with an unknown format version, a recipe the code does not implement, or CAMS
+   columns the service cannot compute fails this check, before the image is pushed.
 
 4. **Check the next day's run metadata.** `model_release`, `research_commit`, and `refit_month`
    should name the new bundle.
