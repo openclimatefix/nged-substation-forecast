@@ -229,7 +229,7 @@ def test_send_checkin_sends_ok_when_the_flag_is_on(monkeypatch: pytest.MonkeyPat
         {
             "monitor_slug": _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG,
             "status": "ok",
-            "monitor_config": _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG,
+            "monitor_config": _sentry.FORECAST_MONITOR_CONFIG,
         }
     ]
 
@@ -274,7 +274,7 @@ def test_send_checkin_logs_and_swallows_a_send_error(
 
 def test_monitor_config_is_utc_with_a_five_hour_margin() -> None:
     """The alarm fires at 17:00 UTC: the 12:00 UTC schedule plus a 300-minute margin."""
-    config = _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG
+    config = _sentry.FORECAST_MONITOR_CONFIG
     assert config["timezone"] == "UTC"
     assert config["checkin_margin"] == 300
 
@@ -282,7 +282,7 @@ def test_monitor_config_is_utc_with_a_five_hour_margin() -> None:
 def test_the_alarm_clears_the_forecasts_last_retry_by_an_hour() -> None:
     from nged_substation_forecast.defs._live_forecast import MAX_RETRIES, RETRY_DELAY_SECONDS
 
-    margin_seconds = _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG["checkin_margin"] * 60
+    margin_seconds = _sentry.FORECAST_MONITOR_CONFIG["checkin_margin"] * 60
     assert margin_seconds >= MAX_RETRIES * RETRY_DELAY_SECONDS + 3600
 
 
@@ -293,7 +293,7 @@ def test_monitor_config_schedule_matches_both_schedules() -> None:
         live_solar_forecasts_schedule,
     )
 
-    crontab = _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG["schedule"]["value"]
+    crontab = _sentry.FORECAST_MONITOR_CONFIG["schedule"]["value"]
     assert crontab == live_primary_substation_forecasts_schedule.cron_schedule
     assert crontab == live_solar_forecasts_schedule.cron_schedule
 

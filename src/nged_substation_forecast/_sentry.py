@@ -87,10 +87,10 @@ PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG: Final[str] = "live-primary-substation-
 SOLAR_FORECAST_MONITOR_SLUG: Final[str] = "live-solar-forecasts"
 """Slug of the Sentry cron monitor that ``live_solar_forecasts`` checks in to.
 
-The monitor shares ``PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG``, because both assets run at
-12:00 UTC and retry on the same schedule."""
+The monitor shares ``FORECAST_MONITOR_CONFIG``, because both assets run at 12:00 UTC and retry on
+the same schedule."""
 
-PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: UP037
+FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: UP037
     # DUPLICATED SCHEDULE: this crontab must match `live_primary_substation_forecasts_schedule` and
     # `live_solar_forecasts_schedule` in defs/schedules.py, because it is the cadence on which
     # Sentry expects a check-in. It is copied rather than imported because defs/schedules.py
@@ -379,7 +379,7 @@ def send_forecast_checkin(settings: Settings, monitor_slug: str) -> None:
         capture_checkin(
             monitor_slug=monitor_slug,
             status=MonitorStatus.OK,
-            monitor_config=PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG,
+            monitor_config=FORECAST_MONITOR_CONFIG,
         )
         # Send now: a check-in left in the queue depends on the run worker's exit-time flush.
         sentry_sdk.flush(timeout=5)

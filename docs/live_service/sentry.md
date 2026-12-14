@@ -225,9 +225,8 @@ configuration, because both assets run at 12:00 UTC with the same retries, so ev
 applies to both monitors.
 
 **The monitor's settings come from the code, and the first check-in creates the monitor.** Each
-check-in carries `PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG` from
-`nged_substation_forecast._sentry`. Sentry creates the monitor from that configuration, or updates
-the existing monitor to match:
+check-in carries `FORECAST_MONITOR_CONFIG` from `nged_substation_forecast._sentry`. Sentry creates
+the monitor from that configuration, or updates the existing monitor to match:
 
 - **Schedule**: crontab `0 12 * * *`, timezone UTC, the cadence of
   `live_primary_substation_forecasts_schedule` and `live_solar_forecasts_schedule`. The test
