@@ -10,7 +10,7 @@ import logging
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any, Final, cast
 
 import numpy as np
@@ -51,14 +51,14 @@ from substation_demand_forecaster.features import (
 )
 
 from nged_substation_forecast.definitions import defs
+from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import primary_substation_forecast_assets as module
 from nged_substation_forecast.defs import schedules
+from nged_substation_forecast.defs._live_forecast import MAX_RETRIES
 from nged_substation_forecast.defs.primary_substation_forecast_assets import (
     HISTORY_DAYS,
-    MAX_RETRIES,
     OLDEST_WEATHER_RUN_DAYS,
     contract_rows,
-    describe_run_faults,
     live_primary_substation_forecasts,
 )
 
@@ -171,9 +171,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
 
 @pytest.fixture
 def degradations(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """Record every `report_asset_degradation` call the asset makes."""
+    """Record every `report_asset_degradation` call the asset makes, and the shared helpers make."""
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(module, "report_asset_degradation", lambda **kw: calls.append(kw))
+    monkeypatch.setattr(live, "report_asset_degradation", lambda **kw: calls.append(kw))
     return calls
 
 
@@ -268,9 +269,9 @@ def checkins(monkeypatch: pytest.MonkeyPatch, env: dict[str, Path]) -> list[bool
     """Record each check-in, as whether the forecasts table existed when it was sent."""
     calls: list[bool] = []
     monkeypatch.setattr(
-        module,
+        live,
         "send_primary_substation_forecast_checkin",
-        lambda settings: calls.append(env["forecasts"].exists()),
+        lambda settings, monitor_slug: calls.append(env["forecasts"].exists()),
     )
     return calls
 
@@ -282,7 +283,7 @@ def test_todays_partition_checks_in_after_the_write(
     checkins: list[bool],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(module, "datetime", _Noon)
+    monkeypatch.setattr(live, "datetime", _Noon)
     _write_nwp(env["nwp"], days_back=list(range(14)))
     _materialize(dagster_instance)
     assert checkins == [True]
@@ -348,9 +349,9 @@ def test_an_absent_day_run_is_forecast_from_the_run_one_day_back_at_once(
     checkins: list[bool],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(module, "datetime", _Noon)
+    monkeypatch.setattr(live, "datetime", _Noon)
     retries: list[Any] = []
-    monkeypatch.setattr(module, "report_asset_retry", lambda **kw: retries.append(kw))
+    monkeypatch.setattr(live, "report_asset_retry", lambda **kw: retries.append(kw))
     _write_nwp(env["nwp"], days_back=range(1, 14))
     metadata = _materialize(dagster_instance)
 
@@ -515,7 +516,7 @@ def test_describe_run_faults_names_each_shortfall(tmp_path: Path) -> None:
     whole = pl.concat(
         [_day_run().with_columns(ensemble_member=pl.lit(member)) for member in range(51)]
     )
-    assert describe_run_faults(native=whole, init_time=_DAY, bundle=bundle) == []
+    assert module._describe_run_faults(native=whole, init_time=_DAY, bundle=bundle) == []
 
     lead_6 = _DAY + timedelta(hours=6)
     faulty = whole.filter(
@@ -528,7 +529,7 @@ def test_describe_run_faults_names_each_shortfall(tmp_path: Path) -> None:
         .otherwise(pl.col("downward_short_wave_radiation_flux_surface"))
     )
     faulty = faulty.filter(pl.col("ensemble_member") != 50)
-    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
+    faults = module._describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     assert len(faults) == 5
     assert str(_CELLS[1]) in faults[0]
     assert "fewer than 51 members at some lead" in faults[1]
@@ -544,7 +545,7 @@ def test_describe_run_faults_finds_a_lead_missing_from_one_cell_only(tmp_path: P
     )
     lead_6 = _DAY + timedelta(hours=6)
     faulty = whole.filter((pl.col("h3_index") != _CELLS[1]) | (pl.col("valid_time") != lead_6))
-    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
+    faults = module._describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     assert faults == [f"missing lead time(s) in hours, by H3 cell: {{{_CELLS[1]}: [6]}}"]
 
 
@@ -612,8 +613,7 @@ def test_a_missing_run_one_day_back_is_named(
 def test_months_past_refit_counts_calendar_months(
     refit_month: str, day: datetime, months: int
 ) -> None:
-    bundle = cast("Any", SimpleNamespace(refit_month=refit_month))
-    assert module.months_past_refit(bundle=bundle, nwp_init_time=day) == months
+    assert live.months_past_refit(refit_month=refit_month, nwp_init_time=day) == months
 
 
 @pytest.mark.parametrize(
@@ -634,7 +634,7 @@ def test_a_partition_before_the_bundles_refit_time_is_refused(
     refit_month: str,
     refit_time_utc: str,
 ) -> None:
-    monkeypatch.setattr(module, "datetime", _Noon)
+    monkeypatch.setattr(live, "datetime", _Noon)
     write_bundle(
         env["bundle"],
         manifest_overrides={"refit_month": refit_month, "refit_time_utc": refit_time_utc},
@@ -723,7 +723,7 @@ def test_a_member_missing_from_the_later_leads_in_every_cell_is_reported(tmp_pat
     lead_144 = _DAY + timedelta(hours=144)
     faulty = whole.filter((pl.col("ensemble_member") != 7) | (pl.col("valid_time") < lead_144))
     n_late_leads = whole.filter(pl.col("valid_time") >= lead_144)["valid_time"].n_unique()
-    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
+    faults = module._describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     assert faults == [
         (
             f"fewer than 51 members at some lead in H3 cell(s) {sorted(_CELLS)} (fewest 50, at up"
@@ -774,7 +774,7 @@ def test_a_report_that_raises_still_lets_the_forecast_write_and_check_in(
     checkins: list[bool],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(module, "datetime", _Noon)
+    monkeypatch.setattr(live, "datetime", _Noon)
     reported: list[str] = []
 
     def broken_report(*, kind: str, message: str, settings: Settings) -> None:
@@ -861,7 +861,7 @@ def test_describe_run_faults_reports_a_null_temperature_at_one_lead(tmp_path: Pa
         .then(None)
         .otherwise(pl.col("temperature_2m"))
     )
-    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
+    faults = module._describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     n_null = faulty.filter(pl.col("valid_time") == lead_6).height
     assert faults == [f"{n_null} null or non-finite temperature_2m value(s)"]
 
@@ -877,7 +877,7 @@ def test_describe_run_faults_reports_nan_and_infinite_values(tmp_path: Path) -> 
         temperature_2m=pl.when(at_lead_6).then(float("nan")).otherwise(pl.col("temperature_2m")),
         wind_u_10m=pl.when(at_lead_6).then(float("inf")).otherwise(pl.col("wind_u_10m")),
     )
-    faults = describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
+    faults = module._describe_run_faults(native=faulty, init_time=_DAY, bundle=bundle)
     n_rows = faulty.filter(at_lead_6).height
     assert faults == [
         f"{n_rows} null or non-finite temperature_2m value(s)",
@@ -900,18 +900,19 @@ def test_a_transient_read_error_requests_a_retry_and_warns_once(
     monkeypatch: pytest.MonkeyPatch, today: datetime, error: Exception, retried: bool
 ) -> None:
     warnings: list[BaseException] = []
-    monkeypatch.setattr(module, "report_asset_retry", lambda **kw: warnings.append(kw["exc"]))
+    monkeypatch.setattr(live, "report_asset_retry", lambda **kw: warnings.append(kw["exc"]))
 
     def read() -> None:
         raise error
 
     for retry_number in (0, 1):
         with pytest.raises(RetryRequested if retried else type(error)):
-            module._retry_transient_io(
+            live.retry_transient_io(
                 context=_fake_context(retry_number),
+                asset_name=module.ASSET_NAME,
                 nwp_init_time=today,
                 what="read the nwp table",
-                retried=module.TRANSIENT_READ_ERRORS,
+                retried=live.TRANSIENT_READ_ERRORS,
                 call=read,
             )
     assert warnings == ([error] if retried else [])
@@ -922,11 +923,12 @@ def test_a_transient_read_error_on_the_last_attempt_fails_the_run(today: datetim
         raise OSError("Generic S3 error: connection reset")
 
     with pytest.raises(OSError, match="connection reset"):
-        module._retry_transient_io(
+        live.retry_transient_io(
+            asset_name=module.ASSET_NAME,
             context=_fake_context(MAX_RETRIES),
             nwp_init_time=today,
             what="read the nwp table",
-            retried=module.TRANSIENT_READ_ERRORS,
+            retried=live.TRANSIENT_READ_ERRORS,
             call=read,
         )
 
@@ -936,11 +938,12 @@ def test_a_transient_read_error_of_an_old_run_fails_at_once() -> None:
         raise OSError("Generic S3 error: connection reset")
 
     with pytest.raises(OSError, match="connection reset"):
-        module._retry_transient_io(
+        live.retry_transient_io(
+            asset_name=module.ASSET_NAME,
             context=_fake_context(0),
             nwp_init_time=_DAY,
             what="read the nwp table",
-            retried=module.TRANSIENT_READ_ERRORS,
+            retried=live.TRANSIENT_READ_ERRORS,
             call=read,
         )
 
@@ -958,23 +961,30 @@ def test_a_transient_read_error_of_an_old_run_fails_at_once() -> None:
 def test_only_a_transient_write_error_is_retried(
     today: datetime, error: Exception, retried: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(module, "report_asset_retry", lambda **kw: None)
+    monkeypatch.setattr(live, "report_asset_retry", lambda **kw: None)
 
     def write() -> None:
         raise error
 
     with pytest.raises(RetryRequested if retried else type(error)):
-        module._retry_transient_io(
+        live.retry_transient_io(
+            asset_name=module.ASSET_NAME,
             context=_fake_context(0),
             nwp_init_time=today,
             what="write the forecast",
-            retried=module.TRANSIENT_WRITE_ERRORS,
+            retried=live.TRANSIENT_WRITE_ERRORS,
             call=write,
         )
 
 
 @pytest.mark.parametrize(
-    "flaky", ["_read_native_nwp", "_read_cleaned_power", "write_power_forecasts"]
+    ("owner", "flaky"),
+    [
+        (module, "_read_native_nwp"),
+        (module, "_read_cleaned_power"),
+        (live, "write_power_forecasts"),
+    ],
+    ids=["nwp-read", "power-read", "write"],
 )
 def test_a_flaky_read_or_write_is_retried_and_the_forecast_written(
     env: dict[str, Path],
@@ -982,15 +992,14 @@ def test_a_flaky_read_or_write_is_retried_and_the_forecast_written(
     degradations: list[dict[str, Any]],
     checkins: list[bool],
     monkeypatch: pytest.MonkeyPatch,
+    owner: ModuleType,
     flaky: str,
 ) -> None:
-    monkeypatch.setattr(module, "datetime", _Noon)
-    monkeypatch.setattr(module, "RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(live, "datetime", _Noon)
+    monkeypatch.setattr(live, "RETRY_DELAY_SECONDS", 0)
     warnings: list[str] = []
-    monkeypatch.setattr(
-        module, "report_asset_retry", lambda **kw: warnings.append(kw["asset_name"])
-    )
-    real = getattr(module, flaky)
+    monkeypatch.setattr(live, "report_asset_retry", lambda **kw: warnings.append(kw["asset_name"]))
+    real = getattr(owner, flaky)
     calls: list[int] = []
 
     def once_failing(*args: Any, **kwargs: Any) -> Any:
@@ -999,7 +1008,7 @@ def test_a_flaky_read_or_write_is_retried_and_the_forecast_written(
             raise OSError("Generic S3 error: connection reset")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(module, flaky, once_failing)
+    monkeypatch.setattr(owner, flaky, once_failing)
     _write_nwp(env["nwp"], days_back=list(range(14)))
     assert _materialize(dagster_instance)["n_rows"] == 2 * 671
     assert len(calls) == 2
@@ -1042,7 +1051,7 @@ _SENSOR = schedules.rerun_live_primary_substation_forecasts_on_the_day_run
 @pytest.fixture
 def noon(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make `_PARTITION` today's partition for the asset and the sensor."""
-    monkeypatch.setattr(module, "datetime", _Noon)
+    monkeypatch.setattr(live, "datetime", _Noon)
     monkeypatch.setattr(schedules, "datetime", _Noon)
 
 

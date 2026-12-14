@@ -271,10 +271,7 @@ def test_monitor_config_is_utc_with_a_five_hour_margin() -> None:
 
 
 def test_the_alarm_clears_the_forecasts_last_retry_by_an_hour() -> None:
-    from nged_substation_forecast.defs.primary_substation_forecast_assets import (
-        MAX_RETRIES,
-        RETRY_DELAY_SECONDS,
-    )
+    from nged_substation_forecast.defs._live_forecast import MAX_RETRIES, RETRY_DELAY_SECONDS
 
     margin_seconds = _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG["checkin_margin"] * 60
     assert margin_seconds >= MAX_RETRIES * RETRY_DELAY_SECONDS + 3600

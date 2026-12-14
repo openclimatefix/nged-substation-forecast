@@ -19,10 +19,8 @@ from dagster import (
 )
 
 from nged_substation_forecast._sentry import sentry_capture_failure
-from nged_substation_forecast.defs.primary_substation_forecast_assets import (
-    ASSET_NAME,
-    partition_nwp_init_time,
-)
+from nged_substation_forecast.defs._live_forecast import partition_nwp_init_time
+from nged_substation_forecast.defs.primary_substation_forecast_assets import ASSET_NAME
 
 # Define a job that targets the power_time_series_and_metadata asset and the clean_nged_power_data
 # asset that cleans its output
