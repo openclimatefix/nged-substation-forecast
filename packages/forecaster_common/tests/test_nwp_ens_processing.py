@@ -3,11 +3,13 @@
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
+import patito as pt
 import polars as pl
-from forecaster_common.ens_summary import summarise_members, upsample_members
+from contracts.weather_schemas import Nwp, NwpSite
+from forecaster_common.nwp_ens_processing import summarise_members, upsample_members
 
 _INIT = datetime(2026, 4, 17, tzinfo=UTC)
-_SITES = pl.DataFrame(
+_SITES = NwpSite.DataFrame(
     {
         "time_series_id": [7],
         "h3_index": [599686042433355775],
@@ -52,7 +54,9 @@ def _nwp(members: dict[int, tuple[float, float]]) -> pl.LazyFrame:
 
 def _summary(nwp: pl.LazyFrame, *, origin_offset: timedelta, horizon: timedelta) -> pl.DataFrame:
     half_hourly = upsample_members(
-        nwp=nwp, sites=_SITES, source_columns={"t": "temperature_2m", "p": "pressure_surface"}
+        nwp=pt.LazyFrame.from_existing(nwp).set_model(Nwp),
+        sites=_SITES,
+        source_columns={"t": "temperature_2m", "p": "pressure_surface"},
     )
     return summarise_members(
         half_hourly.with_columns(product=pl.col("t") * pl.col("p")),

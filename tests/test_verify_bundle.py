@@ -8,6 +8,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 from types import ModuleType
+from typing import Final
 
 import pytest
 from _primary_substation_nn_v1_bundle_test_data import write_bundle
@@ -33,18 +34,34 @@ _NOT_SHIPPED = (
 )
 
 
+_HOLIDAY_CALENDAR_2015_TO_2035: Final[dict[str, object]] = {
+    "holiday_calendar_sha256": "ba204203583edc36c20de704f4301ee2274cdf3e7836fa3c8bc967d731ed234f",
+    "holiday_calendar_years": [2015, 2035],
+}
+
+
 def _installed_versions() -> dict[str, str]:
     """The library versions installed now, with torch's research-side CUDA label."""
     versions = {name: metadata.version(name) for name in ("holidays", "pvlib")}
     return versions | {"torch": metadata.version("torch").split("+")[0] + "+cu130"}
 
 
-def _seal(root: Path, *, library_versions: dict[str, str] | None = None) -> None:
+def _seal(
+    root: Path,
+    *,
+    library_versions: dict[str, str] | None = None,
+    libraries_not_applicable: list[str] | None = None,
+    holiday_calendar: dict[str, object] | None = None,
+) -> None:
     """Record every file's SHA-256 in the manifest, plus two entries the image does not ship."""
     manifest = json.loads((root / "manifest.json").read_text())
     manifest["library_versions"] = (
         _installed_versions() if library_versions is None else library_versions
     )
+    if libraries_not_applicable is not None:
+        manifest["libraries_not_applicable"] = libraries_not_applicable
+    if holiday_calendar is not None:
+        manifest |= holiday_calendar
     manifest["sha256"] = {
         str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(root.rglob("*"))
@@ -102,9 +119,16 @@ def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> 
         (_installed_versions() | {"holidays": "0.1"}, "holidays"),
         (_installed_versions() | {"pvlib": "0.1"}, "pvlib"),
         (_installed_versions() | {"torch": "1.0.0+cu130"}, "torch"),
-        ({"pvlib": metadata.version("pvlib")}, "the manifest records no holidays version"),
+        (
+            {"pvlib": metadata.version("pvlib"), "torch": _installed_versions()["torch"]},
+            "the manifest records no holidays version",
+        ),
+        (
+            {name: _installed_versions()[name] for name in ("holidays", "pvlib")},
+            "the manifest records no torch version",
+        ),
     ],
-    ids=["holidays", "pvlib", "torch", "holidays unrecorded"],
+    ids=["holidays", "pvlib", "torch", "holidays unrecorded", "torch unrecorded"],
 )
 def test_a_library_version_the_bundle_was_not_exported_with_fails_the_check(
     bundle_dir: Path, library_versions: dict[str, str], fault: str
@@ -115,10 +139,189 @@ def test_a_library_version_the_bundle_was_not_exported_with_fails_the_check(
     assert verify_bundle.main(bundle_dir) == 1
 
 
-def test_torch_is_compared_without_its_local_label_and_only_when_recorded(
+def test_torch_is_compared_without_its_local_label(bundle_dir: Path) -> None:
+    versions = _installed_versions()
+    for torch_version in (versions["torch"], metadata.version("torch").split("+")[0]):
+        _seal(bundle_dir, library_versions=versions | {"torch": torch_version})
+        assert verify_bundle.library_faults(bundle_dir) == []
+
+
+@pytest.mark.parametrize("installed", ["2.15.0", "2.15.0+cpu"], ids=["no label", "cpu label"])
+def test_the_installed_torch_label_is_ignored_too(
+    bundle_dir: Path, monkeypatch: pytest.MonkeyPatch, installed: str
+) -> None:
+    real_version = verify_bundle.metadata.version
+    monkeypatch.setattr(
+        verify_bundle.metadata,
+        "version",
+        lambda name: installed if name == "torch" else real_version(name),
+    )
+    _seal(bundle_dir, library_versions=_installed_versions() | {"torch": "2.15.0+cu130"})
+    assert verify_bundle.library_faults(bundle_dir) == []
+
+
+def test_listing_torch_does_not_stop_a_torch_mismatch_from_being_reported(
     bundle_dir: Path,
 ) -> None:
+    _seal(
+        bundle_dir,
+        library_versions=_installed_versions() | {"torch": "1.0.0+cu130"},
+        libraries_not_applicable=["torch"],
+    )
+    lines = verify_bundle.library_faults(bundle_dir)
+    assert any("libraries_not_applicable names torch" in line for line in lines)
+    assert any("torch" in line and "1.0.0" in line for line in lines)
+
+
+def test_a_library_the_bundle_does_not_use_is_skipped_when_the_manifest_says_so(
+    bundle_dir: Path,
+) -> None:
+    only_torch = {"torch": _installed_versions()["torch"]}
+    _seal(bundle_dir, library_versions=only_torch, libraries_not_applicable=["holidays", "pvlib"])
+    assert verify_bundle.library_faults(bundle_dir) == []
+    assert verify_bundle.main(bundle_dir) == 0
+
+
+def test_a_library_that_is_not_applicable_is_not_checked_but_the_other_still_is(
+    bundle_dir: Path,
+) -> None:
+    versions = _installed_versions() | {"pvlib": "0.1"}
+    del versions["holidays"]
+    _seal(bundle_dir, library_versions=versions, libraries_not_applicable=["holidays"])
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert "pvlib" in line
+
+
+def test_a_forgotten_version_is_not_taken_for_not_applicable(bundle_dir: Path) -> None:
+    only_torch = {"torch": _installed_versions()["torch"]}
+    _seal(bundle_dir, library_versions=only_torch, libraries_not_applicable=["holidays"])
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert "records no pvlib version" in line
+
+
+@pytest.mark.parametrize(
+    ("not_applicable", "holiday_calendar", "fault"),
+    [
+        (["torch"], None, "libraries_not_applicable names torch"),
+        (["holidays"], None, "both recorded and listed"),
+        (["holidays"], _HOLIDAY_CALENDAR_2015_TO_2035, "holidays is in libraries_not_applicable"),
+    ],
+    ids=["torch cannot be skipped", "recorded and listed", "calendar recorded and listed"],
+)
+def test_a_contradictory_not_applicable_list_is_a_fault(
+    bundle_dir: Path,
+    not_applicable: list[str],
+    holiday_calendar: dict[str, object] | None,
+    fault: str,
+) -> None:
+    _seal(bundle_dir, libraries_not_applicable=not_applicable, holiday_calendar=holiday_calendar)
+    assert any(fault in line for line in verify_bundle.library_faults(bundle_dir))
+
+
+@pytest.mark.parametrize(
+    ("manifest_fields", "fault"),
+    [
+        ({"libraries_not_applicable": "holidays"}, "must be a list"),
+        ({"libraries_not_applicable": None}, "must be a list"),
+        ({"library_versions": None}, "must be an object"),
+        ({"library_versions": {"torch": None}}, "must be an object"),
+    ],
+    ids=["string", "null list", "null versions", "null torch"],
+)
+def test_a_malformed_library_field_is_a_fault_not_a_traceback(
+    bundle_dir: Path, manifest_fields: dict[str, object], fault: str
+) -> None:
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    (bundle_dir / "manifest.json").write_text(json.dumps(manifest | manifest_fields))
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert fault in line
+
+
+def test_the_holiday_calendar_digest_matches_researchs_value_for_2015_to_2035() -> None:
+    assert (
+        verify_bundle.holiday_calendar_sha256(first_year=2015, last_year=2035)
+        == _HOLIDAY_CALENDAR_2015_TO_2035["holiday_calendar_sha256"]
+    )
+
+
+def _versions_with_holidays(holidays_version: str | None) -> dict[str, str]:
     versions = _installed_versions()
-    for recorded in (versions, {name: versions[name] for name in ("holidays", "pvlib")}):
-        _seal(bundle_dir, library_versions=recorded)
-        assert verify_bundle.library_faults(bundle_dir) == []
+    del versions["holidays"]
+    return versions if holidays_version is None else versions | {"holidays": holidays_version}
+
+
+@pytest.mark.parametrize(
+    "holidays_version",
+    [metadata.version("holidays"), "0.110", None],
+    ids=["same version", "different version", "no version"],
+)
+def test_any_holidays_version_passes_when_the_calendar_matches(
+    bundle_dir: Path, holidays_version: str | None
+) -> None:
+    _seal(
+        bundle_dir,
+        library_versions=_versions_with_holidays(holidays_version),
+        holiday_calendar=_HOLIDAY_CALENDAR_2015_TO_2035,
+    )
+    assert verify_bundle.library_faults(bundle_dir) == []
+
+
+@pytest.mark.parametrize(
+    ("holiday_calendar_sha256", "faults"),
+    [
+        ("a9023cc9cc848157059765ae067e5be7931fb3e4e888580d086a88a7fd8035b7", 0),
+        (_HOLIDAY_CALENDAR_2015_TO_2035["holiday_calendar_sha256"], 1),
+    ],
+    ids=["2020 digest", "2015 to 2035 digest"],
+)
+def test_the_digest_is_taken_over_the_years_the_manifest_records(
+    bundle_dir: Path, holiday_calendar_sha256: str, faults: int
+) -> None:
+    # The first digest is of the nine 2020 England bank holidays, written out by hand. Boxing Day
+    # fell on a Saturday, so 26 December and its substitute day, 28 December, both count.
+    _seal(
+        bundle_dir,
+        holiday_calendar={
+            "holiday_calendar_sha256": holiday_calendar_sha256,
+            "holiday_calendar_years": [2020, 2020],
+        },
+    )
+    assert len(verify_bundle.library_faults(bundle_dir)) == faults
+
+
+@pytest.mark.parametrize(
+    ("holidays_version", "exported_with"),
+    [("0.110", "holidays 0.110"), (None, "an unrecorded holidays version")],
+    ids=["different version", "no version"],
+)
+def test_a_different_holiday_calendar_fails_naming_both_digests_and_versions(
+    bundle_dir: Path, holidays_version: str | None, exported_with: str
+) -> None:
+    _seal(
+        bundle_dir,
+        library_versions=_versions_with_holidays(holidays_version),
+        holiday_calendar=_HOLIDAY_CALENDAR_2015_TO_2035 | {"holiday_calendar_sha256": "0" * 64},
+    )
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    installed_digest = _HOLIDAY_CALENDAR_2015_TO_2035["holiday_calendar_sha256"]
+    for part in ("0" * 64, installed_digest, exported_with, metadata.version("holidays")):
+        assert part in line
+
+
+@pytest.mark.parametrize(
+    ("holiday_calendar", "fault"),
+    [
+        ({"holiday_calendar_sha256": None}, "must be a string"),
+        ({"holiday_calendar_years": None}, "holiday_calendar_years must be"),
+        ({"holiday_calendar_years": [2015]}, "holiday_calendar_years must be"),
+        ({"holiday_calendar_years": [2035, 2015]}, "holiday_calendar_years must be"),
+        ({"holiday_calendar_years": [True, 2035]}, "holiday_calendar_years must be"),
+    ],
+    ids=["digest not a string", "no years", "one year", "years reversed", "boolean"],
+)
+def test_a_malformed_holiday_calendar_is_a_fault_not_a_traceback(
+    bundle_dir: Path, holiday_calendar: dict[str, object], fault: str
+) -> None:
+    _seal(bundle_dir, holiday_calendar=_HOLIDAY_CALENDAR_2015_TO_2035 | holiday_calendar)
+    (line,) = verify_bundle.library_faults(bundle_dir)
+    assert fault in line

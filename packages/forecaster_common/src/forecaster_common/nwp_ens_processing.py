@@ -11,22 +11,22 @@ research's stored summary.
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 
+import patito as pt
 import polars as pl
+from contracts.weather_schemas import Nwp, NwpSite
 from ml_core.features._nwp import _upsample_nwp_to_half_hourly
 
 
 def upsample_members(
-    nwp: pl.LazyFrame, sites: pl.DataFrame, *, source_columns: Mapping[str, str]
+    nwp: pt.LazyFrame[Nwp], sites: pt.DataFrame[NwpSite], *, source_columns: Mapping[str, str]
 ) -> pl.LazyFrame:
     """Return each ENS member's weather at each site, interpolated to half-hours.
 
     Args:
-        nwp: Rows of the `nwp` table with `h3_index`, `init_time`, `ensemble_member`,
-            `valid_time`, and the `source_columns` values, for one or more runs of one weather
-            model.
-        sites: One row per site: `time_series_id` (Int32), `h3_index` (Int64), and `latitude` and
-            `longitude` (Float64). Each site takes the weather of the H3 cell its row names, so the
-            caller chooses the cell.
+        nwp: Rows of the `nwp` table for one or more runs of one weather model. Only `h3_index`,
+            `init_time`, `ensemble_member`, `valid_time`, and the `source_columns` values are
+            read, so the frame may hold just those columns.
+        sites: Each site takes the weather of the H3 cell its row names.
         source_columns: Variable name to the `nwp` column it is read from, in the order the columns
             are read. A column kept under its own name maps to itself.
 
@@ -35,11 +35,13 @@ def upsample_members(
         `nwp_init_time` and `valid_time` (Datetime, UTC), `time_series_id`, `ensemble_member`, and
         one column per `source_columns` key.
     """
+    # Polars refuses to join two frames of different Patito models, so both inputs are stripped
+    # back to plain Polars frames.
+    plain_sites = pl.DataFrame._from_pydf(sites._df).lazy()
     native = (
-        nwp.select(
-            "h3_index", "init_time", "ensemble_member", "valid_time", *source_columns.values()
-        )
-        .join(sites.lazy().select("time_series_id", "h3_index"), on="h3_index", how="inner")
+        pl.LazyFrame._from_pyldf(nwp._ldf)
+        .select("h3_index", "init_time", "ensemble_member", "valid_time", *source_columns.values())
+        .join(plain_sites.select("time_series_id", "h3_index"), on="h3_index", how="inner")
         # `_upsample_nwp_to_half_hourly` raises on any column that is neither a weather variable
         # nor a resampling key. The cell identifier is therefore dropped, and the run's key renamed.
         .drop("h3_index")
@@ -47,7 +49,7 @@ def upsample_members(
     )
     half_hourly = _upsample_nwp_to_half_hourly(
         native,
-        solar_coordinates=sites.lazy().select("time_series_id", "latitude", "longitude"),
+        solar_coordinates=plain_sites.select("time_series_id", "latitude", "longitude"),
         # One run with an unusual radiation lead leaves its radiation null rather than failing.
         strict_radiation_schedule=False,
     )

@@ -17,7 +17,7 @@ dependencies = [
     "numpy>=1.24",
     "patito",
     "polars>=1.0.0",
-    "torch==2.14.1",
+    "torch==2.15.0",
     "weather_utils",
 ]
 

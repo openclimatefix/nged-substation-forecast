@@ -7,15 +7,17 @@ authors = [
     { name = "Jack Kelly", email = "jack@openclimatefix.org" }
 ]
 requires-python = ">=3.14"
-# `pvlib` and `torch` are pinned to the versions in each bundle manifest's `library_versions`,
+# `pvlib` and `torch` are pinned to the versions the bundle manifests record in `library_versions`,
 # because the sun columns and the quantile read-out must reproduce the values research trained the
 # neural networks on.
 dependencies = [
+    "contracts",
     "ml_core",
     "numpy>=1.24",
+    "patito",
     "polars>=1.0.0",
     "pvlib==0.16.1",
-    "torch==2.14.1",
+    "torch==2.15.0",
 ]
 
 [build-system]

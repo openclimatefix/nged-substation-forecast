@@ -41,9 +41,11 @@
 #
 # The bundle check then runs scripts/deploy/verify_bundle.py inside the image, also with
 # --network=none. It compares the SHA-256 of every bundle file the image holds against the bundle's
-# manifest.json, and loads the bundle the way the asset does. The image cannot change after it is
-# built, so this one check at build time stands in for a check on every run. The script finally
-# prints the bundle's research commit and the image size, so both are on record for the release.
+# manifest.json, checks the image's torch, holidays, and pvlib versions against the manifest's
+# library_versions (a bundle lists a library it does not use in libraries_not_applicable), and loads
+# the bundle the way the asset does. The image cannot change after it is built, so this one check
+# at build time stands in for a check on every run. The script finally prints the bundle's research
+# commit and the image size, so both are on record for the release.
 
 set -euo pipefail
 

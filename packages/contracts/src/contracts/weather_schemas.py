@@ -33,7 +33,7 @@ from contracts.settings import get_settings
 from contracts.typing_utils import typeddict_to_dict
 from contracts.uri import ObjectStoreOptions
 
-from .common import UTC_DATETIME_DTYPE, check_datetime_bounds
+from .common import UTC_DATETIME_DTYPE, _get_time_series_id_dtype, check_datetime_bounds
 
 WeatherFeature = Literal[
     "temperature_2m",
@@ -675,6 +675,40 @@ class Nwp(pt.Model):
             for column in sorted(cls.columns_absent_from_older_partitions - set(stored_columns))
         )
         return pt.LazyFrame.from_existing(scan).set_model(cls).cast()
+
+
+class NwpSite(pt.Model):
+    """One row per site whose weather a forecaster reads from the `nwp` table.
+
+    The caller chooses each site's H3 cell, so the cell need not be the one containing the site: a
+    Primary substation takes the cell that contains it, while a solar farm may take the cell whose
+    centre is nearest it. The site's own location, as NGED records it, is in `TimeSeriesMetadata`,
+    whose Float32 latitude and longitude a caller casts to Float64 for this contract.
+    """
+
+    time_series_id: int = _get_time_series_id_dtype(unique=True)
+
+    h3_index: int = pt.Field(
+        dtype=pl.Int64,
+        description=(
+            "The H3 cell whose `Nwp` rows give the site its weather, at"
+            " `ECMWF_ENS_H3_RESOLUTION`, with `Nwp.h3_index`'s dtype so the two join directly."
+        ),
+    )
+
+    latitude: float = pt.Field(
+        dtype=pl.Float64,
+        ge=-90,
+        le=90,
+        description="Latitude of the site in decimal degrees, for the sun's position.",
+    )
+
+    longitude: float = pt.Field(
+        dtype=pl.Float64,
+        ge=-180,
+        le=180,
+        description="Longitude of the site in decimal degrees, for the sun's position.",
+    )
 
 
 def _deaccumulated_null_breakdown(dataframe: pl.DataFrame) -> pl.DataFrame:

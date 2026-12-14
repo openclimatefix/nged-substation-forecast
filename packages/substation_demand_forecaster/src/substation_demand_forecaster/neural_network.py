@@ -3,8 +3,8 @@
 `mlp` and `forward` are ported line by line from the functional reference in each bundle's
 `reference_check.py`, applying the stored weights by their `state_dict` names, so that each
 ported function can be compared side by side with its reference. The forward pass runs in float32
-on the CPU; the quantile read-out bisects each Gaussian mixture's cumulative distribution
-function (CDF) in float64.
+on the CPU; the quantile read-out (`forecaster_common.mixture_quantiles`) bisects each Gaussian
+mixture's cumulative distribution function (CDF) in float64.
 """
 
 from dataclasses import dataclass
