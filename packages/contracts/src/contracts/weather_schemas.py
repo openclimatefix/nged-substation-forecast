@@ -682,7 +682,8 @@ class NwpSite(pt.Model):
 
     The caller chooses each site's H3 cell, so the cell need not be the one containing the site: a
     Primary substation takes the cell that contains it, while a solar farm may take the cell whose
-    centre is nearest it. The site's own location, as NGED records it, is in `TimeSeriesMetadata`.
+    centre is nearest it. The site's own location, as NGED records it, is in `TimeSeriesMetadata`,
+    whose Float32 latitude and longitude a caller casts to Float64 for this contract.
     """
 
     time_series_id: int = _get_time_series_id_dtype(unique=True)
