@@ -645,8 +645,8 @@ contract, and on a partition whose 12:00 UTC origin is before the bundle's refit
 **A solar bundle is installed with the steps of [Installing a new monthly
 bundle](#installing-a-new-monthly-bundle), with three differences:**
 
-- steps 1 and 5 use a "Released solar bundles" table in place of the [released
-  bundles](#released-bundles) table, and the first solar release adds that table to this page;
+- steps 1 and 5 use the [released solar bundles](#released-solar-bundles) table in place of the
+  [released bundles](#released-bundles) table;
 - step 2 runs the solar golden tests, which read the `nwp` table under `DATA_PATH_INTERNAL` and skip
   when the bundle holds no fixtures:
 
@@ -656,6 +656,26 @@ bundle](#installing-a-new-monthly-bundle), with three differences:**
 
 - the solar bundle records no `holidays` version and lists `holidays` in its manifest's
   `libraries_not_applicable` list, because the solar recipe reads no calendar.
+
+### Released solar bundles
+
+**This table maps each `model_release` of Solar farm neural net v1 to the refit that produced the
+bundle.** The forecast rows carry the release number as `power_fcst_model_version`. The refit time
+is the `refit_time_utc` field of the bundle's `manifest.json`, and the asset refuses a partition
+whose 12:00 UTC origin is before it. The experiment numbers are those of the
+[nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository. The research
+commit is the first 8 characters of the manifest's `research_git.commit` field.
+
+| `model_release` | Refit month | Refit time (UTC) | Research experiments | Research commit |
+|---|---|---|---|---|
+| 0 | 2026-12 | 2026-11-30 00:00 | 795 (first stage, arm A2), 807 (calibrator V-clean), 812 (refit and export) | `76b94691` |
+
+**To find the training code behind a forecast row, look up the row's `power_fcst_model_version` in
+this table, then open the listed experiments in the research repository.** The Dagster run
+metadata of `live_solar_forecasts` also carries the full research commit as `research_commit`. The
+research commit of release 0 is the head of the branch of research's pull request 560 before that
+pull request was squash-merged, so the commit is reachable on that branch and not in the history of
+the research repository's main branch. The squash commit on `main` holds the same changes.
 
 ## Inspecting forecasts
 
@@ -713,7 +733,8 @@ A storage fault in a backfill more than 36 hours old fails the run at once.
 
 **A backfill of a day before the deployed bundle's refit time needs an earlier bundle.** The asset
 compares the partition's 12:00 UTC origin with the `refit_time_utc` field of the bundle's
-`manifest.json`, which the [released bundles](#released-bundles) table lists. The refit trained on
+`manifest.json`, which the [released bundles](#released-bundles) table (or, for the solar
+forecast, the [released solar bundles](#released-solar-bundles) table) lists. The refit trained on
 rows whose origin is at or before that time, so a forecast from an earlier origin would have seen
 the readings the forecast covers. The asset fails a partition whose origin is before the refit time
 with a Dagster `Failure` that names the partition, the refit time, and the refit month, before the
@@ -726,8 +747,9 @@ day.** A backfill, like any re-run, uses the bundle in the image deployed at the
 backfill, and the asset does not check which bundle wrote a day's rows. A backfill of the first days
 of the refit month, for example, replaces the forecast that the previous month's bundle served live
 on those days. The new rows carry the deployed bundle's `model_release` as
-`power_fcst_model_version`, and the [released bundles](#released-bundles) table maps that number
-to the bundle's refit. Re-materialise a day only when you mean to replace its forecast.
+`power_fcst_model_version`, and the [released bundles](#released-bundles) table (or, for the solar
+forecast, the [released solar bundles](#released-solar-bundles) table) maps that number to the
+bundle's refit. Re-materialise a day only when you mean to replace its forecast.
 
 **A backfilled forecast sees the same weather as the live forecast unless a missing ENS run has
 landed since, and its lags can differ.** A
