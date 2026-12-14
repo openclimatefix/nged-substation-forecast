@@ -11,7 +11,10 @@ library's version differs from the version research exported the bundle with, un
 manifest's `libraries_not_applicable` list names `holidays` or `pvlib` as unused by the bundle. A
 manifest that records `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the
 England bank-holiday calendar instead of the `holidays` version.
-Exits non-zero, with a traceback, if `load_bundle` or `require_servable_bundle` rejects the bundle.
+Exits non-zero, with a traceback, if the bundle's loader rejects the bundle. The loader is chosen by
+the manifest's component: `solar_forecaster.bundle.load_bundle` for a Solar farm neural net v1
+bundle, and otherwise `substation_demand_forecaster.bundle.load_bundle` followed by
+`require_servable_bundle`.
 """
 
 import hashlib
@@ -22,6 +25,8 @@ from pathlib import Path
 from typing import Final
 
 import holidays
+from solar_forecaster.bundle import SOLAR_FARM_NN_V1_KIND
+from solar_forecaster.bundle import load_bundle as load_solar_bundle
 from substation_demand_forecaster.bundle import load_bundle, require_servable_bundle
 
 NOT_SHIPPED_PREFIX: Final[str] = "fixtures/"
@@ -178,6 +183,18 @@ def main(bundle_dir: Path) -> int:
         print(f"  [FAIL] {fault}", file=sys.stderr)
     if faults:
         return 1
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    kinds = {component.get("kind") for component in manifest.get("components", {}).values()}
+    if SOLAR_FARM_NN_V1_KIND in kinds:
+        solar = load_solar_bundle(bundle_dir)
+        print(
+            f"  {solar.farms.height} solar farms, {len(solar.weather_to_power.seeds)}"
+            f" weather_to_power seeds, {len(solar.calibrator.seeds)} calibrator seeds,"
+            " every SHA-256 matches."
+        )
+        print(f"  model_release {solar.model_release}, refit month {solar.refit_month}")
+        print(f"  research commit {solar.research_commit}")
+        return 0
     bundle = load_bundle(bundle_dir)
     require_servable_bundle(bundle)
     print(f"  {len(bundle.primaries)} Primaries, {len(bundle.seeds)} seeds, every SHA-256 matches.")

@@ -9,9 +9,11 @@
 # needs QEMU registered, which scripts/deploy/build_and_verify_image.sh checks for):
 #   docker build --platform linux/arm64 \
 #     --build-arg GIT_SHA=$(git rev-parse HEAD) \
-#     --build-context primary_substation_bundle=<bundle-dir> \
+#     --build-context primary_substation_bundle=<demand-bundle-dir> \
+#     --build-context solar_bundle=<solar-bundle-dir> \
 #     -t nged-forecast:<tag> .
-# scripts/deploy/build_and_verify_image.sh <bundle-dir> runs this and derives the tag.
+# scripts/deploy/build_and_verify_image.sh <demand-bundle-dir> <solar-bundle-dir> runs this and
+# derives the tag.
 
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
 
@@ -61,6 +63,11 @@ COPY conf/ conf/
 COPY --from=primary_substation_bundle --exclude=fixtures --exclude=**/*.pt . \
     /app/primary_substation_bundle/
 ENV PRIMARY_SUBSTATION_BUNDLE_PATH=/app/primary_substation_bundle
+
+# The Solar farm neural net v1 bundle that live_solar_forecasts serves, from the third named build
+# context, copied and pinned the same way.
+COPY --from=solar_bundle --exclude=fixtures --exclude=**/*.pt . /app/solar_bundle/
+ENV SOLAR_BUNDLE_PATH=/app/solar_bundle
 
 ENTRYPOINT ["dagster"]
 # This ENTRYPOINT exists for `docker run` smoke-test ergonomics. In the deployed service every

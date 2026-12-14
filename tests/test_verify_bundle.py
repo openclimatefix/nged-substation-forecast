@@ -12,6 +12,7 @@ from typing import Final
 
 import pytest
 from _primary_substation_nn_v1_bundle_test_data import write_bundle
+from _solar_farm_nn_v1_bundle_test_data import write_solar_bundle
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "deploy" / "verify_bundle.py"
 
@@ -80,6 +81,17 @@ def bundle_dir(tmp_path: Path) -> Path:
 def test_a_sealed_bundle_has_no_faults_and_loads(bundle_dir: Path) -> None:
     assert verify_bundle.bundle_faults(bundle_dir) == []
     assert verify_bundle.main(bundle_dir) == 0
+
+
+def test_a_solar_bundle_that_lists_holidays_as_not_applicable_loads_with_the_solar_loader(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_solar_bundle(tmp_path / "solar_bundle")
+    versions = _installed_versions()
+    del versions["holidays"]
+    _seal(root, library_versions=versions, libraries_not_applicable=["holidays"])
+    assert verify_bundle.main(root) == 0
+    assert "2 solar farms, 2 weather_to_power seeds, 2 calibrator seeds" in capsys.readouterr().out
 
 
 def test_each_kind_of_fault_is_reported(bundle_dir: Path) -> None:
