@@ -58,6 +58,9 @@ SUMMARISED_VARIABLES: Final[tuple[str, ...]] = (
 """The per-member variables whose member mean and standard deviation the summary takes."""
 
 FORECAST_INIT_HOUR_UTC: Final[int] = 12
+"""The forecast's origin, in hours after the day's 00Z run. The package cannot import the Dagster
+application's copy, so `tests/test_solar_forecast_assets.py` asserts that the two are equal."""
+
 FORECAST_HALF_HOURS: Final[int] = 671
 """The half-hours of one farm's forecast: 12:30 UTC on the day to 11:30 UTC 14 days later."""
 

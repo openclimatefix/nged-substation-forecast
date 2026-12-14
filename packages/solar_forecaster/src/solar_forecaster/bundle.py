@@ -369,13 +369,16 @@ def load_bundle(path: Path) -> SolarBundle:
             package cannot build, or a seed has no weights file, or a weights file's first or
             last layer does not match its stage; if the two stages' quantile caps differ; if
             `farms.json` is not in `farm_index` order; if a farm's climatology table lacks a
-            (month, half-hour) row or holds a non-finite value; or if a key this package reads is
-            missing.
+            (month, half-hour) row or holds a non-finite value; if a key this package reads is
+            missing; or if a file this package reads is missing.
     """
     try:
         return _read_bundle(path)
     except KeyError as missing:
         msg = f"bundle at {path} has no key {missing.args[0]!r}"
+        raise ValueError(msg) from missing
+    except FileNotFoundError as missing:
+        msg = f"bundle at {path} has no file {missing.filename or missing}"
         raise ValueError(msg) from missing
 
 

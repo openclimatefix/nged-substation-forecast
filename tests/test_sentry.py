@@ -209,17 +209,21 @@ def test_send_checkin_is_a_noop_when_the_flag_is_off(monkeypatch: pytest.MonkeyP
     """``sentry_monitor_forecasts`` False (the default) ⇒ no check-in is sent."""
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
-    _sentry.send_primary_substation_forecast_checkin(_settings(sentry_monitor_forecasts=False))
+    _sentry.send_forecast_checkin(
+        _settings(sentry_monitor_forecasts=False), _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG
+    )
     assert calls == []
 
 
 def test_send_checkin_sends_ok_when_the_flag_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Flag on ⇒ a single ``OK`` check-in to the production monitor, carrying the config."""
+    """Flag on ⇒ a single ``OK`` check-in to the given monitor, carrying the config."""
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
     flushes: list[float] = []
     monkeypatch.setattr(_sentry.sentry_sdk, "flush", lambda **kw: flushes.append(kw["timeout"]))
-    _sentry.send_primary_substation_forecast_checkin(_settings(sentry_monitor_forecasts=True))
+    _sentry.send_forecast_checkin(
+        _settings(sentry_monitor_forecasts=True), _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG
+    )
     assert flushes == [5]
     assert calls == [
         {
@@ -234,7 +238,7 @@ def test_send_checkin_uses_the_given_slug(monkeypatch: pytest.MonkeyPatch) -> No
     """A throwaway slug (laptop testing) is honoured instead of the production monitor."""
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
-    _sentry.send_primary_substation_forecast_checkin(
+    _sentry.send_forecast_checkin(
         _settings(sentry_monitor_forecasts=True), monitor_slug="test-slug"
     )
     assert calls[0]["monitor_slug"] == "test-slug"
@@ -254,11 +258,16 @@ def test_send_checkin_logs_and_swallows_a_send_error(
 
     monkeypatch.setattr(_sentry, "capture_checkin", boom)
     with caplog.at_level(logging.ERROR, logger="nged_substation_forecast._sentry"):
-        _sentry.send_primary_substation_forecast_checkin(_settings(sentry_monitor_forecasts=True))
-    # One record must carry all three: a message naming what failed, ERROR level, and the
+        _sentry.send_forecast_checkin(
+            _settings(sentry_monitor_forecasts=True), _sentry.SOLAR_FORECAST_MONITOR_SLUG
+        )
+    # One record must carry all three: a message naming the monitor, ERROR level, and the
     # traceback. Asserting them separately would pass on three different records.
     assert any(
-        "check-in" in r.message and r.levelno == logging.ERROR and r.exc_info is not None
+        "check-in" in r.message
+        and _sentry.SOLAR_FORECAST_MONITOR_SLUG in r.getMessage()
+        and r.levelno == logging.ERROR
+        and r.exc_info is not None
         for r in caplog.records
     )
 

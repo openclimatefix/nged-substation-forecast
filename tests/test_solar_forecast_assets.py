@@ -24,6 +24,7 @@ from dagster import (
     build_sensor_context,
     materialize,
 )
+from solar_forecaster import inputs
 from solar_forecaster.bundle import load_bundle
 from solar_forecaster.forecast import assemble, calibrate, weather_to_power_quantiles
 from solar_forecaster.inputs import build_inputs
@@ -37,6 +38,7 @@ from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import schedules
 from nged_substation_forecast.defs import solar_forecast_assets as module
 from nged_substation_forecast.defs.solar_forecast_assets import (
+    climatology_rows_beyond_the_trained_lead,
     climatology_rows_within_the_trained_lead,
     live_solar_forecasts,
 )
@@ -239,6 +241,16 @@ def test_a_nan_input_within_the_trained_lead_is_counted_per_farm(tmp_path: Path)
     )
     assert unexplained["time_series_id"].to_list() == [21]
     assert unexplained["n"].item() > 0
+    # The day's run reaches every half-hour, so none of those rows is blamed on the run's age.
+    beyond = climatology_rows_beyond_the_trained_lead(
+        matrix=matrix, assembled=assembled, bundle=bundle
+    )
+    assert beyond == 0
+    assert int(assembled["from_climatology"].sum()) == unexplained["n"].item()
+
+
+def test_the_forecast_origin_hour_has_one_value() -> None:
+    assert inputs.FORECAST_INIT_HOUR_UTC == live.FORECAST_INIT_HOUR_UTC
 
 
 class _Noon(datetime):
@@ -255,7 +267,7 @@ def checkins(monkeypatch: pytest.MonkeyPatch, env: dict[str, Path]) -> list[str]
     calls: list[str] = []
     monkeypatch.setattr(
         live,
-        "send_primary_substation_forecast_checkin",
+        "send_forecast_checkin",
         lambda settings, monitor_slug: calls.append(monitor_slug),
     )
     return calls

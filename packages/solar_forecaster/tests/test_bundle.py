@@ -91,3 +91,15 @@ def test_load_bundle_rejects_stages_with_different_caps(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=r"calibrator\.quantile_cap"):
         load_bundle(write_solar_bundle(tmp_path, edit_config=cap))
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["manifest.json", "config.json", "components/solar_farm_nn_v1/climatology/22.parquet"],
+    ids=["manifest", "config", "climatology table"],
+)
+def test_load_bundle_raises_value_error_naming_a_missing_file(tmp_path: Path, missing: str) -> None:
+    root = write_solar_bundle(tmp_path)
+    (root / missing).unlink()
+    with pytest.raises(ValueError, match=f"has no file .*{missing}"):
+        load_bundle(root)

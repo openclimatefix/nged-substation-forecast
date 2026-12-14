@@ -89,12 +89,30 @@ def test_leads_beyond_trained_take_climatology(bundle: SolarBundle) -> None:
     farm_index = 0 if first["time_series_id"] == 21 else 1
     time = first["valid_time"]
     half_hour = (time.hour * 2 + time.minute // 30 - 1) % 48
+    cap = bundle.quantile_cap * (10.0 if farm_index == 0 else 4.0)
     expected = sorted(
-        max(climatology_value(farm_index=farm_index, month=time.month, half_hour=half_hour,
-                              level=level), 0.0)
+        min(max(climatology_value(farm_index=farm_index, month=time.month, half_hour=half_hour,
+                                  level=level), 0.0), cap)
         for level in range(_LEVELS)
     )  # fmt: skip
     np.testing.assert_allclose(_megawatts(assembled)[index[0]], expected)
+
+
+def test_climatology_quantiles_are_clipped_to_zero_and_the_cap(bundle: SolarBundle) -> None:
+    no_run = build_inputs(
+        native=native_frame(run_records(_DAY)), bundle=bundle, weather_init_time=None,
+        nwp_init_time=_DAY,
+    )  # fmt: skip
+    _, assembled = _forecast(bundle, no_run)
+    megawatts = _megawatts(assembled)
+    # In June the synthetic climatology's top level is above the 4 MW farm's cap, and its bottom
+    # level is below 0 for both farms.
+    farm_22 = (assembled["from_climatology"] & (assembled["time_series_id"] == 22)).to_numpy()
+    assert farm_22.any()
+    assert (megawatts[farm_22, -1] == bundle.quantile_cap * 4.0).all()
+    assert (megawatts <= bundle.quantile_cap * 10.0).all()
+    assert (megawatts[assembled["from_climatology"].to_numpy(), 0] == 0.0).all()
+    assert (np.diff(megawatts, axis=1) >= 0).all()
 
 
 def test_non_finite_input_takes_climatology(bundle: SolarBundle) -> None:

@@ -142,13 +142,15 @@ def _report_day_run_missing(
     settings: Settings,
     nwp_init_time: datetime,
     weather_init_time: datetime | None,
-    n_climatology_rows: int,
+    n_beyond_the_run: int,
 ) -> None:
     """Report a forecast whose weather did not come from the day's run, as `day_run_missing`.
 
     The message names the run used and its age in missed runs, which equals its age in days because
-    `ecmwf_ens` ingests one run a day, or says that no run was usable. Sends nothing when the
-    weather came from the day's run.
+    `ecmwf_ens` ingests one run a day, or says that no run was usable. It counts the daylight
+    half-hours that took climatology because the run used does not reach them,
+    `n_beyond_the_run`; `climatology_rows` counts the rest. Sends nothing when the weather came
+    from the day's run.
     """
     if weather_init_time == nwp_init_time:
         return
@@ -157,7 +159,7 @@ def _report_day_run_missing(
         oldest = (nwp_init_time - timedelta(days=OLDEST_WEATHER_RUN_DAYS)).date().isoformat()
         message = (
             f"{ASSET_NAME} forecast the {day} partition from the climatology table alone: no"
-            f" usable run in the runs read, from {oldest} to {day}. All {n_climatology_rows}"
+            f" usable run in the runs read, from {oldest} to {day}. All {n_beyond_the_run}"
             " daylight half-hours took the farms' climatology quantiles."
         )
     else:
@@ -167,7 +169,7 @@ def _report_day_run_missing(
             f" {weather_init_time.date().isoformat()} 00Z ENS run, {missed} missed"
             f" run{'' if missed == 1 else 's'} old, because the day's run has no rows after its"
             " 09:00 UTC native origin in the farms' H3 cells. The"
-            f" {n_climatology_rows} daylight half-hours that run does not cover within the model's"
+            f" {n_beyond_the_run} daylight half-hours that run does not cover within the model's"
             " trained lead took the farms' climatology quantiles."
         )
     context.log.warning(message)
@@ -221,6 +223,31 @@ def _report_stale_bundle(
         )
 
 
+def _within_the_trained_lead(*, matrix: InputMatrix, bundle: SolarBundle) -> pl.Series:
+    """Return whether each row's lead is within the trained lead of the run used; null is not."""
+    return (matrix.rows["lead_hours"] <= bundle.trained_lead_hours).fill_null(value=False)
+
+
+def climatology_rows_beyond_the_trained_lead(
+    *, matrix: InputMatrix, assembled: pl.DataFrame, bundle: SolarBundle
+) -> int:
+    """Return how many climatology rows the run's age explains.
+
+    A daylight half-hour whose lead is beyond the trained lead, or which no run covers at all,
+    takes climatology because no usable weather reaches it.
+
+    Args:
+        matrix: The forecast's inputs, whose `lead_hours` places each row.
+        assembled: `solar_forecaster.forecast.assemble`'s output, row for row with `matrix.rows`.
+        bundle: The bundle's trained lead.
+
+    Returns:
+        The number of such half-hours, across every farm.
+    """
+    beyond = ~_within_the_trained_lead(matrix=matrix, bundle=bundle)
+    return int((assembled["from_climatology"] & beyond).sum())
+
+
 def climatology_rows_within_the_trained_lead(
     *, matrix: InputMatrix, assembled: pl.DataFrame, bundle: SolarBundle
 ) -> pl.DataFrame:
@@ -237,7 +264,7 @@ def climatology_rows_within_the_trained_lead(
     Returns:
         One row per farm with such half-hours: `time_series_id` (Int32) and `n` (UInt32).
     """
-    within_lead = (matrix.rows["lead_hours"] <= bundle.trained_lead_hours).fill_null(value=False)
+    within_lead = _within_the_trained_lead(matrix=matrix, bundle=bundle)
     return (
         assembled.filter(pl.col("from_climatology") & within_lead)
         .group_by("time_series_id")
@@ -424,7 +451,9 @@ def _guarded_reports(
             settings=settings,
             nwp_init_time=nwp_init_time,
             weather_init_time=weather_init_time,
-            n_climatology_rows=int(assembled["from_climatology"].sum()),
+            n_beyond_the_run=climatology_rows_beyond_the_trained_lead(
+                matrix=matrix, assembled=assembled, bundle=bundle
+            ),
         ),
     )
     guarded(

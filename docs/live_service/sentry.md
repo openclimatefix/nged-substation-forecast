@@ -257,13 +257,11 @@ environment every day.
 import sentry_sdk
 from contracts.settings import Settings
 
-from nged_substation_forecast._sentry import init_sentry, send_primary_substation_forecast_checkin
+from nged_substation_forecast._sentry import init_sentry, send_forecast_checkin
 
 settings = Settings(sentry_monitor_forecasts=True)
 init_sentry(settings)
-send_primary_substation_forecast_checkin(
-    settings, monitor_slug="live-primary-substation-forecasts-test"
-)
+send_forecast_checkin(settings, monitor_slug="live-primary-substation-forecasts-test")
 sentry_sdk.flush(timeout=10)
 ```
 

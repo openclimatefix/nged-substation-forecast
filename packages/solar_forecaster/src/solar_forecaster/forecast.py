@@ -202,7 +202,8 @@ def assemble(*, bundle: SolarBundle, matrix: InputMatrix, quantiles: np.ndarray)
     - A daylight half-hour a weather run covers takes the model's quantiles times the farm's
       `power_scale_mw`.
     - A daylight half-hour no run covers takes the farm's climatology row for the month and
-      half-hour of day of its UTC end label, clipped at 0 and sorted.
+      half-hour of day of its UTC end label, clipped to between 0 and `quantile_cap` times the
+      farm's `power_scale_mw`, and sorted.
     - A night half-hour, with the sun at or below the horizon at its midpoint, is zero at every
       level, whatever the weather.
 
@@ -235,10 +236,14 @@ def assemble(*, bundle: SolarBundle, matrix: InputMatrix, quantiles: np.ndarray)
     )  # fmt: skip
     daylight = keyed["daylight"].to_numpy()
     model = daylight & keyed["covered"].to_numpy()
-    climatology = np.sort(np.clip(keyed.select(CLIMATOLOGY_COLUMNS).to_numpy(), 0.0, None), axis=1)
+    scale = keyed["power_scale_mw"].to_numpy()[:, None]
+    climatology = np.sort(
+        np.clip(keyed.select(CLIMATOLOGY_COLUMNS).to_numpy(), 0.0, bundle.quantile_cap * scale),
+        axis=1,
+    )
     megawatts = np.where(
         model[:, None],
-        quantiles * keyed["power_scale_mw"].to_numpy()[:, None],
+        quantiles * scale,
         np.where(daylight[:, None], climatology, 0.0),
     )
     return pl.DataFrame(

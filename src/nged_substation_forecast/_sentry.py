@@ -21,9 +21,10 @@ laptops and CI need no Sentry configuration:
   warning for an asset that is about to retry: it sends the caught exception at *warning* level
   on the first failed attempt, so the operator learns of the fault hours before the last retry
   fails. It is called from inside the asset, so it also fires in a manual or backfill run.
-- **The missed-check-in alarm** — `send_primary_substation_forecast_checkin` sends a
+- **The missed-check-in alarm** — `send_forecast_checkin` sends a
   *success-only* check-in to a Sentry cron monitor after each daily
-  ``live_primary_substation_forecasts`` run that writes today's forecast. It is gated on
+  ``live_primary_substation_forecasts`` or ``live_solar_forecasts`` run that writes today's
+  forecast, one monitor per asset. It is gated on
   ``Settings.sentry_monitor_forecasts`` (not the DSN), so a laptop with a DSN set for error
   testing never checks in to the production monitor. Sentry fires the alarm on the *absence* of a
   check-in past the margin, because a dead daemon cannot report itself. In-band run errors are
@@ -359,9 +360,7 @@ def report_check_degradation(check_name: str, exc: BaseException) -> None:
     )
 
 
-def send_primary_substation_forecast_checkin(
-    settings: Settings, monitor_slug: str = PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG
-) -> None:
+def send_forecast_checkin(settings: Settings, monitor_slug: str) -> None:
     """Send a success check-in to the Sentry cron monitor, or do nothing if disabled.
 
     A no-op unless ``settings.sentry_monitor_forecasts`` is set. Sends a single ``OK`` check-in,
@@ -371,8 +370,8 @@ def send_primary_substation_forecast_checkin(
 
     Args:
         settings: The project settings carrying ``sentry_monitor_forecasts``.
-        monitor_slug: The Sentry monitor to check in to. Defaults to the production monitor;
-            laptop tests pass a throwaway slug.
+        monitor_slug: The Sentry monitor to check in to: `PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG`
+            or `SOLAR_FORECAST_MONITOR_SLUG` in production, or a throwaway slug from a laptop.
     """
     if not settings.sentry_monitor_forecasts:
         return
@@ -387,7 +386,7 @@ def send_primary_substation_forecast_checkin(
     except Exception:
         # Telemetry is best-effort, but a genuine bug in here must still be visible, so log at ERROR
         # with the traceback rather than swallowing.
-        logger.exception("Failed to send the Primary substation forecast check-in to Sentry")
+        logger.exception("Failed to send the check-in to the Sentry monitor %s", monitor_slug)
 
 
 class AssetCheckWarning(Exception):

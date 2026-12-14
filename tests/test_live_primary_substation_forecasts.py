@@ -270,7 +270,7 @@ def checkins(monkeypatch: pytest.MonkeyPatch, env: dict[str, Path]) -> list[bool
     calls: list[bool] = []
     monkeypatch.setattr(
         live,
-        "send_primary_substation_forecast_checkin",
+        "send_forecast_checkin",
         lambda settings, monitor_slug: calls.append(env["forecasts"].exists()),
     )
     return calls

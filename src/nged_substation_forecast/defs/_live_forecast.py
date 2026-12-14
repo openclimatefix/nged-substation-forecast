@@ -39,7 +39,7 @@ from deltalake.exceptions import (
 from nged_substation_forecast._sentry import (
     report_asset_degradation,
     report_asset_retry,
-    send_primary_substation_forecast_checkin,
+    send_forecast_checkin,
 )
 from nged_substation_forecast.defs.assets import _is_too_old_to_retry
 
@@ -363,4 +363,4 @@ def write_forecast(
     )
     # The check-in says "the live service is alive today", so a backfill of a past day sends none.
     if nwp_init_time.date() == datetime.now(UTC).date():
-        send_primary_substation_forecast_checkin(settings, monitor_slug)
+        send_forecast_checkin(settings, monitor_slug)

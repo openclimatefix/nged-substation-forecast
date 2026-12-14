@@ -264,7 +264,7 @@ the difference has to be legible in the event itself.
 | **Something degraded** | `warning` | a message and its context | nothing threw; an input is late, stale or thin, and the forecast carried on | `report_power_freshness` |
 | **Something will be retried** | `warning` | an exception | an asset failed in a way the asset retries, so the run has not failed yet | `report_asset_retry` |
 | **Stored data is wrong** | `warning` | an exception | a check read its inputs and found a fault in the stored data | `report_check_warning` |
-| **Today's forecast landed** | a cron check-in, not an event | the monitor's configuration | the day's forecast was written; Sentry raises a missed check-in when none arrives by 17:00 UTC | `send_primary_substation_forecast_checkin` |
+| **Today's forecast landed** | a cron check-in, not an event | the monitor's configuration | the day's forecast was written; Sentry raises a missed check-in when none arrives by 17:00 UTC | `send_forecast_checkin` |
 
 An error event always carries an exception. A warning event carries an exception only when the
 warning comes from `report_asset_retry`, which tags the event `retrying_asset`, or from
@@ -379,7 +379,7 @@ configured — so laptops and CI stay silent by default.
   `report_power_freshness` never raises, so a Sentry hiccup affects no more than its own event. Were
   it to raise, the check's catch-all would swallow it and discard the whole freshness evaluation
   with it — every late series, in the very hour they went late.
-- **The forecast check-in.** `send_primary_substation_forecast_checkin` sends one `OK` check-in to
+- **The forecast check-in.** `send_forecast_checkin` sends one `OK` check-in to
   the Sentry cron monitor `live-primary-substation-forecasts` after
   `live_primary_substation_forecasts` has written today's forecast, and one to
   `live-solar-forecasts` after `live_solar_forecasts` has. Sentry raises a missed check-in
@@ -390,7 +390,7 @@ configured — so laptops and CI stay silent by default.
   in Sentry, outside the deployment, so the check-in catches what no sender inside the deployment
   can report: a dead daemon, a stopped box, or a schedule that stopped firing. The check-in is a
   success-only signal, so a failed run shows up twice, as a `run_failed` event and then as the
-  missed check-in. `send_primary_substation_forecast_checkin` returns at once unless
+  missed check-in. `send_forecast_checkin` returns at once unless
   `Settings.sentry_monitor_forecasts` is true. Without a DSN the Sentry SDK is inactive, so the
   check-in also sends nothing. `Settings.sentry_monitor_forecasts` is true only in production, for
   the reason [below](#separating-laptop-telemetry-from-production). A backfill of a past day sends
