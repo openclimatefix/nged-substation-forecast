@@ -1,9 +1,9 @@
 # forecaster_common
 
 **This package holds the inference code that the demand forecaster shares with the solar and wind
-forecasters being built for the live service, so that no forecaster package imports another.** Each
-forecaster package, such as `substation_demand_forecaster`, owns its own path from inputs to
-forecast. Code moves here only when a second forecaster is known to need it.
+forecasters being built for the live service.** Each forecaster package, such as
+`substation_demand_forecaster`, owns its own code path from inputs to forecast. `forecaster_common`
+only contains code that is used by two or more forecasters.
 
 - `nwp_ens_processing`: each ECMWF ensemble (ENS) member upsampled to half-hours at each site
   (`upsample_members`), and the member mean and population standard deviation of each run
