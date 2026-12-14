@@ -700,7 +700,7 @@ The green-before-push set from `implement-issue`, plus:
   a synthetic bundle, and only the golden tests and the local materialisation wait for the export.
   Experiment 807 may change the calibrator's inputs (adding total cloud cover, or dropping the day
   of year); production reads the column list from `columns.json`, so only a new input definition
-  would need new code.
+  would need new code. **Decided 2026-12-14: the maintainer accepted the recommendation.**
 - **The component kind name is proposed, not yet agreed.** The plan uses `"solar_cmed"`. Research's
   export sets the name, and the implementer copies it.
 - **No bundle can be built yet, and the refit date is later than demand's.** A2 trains on CAMS and
@@ -724,7 +724,8 @@ The green-before-push set from `implement-issue`, plus:
   constants, not by loosening the tolerance.
 - **Should the `defs/` helpers move in this PR?** PR 1754 deferred the move to this PR, and the move
   touches the shipped demand asset. Recommendation: move the helpers here. The demand golden and
-  asset tests guard the move, and two copies would drift.
+  asset tests guard the move, and two copies would drift. **Decided 2026-12-14: the maintainer
+  accepted the recommendation.**
 - **Should one uncovered input give a whole climatology forecast, or a climatology row?** The plan
   uses one row. Recommendation: per row, because a single bad stamp should not discard 13 good days.
 - **What is the experiment name?** The plan uses `experiment_name="solar_cmed_forecaster"` and
@@ -736,11 +737,11 @@ The green-before-push set from `implement-issue`, plus:
   merge before PR 1757.
 - **A truncated or partial day's run gives climatology where an older run could do better.** See
   "Review findings rejected". Recommendation: accept for v1.0, and revisit if the
-  `day_run_incomplete` report fires in practice.
+  `day_run_incomplete` report fires in practice. **Decided 2026-12-14: the maintainer accepted the recommendation.**
 - **Both live assets write `power_forecasts` at 12:00 UTC.** A `CommitFailedError` from two
   concurrent commits is retried, but 30 minutes later. Recommendation: accept the risk. The
   forecast still lands long before the 17:00 UTC alarm, and staggering the schedule would need a
-  second monitor config.
+  second monitor config. **Decided 2026-12-14: the maintainer accepted the recommendation.**
 - **Dawn and dusk calibration is poor.** This is known and accepted. NGED's concern is the daytime
   peak.
 - **Shortwave input steps.** The shortwave input still steps at the edges of the 3-hour weather
