@@ -277,8 +277,8 @@ def refuse_a_forecast_before_the_refit_time(
 ) -> None:
     """Raise `Failure` when the partition's 12:00 UTC origin is before the bundle's refit time.
 
-    The refit trained on rows whose origin is at or before `refit_time_utc`, so a forecast from
-    an earlier origin would have seen the readings it forecasts.
+    The refit trained on rows whose origin is at or before `refit_time_utc`, so the bundle was
+    trained on the very readings that a forecast from an earlier origin predicts.
 
     Args:
         asset_name: The asset, named in the failure.
@@ -313,8 +313,8 @@ def retry_transient_io[T](
     """Return `call()`, or request a retry when it raises one of the `retried` errors.
 
     Every read and the write share `MAX_RETRIES` and `RETRY_DELAY_SECONDS`, and the first attempt
-    sends the run's one `retrying_asset` warning. A run more than 36 hours old, or one on its last
-    attempt, raises the error instead, so the failure hook reports it.
+    sends the run's one `retrying_asset` warning. When the day's 00Z run is more than 36 hours old,
+    or the attempt is the last, the error is raised instead, so the failure hook reports it.
 
     Args:
         context: The asset's context, for its retry number and its log.

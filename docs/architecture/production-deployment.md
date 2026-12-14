@@ -227,26 +227,26 @@ took 6.3 s and peaked at 3.5 GB.
 
 ## Forecast the solar farms from the same weather run
 
-**`live_solar_forecasts` forecasts the metered solar farms the bundle names for 14 days with the
-Solar farm neural net v1.** The asset follows the Primary substation forecast's design: the same
-daily partitions, the same 12:00 UTC schedule and origin, the same choice of the freshest usable
-00Z ENS run, the same kind of rerun sensor, and the same retry, refit-time guard, and stale-bundle
+**`live_solar_forecasts` forecasts, for 14 days, the metered solar farms that the bundle names, with
+the Solar farm neural net v1.** The asset follows the Primary substation forecast's design: the same
+daily partitions, the same 12:00 UTC schedule and origin, the same choice of the freshest usable 00Z
+ENS run, the same kind of rerun sensor, and the same retry, refit-time guard, and stale-bundle
 report, from the helpers both assets share in `defs/_live_forecast.py`. The asset writes 13
 quantiles in megawatts per half-hour to `power_forecasts` under
 `experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry cron
 monitor, `live-solar-forecasts`.
 
-**The solar forecast reads weather only.** The model has no power input, so the asset reads no
-telemetry. A run k days old therefore gives a forecast as good as that run's longer leads, rather
-than one missing its lags.
+**The solar forecast reads weather only.** The neural network has no power input, so the asset reads
+no telemetry. A weather run k days old therefore gives a forecast as good as that run's longer
+leads, rather than a forecast missing its lags.
 
 **Where no weather run covers a daylight half-hour, the forecast takes the farm's climatology.** The
-bundle carries each farm's 13 quantiles for every month and half-hour of day. A daylight half-hour
-beyond the trained lead of 347.5 hours of the run used, or for which no member of the run has a
-finite value of an input, takes those quantiles. A night half-hour, with the sun at or below the
-horizon at its midpoint, is zero. The demand forecast fills the same gap with the training mean of
-each weather input instead, because the demand model reads lags that still carry information without
-the weather.
+bundle carries each farm's 13 quantiles for every month and half-hour of day. Those quantiles fill
+every daylight half-hour that lies beyond the trained lead of 347.5 hours of the run used, or for
+which no member of the run has a finite value of an input. A night half-hour, with the sun at or
+below the horizon at the half-hour's midpoint, is zero. The demand forecast fills the same gap with
+the training mean of each weather input instead, because the demand neural network reads lags of
+each Primary's own power, which still carry information without the weather.
 
 ## Send telemetry to Sentry
 
@@ -316,8 +316,8 @@ configured — so laptops and CI stay silent by default.
     `live_primary_substation_forecasts` meets any of the seven degradation kinds that [Operating the
     live service](../live_service/operations.md#the-daily-primary-substation-forecast) lists, from a
     missing or incomplete ENS run to a stale bundle or a Primary with no recent readings, and when
-    `live_solar_forecasts` meets any of the four kinds that [its
-    section](../live_service/operations.md#the-daily-solar-forecast) lists. Since
+    `live_solar_forecasts` meets any of the four degradation kinds that [The daily solar
+    forecast](../live_service/operations.md#the-daily-solar-forecast) lists. Since
     log capture is off, either handler's `ERROR` log alone would reach nobody.
     Absent `report_check_degradation`, a check that cannot read its own inputs would show up only as
     a yellow tick in Dagster's Checks view, and nobody would be told.

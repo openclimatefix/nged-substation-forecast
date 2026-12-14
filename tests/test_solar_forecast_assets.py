@@ -169,8 +169,9 @@ def test_the_freshest_usable_older_run_is_used_and_reported(
 def test_with_no_usable_run_the_forecast_is_written_from_climatology(
     env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
 ) -> None:
-    # The day's run stops at 06:00 UTC, before its 09:00 UTC native origin, so it is unusable; the
-    # run 14 days back is outside the read, although it would cover the first day's half-hours.
+    # The day's run stops at 06:00 UTC, before its 09:00 UTC native origin, so it is unusable. The
+    # run 14 days back has rows after its native origin but lies outside the read, so no run is
+    # usable.
     short_day_run = [
         record
         for cell in _CELLS

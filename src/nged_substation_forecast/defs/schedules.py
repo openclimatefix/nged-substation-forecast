@@ -191,7 +191,7 @@ def _rerun_description(asset_name: str) -> str:
 def rerun_live_primary_substation_forecasts_on_the_day_run(
     context: SensorEvaluationContext,
 ) -> RunRequest | SkipReason:
-    """Rerun today's demand forecast once the day's ECMWF ENS run lands after it was written."""
+    """Rerun today's demand forecast once the day's ENS run lands after the forecast was written."""
     return _rerun_on_the_day_run(
         context=context, asset_name=primary_substation_forecast_assets.ASSET_NAME
     )
@@ -228,5 +228,5 @@ def live_solar_forecasts_schedule(context: ScheduleEvaluationContext) -> RunRequ
 def rerun_live_solar_forecasts_on_the_day_run(
     context: SensorEvaluationContext,
 ) -> RunRequest | SkipReason:
-    """Rerun today's solar forecast once the day's ECMWF ENS run lands after it was written."""
+    """Rerun today's solar forecast once the day's ENS run lands after the forecast was written."""
     return _rerun_on_the_day_run(context=context, asset_name=solar_forecast_assets.ASSET_NAME)

@@ -14,7 +14,7 @@
 # live_primary_substation_forecasts asset serves, and <solar-bundle-dir> is the exported Solar farm
 # neural net v1 bundle that the live_solar_forecasts asset serves: each is the directory holding the
 # bundle's manifest.json. The bundles reach the image as named build contexts,
-# `primary_substation_bundle` and `solar_bundle`, so neither has to sit inside the repository
+# `primary_substation_bundle` and `solar_bundle`, so neither bundle has to sit inside the repository
 # checkout or pass through .dockerignore. Everything else is derived.
 #
 # The image is built for linux/arm64 REGARDLESS of the host architecture. The Elastic Container
@@ -41,12 +41,12 @@
 # the command's exit code: 0 means every code location loaded.
 #
 # The bundle check then runs scripts/deploy/verify_bundle.py inside the image on each bundle, also
-# with --network=none. It compares the SHA-256 of every bundle file the image holds against the
-# bundle's manifest.json, checks the image's torch, holidays, and pvlib versions against the
-# manifest's library_versions (a bundle lists a library it does not use in
+# with --network=none. verify_bundle.py compares the SHA-256 of every bundle file the image holds
+# against the bundle's manifest.json, checks the image's torch, holidays, and pvlib versions against
+# the manifest's library_versions (a bundle lists a library it does not use in
 # libraries_not_applicable, as the solar bundle lists holidays), and loads the bundle the way its
-# asset does. The image cannot change after it is built, so this one check
-# at build time stands in for a check on every run. The script finally prints each bundle's
+# asset does. The image cannot change after it is built, so this one check at build time stands in
+# for a check on every run. The script finally prints each bundle's
 # research commit and the image size, so both are on record for the release.
 
 set -euo pipefail

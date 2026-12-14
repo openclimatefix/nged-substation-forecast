@@ -10,7 +10,7 @@ bundle is a plain directory, described by its own `README.md`:
 - `components/solar_farm_nn_v1/weather_to_power/` and `components/solar_farm_nn_v1/calibrator/`:
   each stage's `columns.json`, `standardisers.json`, and `weights/seed<N>.npz`;
 - `components/solar_farm_nn_v1/climatology/<time_series_id>.parquet`: each farm's climatology
-  quantiles, which the forecast falls back on where no ENS run covers a half-hour.
+  quantiles, which the forecast falls back on at a daylight half-hour that no ENS run covers.
 
 `load_bundle` reads every file of the bundle once and returns a frozen `SolarBundle`, so nothing
 downstream reads a file.
@@ -36,22 +36,22 @@ BUNDLE_FORMAT_VERSION: Final[str] = "2"
 """The `bundle_format_version` this package reads; the manifest stores it as a string."""
 
 SOLAR_FARM_NN_V1_KIND: Final[str] = "solar_farm_nn_v1"
-"""The manifest's component `kind` of the one model this package implements."""
+"""The manifest's component `kind` of the one neural network this package implements."""
 
 STAGE_NAMES: Final[tuple[str, str]] = ("weather_to_power", "calibrator")
-"""The model's two stages, in the order the forecast runs them."""
+"""The two stages of Solar farm neural net v1, in the order the forecast runs them."""
 
 SUMMARY_ORIGIN_OFFSET: Final[timedelta] = timedelta(hours=12)
-"""The shortest lead after the weather run's 00 UTC initialisation that the model trained on.
+"""The lead after the weather run's 00 UTC initialisation that every training row exceeds.
 
-The model's rows have leads strictly above 12 hours, so the first half-hour of a forecast from the
+The training rows have leads strictly above 12 hours, so the first half-hour of a forecast from the
 day's run, 12:30 UTC, has a lead of 12.5 hours."""
 
 SUN_POSITION_OFFSET: Final[timedelta] = timedelta(minutes=-15)
-"""The sun's position is taken at each half-hour's end label plus this offset: its midpoint."""
+"""The offset from each half-hour's end label to its midpoint, where the sun position is taken."""
 
 MAX_DAYLIGHT_APPARENT_ZENITH_DEG: Final[float] = 90.0
-"""A half-hour is daylight when the sun's apparent zenith at its midpoint is below this angle."""
+"""A half-hour is daylight if the apparent zenith at the half-hour's midpoint is below this."""
 
 _SPA_CONSTANTS: Final[dict[str, float]] = {
     "temperature_c": SPA_TEMPERATURE_C,
@@ -130,7 +130,7 @@ class PhysicsConfig:
 
 @dataclass(frozen=True)
 class Stage:
-    """One stage of the model: its input columns, standardisers, and each seed's weights."""
+    """One stage of the neural network: input columns, standardisers, and each seed's weights."""
 
     columns: tuple[str, ...]
     """The stage's input columns, in the neural network's order."""
@@ -158,7 +158,9 @@ class CalibratorConfig:
     """The constants of the calibrator's inputs and of its scale factors."""
 
     scale_range_log2: float
-    """Each non-median level's distance from the median is scaled by 2^(this × tanh z)."""
+    """Each non-median level's distance from the median is scaled by 2^(this × tanh z).
+
+    z is the calibrator's raw output for that level."""
     lead_divisor_hours: float
     day_of_year_divisor: float
 
@@ -168,7 +170,7 @@ class SolarBundle:
     """Everything the forecast reads from one exported bundle of Solar farm neural net v1."""
 
     model_release: int
-    """The release number that production gives the bundle's model, 0 if not a release."""
+    """The release number that production gives the bundle, 0 if not a release."""
     research_commit: str
     refit_month: str
     refit_time_utc: datetime
@@ -183,7 +185,7 @@ class SolarBundle:
     calibration: CalibratorConfig
     physics: PhysicsConfig
     trained_lead_hours: float
-    """The longest lead after the weather run's initialisation that the model trained on."""
+    """The longest lead after the weather run's initialisation in the training rows."""
     quantile_cap: float
     """Both stages' upper bound on the quantiles, as a fraction of `power_scale_mw`."""
     climatology: pl.DataFrame
@@ -298,7 +300,8 @@ def _stage(
     if mean.shape != (len(columns),) or std.shape != (len(columns),):
         msg = f"bundle {stage_name} standardisers do not hold one value per column"
         raise ValueError(msg)
-    # `weather_to_power`'s standard deviations have a floor; the calibrator's replace a zero by 1.
+    # `weather_to_power`'s standard deviations have a floor; a calibrator standard deviation of
+    # zero is replaced by 1.
     std = np.maximum(std, std_floor) if std_floor is not None else np.where(std == 0.0, 1.0, std)
     return Stage(
         columns=columns,
@@ -310,7 +313,10 @@ def _stage(
 
 
 def _climatology(*, directory: Path, farms: pl.DataFrame) -> pl.DataFrame:
-    """Read each farm's climatology table, and raise unless it holds every finite cell."""
+    """Read each farm's climatology table, and raise unless it has one finite row per cell.
+
+    A cell is one (month, half-hour of day) pair; a finite row has every quantile finite.
+    """
     tables = []
     for time_series_id in farms["time_series_id"].to_list():
         table = pl.read_parquet(directory / f"{time_series_id}.parquet").select(
@@ -406,7 +412,7 @@ def _read_bundle(path: Path) -> SolarBundle:
         std_floor=float(weather_config["input_std_floor"]),
         allowed_columns=FEATURE_COLUMNS,
     )
-    # The mixture is centred on `pl_mean`, so `covered` must require it to be finite.
+    # The mixture is centred on `pl_mean`, so `covered` must require `pl_mean` to be finite.
     if "pl_mean" not in weather_to_power.columns:
         msg = "bundle weather_to_power does not read pl_mean, on which its mixture is centred"
         raise ValueError(msg)

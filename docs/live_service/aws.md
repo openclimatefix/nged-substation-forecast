@@ -223,9 +223,9 @@ The script then runs two checks inside the image, both with `--network=none`:
   Dagster definitions load, so it catches a missing package or a broken import before the image is
   pushed.
 - `scripts/deploy/verify_bundle.py`, run once on each bundle, fails if the bundle's component kind
-  is not the one its image path must hold, so two bundle directories given in the wrong order fail
-  the build. It then compares the SHA-256 hash of every bundle file in the image with the bundle's
-  manifest, reports a missing or unlisted file, and loads the bundle the way
+  is not the component kind its image path must hold, so two bundle directories given in the wrong
+  order fail the build. The script then compares the SHA-256 hash of every bundle file in the image
+  with the bundle's manifest, reports a missing or unlisted file, and loads the bundle the way
   `live_primary_substation_forecasts` or `live_solar_forecasts` does. The script also checks that
   the image's `torch` version matches the version the manifest records, without the local label such
   as `+cpu`, and fails if the manifest records no `torch` version. The script also checks that the
@@ -1280,8 +1280,9 @@ daemons with green heartbeats.
    partition. The run's metadata should show `n_rows` 10736, which is 16 Primaries times 671
    half-hours, an `nwp_init_time` at 00:00 UTC on the partition's day, and an empty
    `missing_history_runs`. The rows land in `s3://nged-forecast-delivery/data/power_forecasts`.
-   Then materialise the latest `live_solar_forecasts` partition. Its metadata should show 671 rows
-   per farm, an `nwp_init_time` at 00:00 UTC on the partition's day, and `n_climatology_rows` 0.
+   Then materialise the latest `live_solar_forecasts` partition. The run's metadata should show
+   `n_rows` equal to 671 times `n_time_series`, an `nwp_init_time` at 00:00 UTC on the partition's
+   day, and `n_climatology_rows` 0.
 6. **Check the asset checks**: in the UI's Checks view, `power_data_is_fresh`,
    `cleaned_power_keeps_up_with_raw`, `power_sign_repair_matches_expected_readings` ([series 28's
    sign
@@ -1326,8 +1327,8 @@ checks to run on a new bundle first.
 1. Check out the commit to deploy ([Step 3](#step-3-check-out-the-commit-to-deploy)), then build and
    verify the new image with `scripts/deploy/build_and_verify_image.sh <demand-bundle-dir>
    <solar-bundle-dir>` ([Step 4](#step-4-build-and-verify-the-image)). A new commit or a new bundle
-   gives a new tag. Pass the bundle directories the deployed image was built from for each bundle
-   that is not changing.
+   gives a new tag. For each bundle that is not changing, pass the bundle directory the deployed
+   image was built from.
 2. `scripts/deploy/push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>` ([Step
    6](#step-6-push-the-image-to-ecr)), with the same bundle directories — one command that pushes the
    new tag and registers a new task-definition revision pointing at it. The run

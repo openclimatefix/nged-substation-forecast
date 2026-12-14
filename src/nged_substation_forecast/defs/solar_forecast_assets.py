@@ -49,13 +49,13 @@ EXPERIMENT_NAME: Final[str] = "solar_farm_forecaster"
 OLDEST_WEATHER_RUN_DAYS: Final[int] = 13
 """How many days before the day's run the `nwp` read reaches.
 
-The model trained on leads up to 347.5 hours, so a run 13 days old still covers the first day of
-the forecast, and a run 14 days old covers no half-hour of it."""
+Solar farm neural net v1 was trained on leads up to 347.5 hours, so a run 13 days old still covers
+the first day of the forecast, and a run 14 days old covers no half-hour of it."""
 
 USABLE_AFTER: Final[timedelta] = timedelta(hours=9)
 """A run is usable when it has a row in the farms' cells later than this after its initialisation.
 
-09:00 UTC is the time at which research treats the 00Z run as available."""
+The research code treats the 00Z run as available from 09:00 UTC."""
 
 
 def _read_native_nwp(
@@ -254,7 +254,8 @@ def live_solar_forecasts(context: AssetExecutionContext) -> MaterializeResult:
     **What it reads and writes.** The partition is a day of ``ecmwf_ens_partitions``. The asset
     reads that day's 00Z ENS run and the 13 daily runs before it from the ``nwp`` Delta table that
     ``ecmwf_ens`` writes, in the farms' H3 cells. It loads the bundle of Solar farm neural net v1,
-    which names the farms, and reads no power data, because the model has no power input. It writes
+    which names the farms, and reads no power data, because the neural network has no power
+    input. It writes
     to ``power_forecasts``, under ``experiment_name`` ``solar_farm_forecaster`` and ``fold_id``
     ``"live"``, with ``power_fcst_init_time`` at 12:00 UTC on the partition's day: 671 half-hours
     per farm. Each row's ``nwp_init_time`` names the ENS run the weather came from, and is null for
@@ -263,13 +264,13 @@ def live_solar_forecasts(context: AssetExecutionContext) -> MaterializeResult:
 
     **How it forecasts.** The weather comes from the freshest usable run initialised at or before
     the day's run, where a run is usable when it has at least one row in the farms' H3 cells after
-    its own 09:00 UTC native origin. Every daylight half-hour that run covers within the model's
-    trained lead of 347.5 hours passes through both stages of the model: ``weather_to_power``, then
-    the calibrator. A daylight half-hour no run covers takes the farm's climatology quantiles from
-    the bundle, for that month and half-hour of day. A night half-hour, with the sun at or below the
-    horizon at its midpoint, is zero.
+    its own 09:00 UTC native origin. Every daylight half-hour that run covers within the trained
+    lead of 347.5 hours passes through both stages of the neural network: ``weather_to_power``,
+    then the calibrator. A daylight half-hour no run covers takes the farm's climatology quantiles
+    from the bundle, for that month and half-hour of day. A night half-hour, with the sun at or
+    below the horizon at the half-hour's midpoint, is zero.
 
-    **When it runs.** ``live_solar_forecasts_schedule`` fires it at 12:00 UTC, after
+    **When it runs.** ``live_solar_forecasts_schedule`` fires the asset at 12:00 UTC, after
     ``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The asset never waits
     for the day's run. The sensor ``rerun_live_solar_forecasts_on_the_day_run`` reruns today's
     partition once ``ecmwf_ens`` has materialised today's partition and the latest forecast was
@@ -277,16 +278,16 @@ def live_solar_forecasts(context: AssetExecutionContext) -> MaterializeResult:
     the Sentry cron monitor ``live-solar-forecasts``, which alarms if no check-in arrives by 17:00
     UTC.
 
-    **What a degraded run looks like.** Each of these reaches Sentry tagged
+    **What a degraded run looks like.** Each of the four degradations below reaches Sentry tagged
     ``degraded_asset=live_solar_forecasts``:
 
     - The day's run is absent, or has no rows after its native origin in the farms' H3 cells: the
       asset forecasts at once from the freshest usable older run and reports ``day_run_missing``,
       naming that run and its age in missed runs. A run k days old does not reach the last k days
-      of the forecast within the trained lead, so their daylight half-hours take the climatology
-      quantiles. With no usable run in the 14 runs read, every daylight half-hour takes the
-      climatology quantiles, the rows' ``nwp_init_time`` is null, and ``day_run_missing`` says so.
-      Either way the forecast is written, and today's partition checks in.
+      of the forecast within the trained lead, so the daylight half-hours of those days take the
+      climatology quantiles. With no usable run in the 14 runs read, every daylight half-hour takes
+      the climatology quantiles, the rows' ``nwp_init_time`` is null, and ``day_run_missing`` says
+      so. Either way the forecast is written, and today's partition checks in.
     - The run used is incomplete (fewer members, a missing lead, a short run, a missing cell, or a
       null, NaN, or infinite weather value), judged cell by cell: the forecast takes the mean and
       spread of the members with a finite value, interpolates a lead missing from every member

@@ -95,8 +95,8 @@ PRIMARY_SUBSTATION_FORECAST_MONITOR_CONFIG: "Final[MonitorConfig]" = {  # noqa: 
     # `live_solar_forecasts_schedule` in defs/schedules.py, because it is the cadence on which
     # Sentry expects a check-in. It is copied rather than imported because defs/schedules.py
     # imports this module for the failure hook, so importing back would be circular.
-    # `test_monitor_config_schedule_matches_both_schedules` in tests/test_sentry.py fails if they
-    # drift apart.
+    # `test_monitor_config_schedule_matches_both_schedules` in tests/test_sentry.py fails if the
+    # three crontabs drift apart.
     "schedule": {"type": "crontab", "value": "0 12 * * *"},
     "timezone": "UTC",
     "checkin_margin": 300,

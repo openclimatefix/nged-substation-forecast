@@ -2,12 +2,13 @@
 
 The inputs come from one ECMWF ensemble (ENS) run. Each member is interpolated to half-hours on its
 own, and the 10 m wind speed, the Faiman cell temperature, and the physics-lite power are derived
-per member in float64 before the member mean and spread are taken: research found that averaging
-the members first moves the wind speed by up to 4.2 m/s. The relative humidity is then derived from
-the ensemble-mean temperature and dew point, as research derived it.
+per member in float64 before the member mean and spread are taken: the research repository found
+that averaging the members first moves the wind speed by up to 4.2 m/s. The relative humidity is
+then derived from the ensemble-mean temperature and dew point, as the research code derives it.
 
 The `nwp` table already holds temperature in degrees C, wind in m/s, pressure in Pa, radiation in
-W m-2, and precipitation in kg m-2 s-1, the units the model trained in, so no column is converted.
+W m-2, and precipitation in kg m-2 s-1, the units the neural network was trained in, so no column
+is converted.
 """
 
 import math
@@ -73,7 +74,7 @@ class InputMatrix:
 
     @property
     def runs_the_model(self) -> np.ndarray:
-        """Boolean (rows,): the daylight half-hours a weather run covers, where the model runs."""
+        """Boolean (rows,): the daylight half-hours a weather run covers, where the stages run."""
         return (self.rows["daylight"] & self.rows["covered"]).to_numpy()
 
 
@@ -201,9 +202,9 @@ def build_inputs(
     """Return the inputs of the forecast from one origin, using one run's weather.
 
     The rows are every farm times every half-hour of the forecast, whatever the weather: a stale
-    run, a truncated run, or no run at all still gives all the rows, and a row no run covers is
-    uncovered. A row is covered where its lead is at most `bundle.trained_lead_hours` and every
-    column either stage reads from the weather is finite.
+    run, a truncated run, or no run at all still gives all the rows, and a row that no run covers
+    has `covered` false. A row is covered where its lead is at most `bundle.trained_lead_hours` and
+    every column either stage reads from the weather is finite.
 
     Args:
         native: Rows of the `nwp` table with `h3_index`, `init_time`, `ensemble_member`,

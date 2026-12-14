@@ -1,14 +1,14 @@
 # solar_forecaster
 
 **This package computes the forecast of Solar farm neural net v1 for the metered solar farms, from
-an exported bundle and production's own `nwp` table.** The model reads no power data.
+an exported bundle and production's own `nwp` table.** The neural network reads no power data.
 
-The model is trained in the research repository,
+Solar farm neural net v1 is trained in the research repository,
 [nged-ml-research](https://github.com/openclimatefix/nged-ml-research), which exports one bundle per
 monthly refit: the weights of each seed of each stage, the standardisers, the column order, every
 constant of the recipe, each farm's climatology quantiles, and golden fixtures. The package imports
-nothing from the research repository. It takes the ENS member summary, the sun position, and the
-mixture quantile read-out from `forecaster_common`.
+nothing from the research repository. The package takes the summary of the ECMWF ensemble (ENS)
+members, the sun position, and the mixture quantile read-out from `forecaster_common`.
 
 **The modules run in the order of the forecast:**
 

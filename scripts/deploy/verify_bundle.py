@@ -12,7 +12,7 @@ manifest's `libraries_not_applicable` list names `holidays` or `pvlib` as unused
 manifest that records `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the
 England bank-holiday calendar instead of the `holidays` version.
 The second argument names the component kind the bundle must hold, `primary_substation_nn_v1` or
-`solar_farm_nn_v1`, and the script exits 1 if the manifest names another. That kind chooses the
+`solar_farm_nn_v1`, and the script exits 1 if the manifest names another kind. That kind chooses the
 loader: `solar_forecaster.bundle.load_bundle` for a Solar farm neural net v1 bundle, and
 `substation_demand_forecaster.bundle.load_bundle` followed by `require_servable_bundle` for a
 Primary substation neural net v1 bundle. Exits non-zero, with a traceback, if the loader rejects

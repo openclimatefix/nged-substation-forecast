@@ -104,7 +104,7 @@ def history_init_times(nwp_init_time: datetime) -> list[datetime]:
 def _read_native_nwp(
     *, settings: Settings, bundle: Bundle, nwp_init_time: datetime
 ) -> pl.DataFrame:
-    """Return the native ENS rows of the day's run and the 14 before it, in the Primaries' cells.
+    """Return the native ENS rows in the Primaries' cells: the day's run and the 14 runs before it.
 
     Args:
         settings: The settings naming the `nwp` table.

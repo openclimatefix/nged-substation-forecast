@@ -62,7 +62,7 @@ def weather_to_power_forward(*, w: dict[str, torch.Tensor], x: torch.Tensor) -> 
 
 
 def calibrator_forward(*, w: dict[str, torch.Tensor], x: torch.Tensor) -> torch.Tensor:
-    """Return the calibrator's z, one per non-median level.
+    """Return the calibrator's raw output z, which sets each non-median level's scale factor.
 
     Two `Linear(32)` layers with a SiLU after each, then `Linear(12)`.
 
@@ -79,7 +79,7 @@ def calibrator_forward(*, w: dict[str, torch.Tensor], x: torch.Tensor) -> torch.
 
 
 def _seed_mean(*, per_seed: list[np.ndarray], run: np.ndarray, n_rows: int) -> StageQuantiles:
-    """Spread the seeds' quantiles on the rows run over every row, and average the seeds."""
+    """Place each seed's quantiles over every row, NaN where the stage did not run; average them."""
     stacked = np.full((len(per_seed), n_rows, len(DELIVERY_QUANTILES)), np.nan)
     stacked[:, run] = np.stack(per_seed)
     return StageQuantiles(per_seed=stacked, mean=np.sort(stacked.mean(axis=0), axis=1))
@@ -93,8 +93,8 @@ def weather_to_power_quantiles(*, bundle: SolarBundle, matrix: InputMatrix) -> S
     """Return `weather_to_power`'s quantiles on the daylight rows a weather run covers.
 
     Each seed's mixture is read at the 13 delivery levels and added to the row's raw `pl_mean`,
-    passed through float32 as research did, because the mixture is centred on the mean physics-lite
-    power. Each seed's quantiles are then clamped to 0 to `quantile_cap` and sorted.
+    passed through float32 as the research code does, because the mixture is centred on the mean
+    physics-lite power. Each seed's quantiles are then clamped to 0 to `quantile_cap` and sorted.
 
     Args:
         bundle: The bundle's `weather_to_power` stage and read-out constants.
@@ -197,18 +197,19 @@ def calibrate(
 def assemble(*, bundle: SolarBundle, matrix: InputMatrix, quantiles: np.ndarray) -> pl.DataFrame:
     """Return every half-hour's quantiles in megawatts.
 
-    - A daylight half-hour a weather run covers takes the model's quantiles times the farm's
+    - A daylight half-hour a weather run covers takes the calibrated quantiles times the farm's
       `power_scale_mw`.
     - A daylight half-hour no run covers takes the farm's climatology row for the month and
       half-hour of day of its UTC end label, clipped to between 0 and `quantile_cap` times the
       farm's `power_scale_mw`, and sorted.
-    - A night half-hour, with the sun at or below the horizon at its midpoint, is zero at every
-      level, whatever the weather.
+    - A night half-hour, with the sun at or below the horizon at the half-hour's midpoint, is zero
+      at every level, whatever the weather.
 
     Args:
         bundle: The bundle's farms and climatology.
         matrix: The forecast's inputs.
-        quantiles: Float64 (rows, levels) the calibrated quantiles, NaN where the model did not run.
+        quantiles: Float64 (rows, levels) the calibrated quantiles, NaN where the stages did not
+            run.
 
     Returns:
         `time_series_id` and `valid_time` as in `matrix.rows`, one Float64 column per

@@ -30,10 +30,10 @@ def solar_position(
 ) -> np.ndarray:
     """Return the apparent zenith and azimuth in degrees at UTC timestamps, shape (2, n).
 
-    The defaults put the site at sea level, as the demand forecaster's research did.
-    `pvlib.location.Location(latitude, longitude).get_solarposition`, which the solar forecaster's
-    research called, looks the site's altitude up and sets the pressure from it, so the solar
-    forecaster passes both.
+    The defaults put the site at sea level, as the research code behind the demand forecaster did.
+    `pvlib.location.Location(latitude, longitude).get_solarposition`, which the research code behind
+    the solar forecaster called, looks the site's altitude up and sets the pressure from it, so the
+    solar forecaster passes both.
 
     Args:
         microseconds: UTC timestamps in microseconds since the Unix epoch.

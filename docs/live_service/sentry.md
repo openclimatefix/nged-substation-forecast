@@ -231,9 +231,10 @@ the existing monitor to match:
 
 - **Schedule**: crontab `0 12 * * *`, timezone UTC, the cadence of
   `live_primary_substation_forecasts_schedule` and `live_solar_forecasts_schedule`. The test
-  `test_monitor_config_schedule_matches_both_schedules` fails if any of the three drift apart.
-- **Check-in margin**: 300 minutes. The asset retries a passing storage fault every 30 minutes until
-  about 16:00 UTC. A forecast run then takes a few minutes, so a day whose reads or write kept
+  `test_monitor_config_schedule_matches_both_schedules` fails if the monitor's crontab and the two
+  schedules' crontabs drift apart.
+- **Check-in margin**: 300 minutes. Each asset retries a passing storage fault every 30 minutes
+  until about 16:00 UTC. A forecast run then takes a few minutes, so a day whose reads or write kept
   failing can still check in as late as about 16:10 UTC. The margin puts the alarm at 17:00 UTC,
   after the last retry.
 - **Maximum runtime**: not set. Only success check-ins are sent, never `in_progress`, so Sentry has
