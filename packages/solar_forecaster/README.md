@@ -10,6 +10,10 @@ constant of the recipe, each farm's climatology quantiles, and golden fixtures. 
 nothing from the research repository. The package takes the summary of the ECMWF ensemble (ENS)
 members, the sun position, and the mixture quantile read-out from `forecaster_common`.
 
+The [released solar bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-solar-bundles)
+table in the operations guide maps each release to the research experiments and the research commit
+that trained the release.
+
 **The modules run in the order of the forecast:**
 
 - `bundle`: reads a bundle into a frozen `SolarBundle`, and raises `ValueError` on a format version,
