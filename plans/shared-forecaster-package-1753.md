@@ -131,7 +131,7 @@ dropping `h3_index` and renaming `init_time` before the call.
 `src/forecaster_common/__init__.py`, `tests/`):
 
 - `pyproject.toml`: build backend `uv_build`, as `weather_utils` and the demand package use;
-  dependencies `ml_core`, `numpy`, `polars`, `pvlib==0.16.1`, `torch==2.14.1`, with the comment on
+  dependencies `ml_core`, `numpy`, `polars`, `pvlib==0.16.1`, `torch==2.15.0`, with the comment on
   why pvlib and torch are pinned moved from the demand package.
 - `ens_summary.py`: `upsample_members(nwp, sites, *, source_columns) -> pl.LazyFrame` and
   `summarise_members(half_hourly, *, variables, origin_offset, horizon) -> pl.LazyFrame`, and the
@@ -145,7 +145,7 @@ dropping `h3_index` and renaming `init_time` before the call.
 **`packages/substation_demand_forecaster/`:**
 
 - `pyproject.toml`: add `forecaster_common`; drop `pvlib` (no longer imported) and `ml_core` if
-  nothing else imports it (checked during implementation). Keep `torch==2.14.1` and `holidays`.
+  nothing else imports it (checked during implementation). Keep `torch==2.15.0` and `holidays`.
 - `ens_summary.py`: keep the constants (`WEATHER_VARIABLES`, `SOURCE_COLUMNS`, `WIND_COMPONENTS`,
   `SUMMARY_COLUMNS`) and `summarise_runs`, which becomes the three calls above.
 - `features/_sun_and_calendar.py`: delete `_solar_position`; import `solar_position`. The comment

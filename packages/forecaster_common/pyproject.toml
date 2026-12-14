@@ -15,7 +15,7 @@ dependencies = [
     "numpy>=1.24",
     "polars>=1.0.0",
     "pvlib==0.16.1",
-    "torch==2.14.1",
+    "torch==2.15.0",
 ]
 
 [build-system]
