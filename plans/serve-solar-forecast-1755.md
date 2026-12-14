@@ -110,16 +110,16 @@ scores by band of sun elevation, and may change the calibrator's loss or inputs.
 - **`farms.json`:** for each farm:
     - `time_series_id`, an anonymous label, and the unit;
     - latitude and longitude as stored (float32 values cast to float64);
-    - `altitude_m` and `spa_pressure_pa`: research builds the sun position with pvlib's
+    - `altitude_m` and `pressure_pa`: research builds the sun position with pvlib's
       `Location(latitude, longitude).get_solarposition`, which looks up each farm's altitude and
       sets the pressure from it, and experiment 785's export records both per farm;
     - `h3_cell`, the nearest store cell;
-    - `power_scale_mw`, the neural network's unit: the 99.9th percentile of the farm's cleaned
-      power over the 730 days before the refit (research's `new_mw`). Both stages work in fractions
-      of this scale, the cap multiplies it, and the final quantiles are fractions times this scale.
+    - `power_scale_mw`, the neural network's unit: the 99.9th percentile of the farm's cleaned power
+      over the 730 days before the refit (research's `new_mw`). Both stages work in fractions of
+      this scale, the cap multiplies it, and the final quantiles are fractions times this scale.
       Production's separate `effective_capacity_mw` (the 99th percentile of |power| over the whole
-      history) is a different number, so the bundle does not carry it; unifying the two is a v1.1
-      issue;
+      history) is a different number, so the bundle does not carry it; unifying the two is issue
+      1763;
 - **`components/solar_farm_nn_v1/weather_to_power/`:**
     - `columns.json`, the 11 columns in order: `ghi_mean`, `temp_mean`, `wind_mean`,
       `relative_humidity`, `precipitation`, `pressure_surface`, `pl_mean`, `cell_mean`,
@@ -127,14 +127,14 @@ scores by band of sun elevation, and may change the calibrator's loss or inputs.
     - `standardisers.json`, fitted on the analysis weather that `weather_to_power` trained on;
     - `weights/seed<N>.npz`.
 - **`components/solar_farm_nn_v1/calibrator/`:**
-    - `columns.json`, the 21 columns in order: `q50_frac`, the 12 offsets `off_p01` to `off_p99`
+    - `columns.json`, the 21 columns in order: `q50_frac`, the 12 offsets `off_q01` to `off_q99`
       (the 13 levels without the median), `ghi_sd`, `temp_sd`, `wind_sd`, `pl_sd`, `lead_scaled`,
       `elevation_deg`, `doy_sin`, and `doy_cos`. Experiment 807 may drop or add columns; production
       reads the list from the file;
     - `standardisers.json`;
     - `weights/seed<N>.npz`.
-- **`climatology/<time_series_id>.parquet`:** one file per farm, with month, half-hour of day, `n`,
-  and the columns `p1` to `p99` in MW, as in experiment 785.
+- **`components/solar_farm_nn_v1/climatology/<time_series_id>.parquet`:** one file per farm, with
+  month, half-hour of day, `n`, and the columns `p1` to `p99` in MW, as in experiment 785.
 - **`fixtures/origin=<date>/`:**
     - `ens_native`, `ens_halfhourly`, `weather_to_power_inputs`, `weather_to_power_outputs_native`
       (each seed's raw outputs and 13 quantiles before and after the clamp, and the seed mean),
@@ -193,7 +193,7 @@ scores by band of sun elevation, and may change the calibrator's loss or inputs.
     4. The code derives relative humidity in percent by the Magnus formula, from the ensemble-mean
        temperature and dew point, clipped to 0 to 100.
     5. `forecaster_common.sun_position.solar_position`, evaluated at each half-hour's end label
-       minus 15 minutes with each farm's `altitude_m` and `spa_pressure_pa` from `farms.json`, gives
+       minus 15 minutes with each farm's `altitude_m` and `pressure_pa` from `farms.json`, gives
        the apparent zenith and the azimuth. `elevation_deg` is 90 minus the
        apparent zenith, `azimuth_sin` and `azimuth_cos` take the azimuth in radians, and the
        daylight flag is an apparent zenith below 90 degrees.
@@ -232,13 +232,13 @@ scores by band of sun elevation, and may change the calibrator's loss or inputs.
     3. The quantiles are clamped to 0 to `quantile_cap` and sorted.
 
     The seeds' quantiles are then averaged level by level and sorted again. The function returns
-    fractions of each farm's capacity scale, shape (rows, 13).
+    fractions of each farm's `power_scale_mw`, shape (rows, 13).
 6. **`solar_forecaster.forecast.calibrate` runs the calibrator on every covered daylight row.**
    Experiment 807 trains and scores the calibrator on every half-hour with the sun above the
    horizon, so the second stage runs wherever the first does.
     1. `calibrator_inputs` builds the 21 columns in
        `components/solar_farm_nn_v1/calibrator/columns.json` order. `q50_frac` is
-       `weather_to_power`'s mean median, and each `off_pXX` is `weather_to_power`'s mean quantile
+       `weather_to_power`'s mean median, and each `off_qXX` is `weather_to_power`'s mean quantile
        minus that median. The four spread columns, `lead_scaled` (`lead_hours` / 348),
        `elevation_deg`, `doy_sin`, and `doy_cos` follow. The columns are standardised in float64
        with the calibrator's standardisers, then cast to float32.
@@ -343,7 +343,7 @@ scores by band of sun elevation, and may change the calibrator's loss or inputs.
     - `SolarBundle`, a frozen dataclass, holding:
         - `model_release`, `research_commit`, `refit_month`, and `refit_time_utc`;
         - `farms`, a Polars frame with `farm_index`, `time_series_id`, `h3_index`, `latitude`,
-          `longitude`, `power_scale_mw`, and `unit`;
+          `longitude`, `altitude_m`, `pressure_pa`, `power_scale_mw`, and `unit`;
         - `weather_to_power` and `calibrator`, one `Stage` each: a small frozen dataclass holding
           the column names, the standardiser mean and standard deviation as float64 arrays, the
           seeds, and the weights as tensors loaded from `.npz` files;
@@ -404,8 +404,18 @@ asset tests must pass unchanged.
 - `ASSET_NAME = "live_solar_forecasts"` and `EXPERIMENT_NAME = "solar_farm_forecaster"`.
 - `FORECAST_INIT_HOUR_UTC = 12`, `FORECAST_HORIZON = 14 days`, and `OLDEST_WEATHER_RUN_DAYS = 13`.
 - `contract_rows(...)`.
-- The degradation reports `_report_day_run_missing`, `_report_incomplete_day_run`, and
-  `_report_stale_bundle`, each called through `_guarded`.
+- The degradation reports `_report_day_run_missing`, `_report_incomplete_day_run`,
+  `_report_stale_bundle`, and `_report_climatology_rows`, each called through `_guarded`.
+  `_report_incomplete_day_run` judges the run actually used (`weather_init_time`), not only the
+  day's run. `_report_climatology_rows` fires whenever the climatology rows exceed the daylight rows
+  that the run's age alone explains, so rows left uncovered by a null upsampled input inside a run
+  that `describe_run_faults` passes still reach Sentry.
+- `_choose_weather_run(native, ...)`, which picks the freshest run with rows after its 09:00 UTC
+  native origin in the farms' cells. Demand's equivalent lives in its own package
+  (`summarise_runs`), which the solar package cannot import, so the solar module holds its own
+  short version.
+- The production job `live_solar_forecasts_job` is defined with `hooks={sentry_capture_failure}`,
+  as demand's is, so the four raising faults reach Sentry as `run_failed`.
 - The asset `live_solar_forecasts`, with `deps=["ecmwf_ens"]`, `ecmwf_ens_partitions`, and
   `PRODUCTION_LAYER_TAGS`. Its docstring follows the demand asset's operator-doc form.
 
@@ -559,13 +569,13 @@ package does not exist:
 - `test_quantiles_clamped_to_cap_and_sorted`: weights that push the mixture above `quantile_cap`
   give quantiles equal to `quantile_cap` times the scale, in non-decreasing order.
 - `test_seed_mean_sorted`: two seeds whose quantiles cross give a sorted mean.
-- `test_load_bundle_rejects_wrong_kind_and_levels`: a manifest with kind `"step5"`, or a component
-  with 11 levels, raises `ValueError`.
+- `test_load_bundle_rejects_wrong_kind_and_levels`: a manifest with kind
+  `"primary_substation_nn_v1"`, or a component with 11 levels, raises `ValueError`.
 - `test_load_bundle_rejects_calibrator_shape_mismatch`: calibrator weights whose head has 10 or 13
   outputs, or whose first layer does not match the column count, raise `ValueError`.
-- `test_calibrator_keeps_a2_median`: random calibrator weights leave one seed's median column equal
-  to `weather_to_power`'s mean median bit for bit, the 5-seed mean's median equal to within 1e-12,
-  and the quantiles non-decreasing.
+- `test_calibrator_keeps_weather_to_power_median`: random calibrator weights leave one seed's median
+  column equal to `weather_to_power`'s mean median bit for bit, the 5-seed mean's median equal to
+  within 1e-12, and the quantiles non-decreasing.
 - `test_calibrator_zero_head_is_identity`: a zero last layer (scale factor 1) returns
   `weather_to_power`'s mean quantiles unchanged, below the cap.
 - `test_calibrator_scale_factor_formula`: a known z on one level gives q50 + 2^(3 tanh z) (q − q50)
@@ -582,7 +592,7 @@ package does not exist:
   behaviour as the calibrator's input definition.
 - `test_solar_position_matches_pvlib_location`: with a farm's altitude and pressure,
   `solar_position` matches `pvlib.location.Location(lat, lon, altitude=...).get_solarposition` to
-  1e-9 degrees, and without them it returns today's values.
+  1e-7 degrees, and without them it returns today's values.
 
 **Asset tests in `tests/` (new `tests/test_solar_forecast_assets.py`):**
 
@@ -674,6 +684,27 @@ The green-before-push set from `implement-issue`, plus:
 - `uv run mkdocs build --strict`.
 
 ### Review findings rejected
+
+- **Final correctness review before implementation (2026-12-14).** Every finding was accepted:
+    - a `_report_climatology_rows` report, so climatology rows inside an apparently healthy run are
+      reported;
+    - research's column and file names (`off_q01` …, `pressure_pa`, climatology under the
+      component), and `load_bundle` raises `ValueError` for any `columns.json` name that
+      `build_inputs` or `calibrator_inputs` cannot build, so an unknown input fails the image build
+      rather than a forecast;
+    - `altitude_m` and `pressure_pa` in `SolarBundle.farms`;
+    - `_choose_weather_run`, and fault reports on the run used;
+    - the files the plan had missed: `tests/test_asset_layer_tags.py` (the set of production
+      assets), the failure-hook guard in `tests/test_sentry.py`, the job's
+      `hooks={sentry_capture_failure}`, `definitions.py`'s module list, the `solar_bundle_path`
+      default in the `Settings` validator, the `sentry_monitor_forecasts` description, and
+      CLAUDE.md's count of production assets;
+    - `test_asset_writes_climatology_when_no_run_is_usable` writes only a run older than the read
+      reaches, as demand's test does, because an absent `nwp` table raises a `DeltaError`;
+    - a 1e-7-degree tolerance on the pvlib comparison, and `pressure_pa` divided by 100 for
+      `pvlib.spa.solar_position`, which takes millibars;
+    - the median index taken from `DELIVERY_QUANTILES.index(0.5)` (6), not research's hard-coded 5;
+    - the leftover `a2` test name and the realistic wrong kind in the kind test.
 
 - **Correctness review of the revision for C-med (2026-12-14).** Every finding was accepted: the
   per-farm altitude and pressure for the sun position, the `summarise_members` horizon of 335.5
