@@ -11,10 +11,10 @@
 # <https://openclimatefix.github.io/nged-substation-forecast/live_service/aws/>.
 #
 # Usage:
-#   scripts/deploy/push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>
+#   scripts/deploy/push_and_deploy_image.sh <bundles-dir>
 #
-# Two arguments, the same demand and solar bundle directories given to build_and_verify_image.sh,
-# and everything else derived, so nothing can be mistyped or drift:
+# One argument, the same bundles directory given to build_and_verify_image.sh, and everything else
+# derived, so nothing can be mistyped or drift:
 #   - The image tag is "<git commit>-d<demand model_release>-s<solar model_release>", from
 #     _image_tag.sh, which build_and_verify_image.sh sources too. So this script can only ever push
 #     the image that script built and verified, from the commit that is checked out now and the
@@ -57,20 +57,20 @@ REPO="nged-forecast"
 TASK_FAMILY="nged-forecast"
 CONTAINER_NAME="nged-forecast"
 
-if [[ $# -ne 2 || ! -d "$1" || ! -d "$2" ]]; then
-  echo "usage: $0 <demand-bundle-dir> <solar-bundle-dir>" >&2
-  echo "       the two bundle directories given to build_and_verify_image.sh." >&2
+if [[ $# -ne 1 || ! -d "$1" ]]; then
+  echo "usage: $0 <bundles-dir>" >&2
+  echo "       the bundles directory given to build_and_verify_image.sh." >&2
   exit 2
 fi
 
 # shellcheck source=scripts/deploy/_image_tag.sh
 source "$(dirname "$0")/_image_tag.sh"
-IMAGE_TAG="$(image_tag "$1" "$2")"
+IMAGE_TAG="$(image_tag "$1")"
 LOCAL_IMAGE="${REPO}:${IMAGE_TAG}"
 
 if ! docker image inspect "$LOCAL_IMAGE" >/dev/null 2>&1; then
   echo "error: local image ${LOCAL_IMAGE} not found — run" >&2
-  echo "       scripts/deploy/build_and_verify_image.sh $1 $2 first (aws.md Step 4), so only a" >&2
+  echo "       scripts/deploy/build_and_verify_image.sh $1 first (aws.md Step 4), so only a" >&2
   echo "       built-and-verified image can be pushed. The tag includes the git commit and both" >&2
   echo "       bundles' releases, so rebuild if any of them has changed." >&2
   exit 2

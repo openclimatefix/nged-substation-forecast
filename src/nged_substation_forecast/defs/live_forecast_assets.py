@@ -12,6 +12,7 @@ it writes a forecast every day whatever its weather input does.
 """
 
 from collections.abc import Callable
+from pathlib import Path
 
 from contracts.settings import Settings
 from dagster import AssetExecutionContext, AssetsDefinition, MaterializeResult, asset
@@ -34,11 +35,7 @@ from nged_substation_forecast.defs._live_forecast import (
 )
 from nged_substation_forecast.defs._tags import PRODUCTION_LAYER_TAGS
 from nged_substation_forecast.defs.assets import ecmwf_ens_partitions
-from nged_substation_forecast.defs.forecasters import (
-    LIVE_FORECASTERS,
-    LiveForecaster,
-    bundle_directory,
-)
+from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS, LiveForecaster
 
 
 def _report_check(
@@ -117,7 +114,7 @@ def forecast_partition(
     settings = Settings()
     asset_name = entry.asset_name
     nwp_init_time = partition_nwp_init_time(context.partition_key)
-    bundle = entry.load_served(bundle_directory(entry=entry, settings=settings))
+    bundle = entry.load_served(Path(settings.bundles_path) / entry.name)
     refuse_a_forecast_before_the_refit_time(
         asset_name=asset_name, release=bundle.release, partition_key=context.partition_key
     )

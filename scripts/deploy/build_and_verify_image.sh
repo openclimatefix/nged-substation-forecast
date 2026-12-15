@@ -8,14 +8,19 @@
 # published at <https://openclimatefix.github.io/nged-substation-forecast/live_service/aws/>.
 #
 # Usage:
-#   scripts/deploy/build_and_verify_image.sh <demand-bundle-dir> <solar-bundle-dir>
+#   scripts/deploy/build_and_verify_image.sh <bundles-dir>
 #
-# <demand-bundle-dir> is the exported Primary substation neural net v1 bundle that the
-# live_primary_substation_forecasts asset serves, and <solar-bundle-dir> is the exported Solar farm
-# neural net v1 bundle that the live_solar_forecasts asset serves: each is the directory holding the
-# bundle's manifest.json. The bundles reach the image as named build contexts,
-# `primary_substation_bundle` and `solar_bundle`, so neither bundle has to sit inside the repository
-# checkout or pass through .dockerignore. Everything else is derived.
+# <bundles-dir> holds one subdirectory (or symlink to a directory) per registry entry, named as the
+# entry is: `primary_substation`, the exported Primary substation neural net v1 bundle that the
+# live_primary_substation_forecasts asset serves, and `solar_farm`, the exported Solar farm neural
+# net v1 bundle that the live_solar_forecasts asset serves. Each holds the bundle's manifest.json.
+# The script copies the directory, following symlinks, into a staging directory, because a Docker
+# build context does not follow symlinks that point outside it. The staging directory reaches the
+# image as the named build context `bundles`, so the bundles do not have to sit inside the
+# repository checkout or pass through .dockerignore. The Dockerfile leaves out each bundle's
+# fixtures and .pt weights when it copies the bundles into the image. The staging copy leaves them
+# out too, because `mktemp -d` stages under /tmp, which is RAM-backed on some hosts, and the
+# fixtures run to about 135 MB. Everything else is derived.
 #
 # The image is built for linux/arm64 REGARDLESS of the host architecture. The Elastic Container
 # Service (ECS) task definition declares ARM64, and the control-plane box is a Graviton instance.
@@ -40,8 +45,9 @@
 # network and no credentials, because loading the definitions reads no data. The script gates on
 # the command's exit code: 0 means every code location loaded.
 #
-# The bundle check then runs scripts/deploy/verify_bundle.py inside the image on each bundle, also
-# with --network=none. verify_bundle.py compares the SHA-256 of every bundle file the image holds
+# The bundle check then runs scripts/deploy/verify_bundle.py inside the image on each subdirectory
+# of the bundles directory, naming the subdirectory as the registry entry, also with
+# --network=none. verify_bundle.py compares the SHA-256 of every bundle file the image holds
 # against the bundle's manifest.json, checks the image's torch, holidays, and pvlib versions against
 # the manifest's library_versions (a bundle lists a library it does not use in
 # libraries_not_applicable, as the solar bundle lists holidays), and loads the bundle the way its
@@ -51,17 +57,17 @@
 
 set -euo pipefail
 
-if [[ $# -ne 2 || ! -d "$1" || ! -d "$2" ]]; then
-  echo "usage: $0 <demand-bundle-dir> <solar-bundle-dir>" >&2
-  echo "       each is a neural net's bundle directory, holding manifest.json." >&2
+if [[ $# -ne 1 || ! -d "$1" ]]; then
+  echo "usage: $0 <bundles-dir>" >&2
+  echo "       a directory holding one bundle per registry entry: primary_substation and" >&2
+  echo "       solar_farm, each holding manifest.json." >&2
   exit 2
 fi
-DEMAND_BUNDLE_DIR="$(cd "$1" && pwd)"
-SOLAR_BUNDLE_DIR="$(cd "$2" && pwd)"
+BUNDLES_DIR="$(cd "$1" && pwd)"
 
 # shellcheck source=scripts/deploy/_image_tag.sh
 source "$(dirname "$0")/_image_tag.sh"
-IMAGE="nged-forecast:$(image_tag "$DEMAND_BUNDLE_DIR" "$SOLAR_BUNDLE_DIR")"
+IMAGE="nged-forecast:$(image_tag "$BUNDLES_DIR")"
 
 # See the header: the deployment is ARM end-to-end, so the build always targets linux/arm64. On a
 # non-ARM host the build needs a QEMU binfmt handler registered with the kernel. So fail fast with
@@ -73,12 +79,19 @@ if [[ "$(uname -m)" != "aarch64" && ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]
   exit 2
 fi
 
+STAGING_DIR="$(mktemp -d)"
+trap 'rm -rf "$STAGING_DIR"' EXIT
+ENTRIES=(primary_substation solar_farm)
+for ENTRY in "${ENTRIES[@]}"; do
+  rsync --archive --copy-links --exclude=fixtures --exclude='*.pt' \
+    "${BUNDLES_DIR}/${ENTRY}/" "${STAGING_DIR}/${ENTRY}/"
+done
+
 echo "==> Building ${IMAGE} for linux/arm64"
 docker build \
   --platform linux/arm64 \
   --build-arg GIT_SHA="$(git rev-parse HEAD)" \
-  --build-context primary_substation_bundle="$DEMAND_BUNDLE_DIR" \
-  --build-context solar_bundle="$SOLAR_BUNDLE_DIR" \
+  --build-context bundles="$STAGING_DIR" \
   -t "$IMAGE" .
 
 echo
@@ -90,16 +103,15 @@ if ! docker run --rm --network=none --platform linux/arm64 \
   exit 1
 fi
 
-# Each image path is checked against the component kind it must hold, so two bundle directories
-# passed in the wrong order fail here.
-for BUNDLE_AND_KIND in "/app/primary_substation_bundle primary_substation_nn_v1" \
-  "/app/solar_bundle solar_farm_nn_v1"; do
-  read -r BUNDLE KIND <<<"$BUNDLE_AND_KIND"
+# Each bundle is checked against the registry entry named after its subdirectory, so a bundle in
+# the wrong subdirectory fails here.
+for ENTRY in "${ENTRIES[@]}"; do
+  BUNDLE="/app/bundles/${ENTRY}"
   echo
   echo "==> Checking ${BUNDLE} inside ${IMAGE} against its manifest, with zero network access"
   if ! docker run --rm -i --network=none --platform linux/arm64 --entrypoint python \
     "$IMAGE" \
-    -I - "$BUNDLE" "$KIND" <"$(dirname "$0")/verify_bundle.py"; then
+    -I - "$BUNDLE" "$ENTRY" <"$(dirname "$0")/verify_bundle.py"; then
     echo "  [FAIL] ${BUNDLE} in ${IMAGE} does not match its manifest. Read the log above." >&2
     exit 1
   fi
@@ -109,5 +121,5 @@ SIZE_BYTES="$(docker image inspect --format '{{.Size}}' "$IMAGE")"
 echo
 echo "==> ${IMAGE} passed the smoke test and the bundle check."
 echo "    Image size: $((SIZE_BYTES / 1024 / 1024)) MiB"
-echo "    Push + deploy it with scripts/deploy/push_and_deploy_image.sh ${DEMAND_BUNDLE_DIR} ${SOLAR_BUNDLE_DIR}"
+echo "    Push + deploy it with scripts/deploy/push_and_deploy_image.sh ${BUNDLES_DIR}"
 echo "    (aws.md Step 6)."

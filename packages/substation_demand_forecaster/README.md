@@ -25,16 +25,15 @@ The package takes the ENS member summary, the sun position, and the mixture quan
   Gaussian mixture.
 
 **The golden tests compare every stage with a bundle's fixtures, and run only when the bundle
-directory that `Settings().primary_substation_bundle_path` names holds fixtures.**
-`PRIMARY_SUBSTATION_BUNDLE_PATH` sets that path, which otherwise defaults to
-`primary_substation_bundle` under the local artifacts folder. The golden tests read production's
-Delta tables, so they need `DATA_PATH_INTERNAL` set as well:
+directory `<bundles_path>/primary_substation` holds fixtures.** `BUNDLES_PATH` sets the bundles
+directory, which otherwise defaults to `bundles` under the local artifacts folder. The golden tests
+read production's Delta tables, so they need `DATA_PATH_INTERNAL` set as well:
 
 ```bash
-PRIMARY_SUBSTATION_BUNDLE_PATH=/path/to/bundle \
+BUNDLES_PATH=/path/to/bundles \
     uv run pytest tests/test_substation_demand_forecaster_golden.py
 ```
 
 **Run the golden tests locally before merging any change to `features` or `neural_network`.**
 Several faults in the feature code are caught only by the golden tests, which skip in CI because CI
-has no bundle. Point `PRIMARY_SUBSTATION_BUNDLE_PATH` at the bundle the service serves.
+has no bundle. Point `BUNDLES_PATH` at the bundles directory the service serves.

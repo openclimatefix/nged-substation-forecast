@@ -179,22 +179,23 @@ git rev-parse --short=8 HEAD
 An uncommitted change would be built into the image under the tag of a commit that does not contain
 the change. The build never contacts MLflow. The image carries two trained neural networks, each as
 a bundle: the Primary substation neural net v1 and the Solar farm neural net v1. The build copies
-each bundle from a directory you name in [Step 4](#step-4-build-and-verify-the-image). Have both
-directories ready: each is the bundle the research repository exported for the month, the directory
-holding the bundle's `manifest.json`.
+each bundle from one bundles directory you name in [Step 4](#step-4-build-and-verify-the-image).
+Have the directory ready. It holds one subdirectory, or one symlink to a directory, for each
+forecaster: `primary_substation` and `solar_farm`. Each is the bundle the research repository
+exported for the month, the directory holding the bundle's `manifest.json`.
 
 ## Step 4 — Build and verify the image
 
 One script builds the image and smoke-tests it with **zero network access**:
 
 ```bash
-scripts/deploy/build_and_verify_image.sh <demand-bundle-dir> <solar-bundle-dir>
+scripts/deploy/build_and_verify_image.sh <bundles-dir>
 ```
 
-`<demand-bundle-dir>` and `<solar-bundle-dir>` are the Primary substation neural net v1 and Solar
-farm neural net v1 bundle directories from [Step 3](#step-3-check-out-the-commit-to-deploy).
-Everything else is derived. The script needs `jq`, which reads each bundle's `manifest.json` to
-derive the image tag.
+`<bundles-dir>` is the bundles directory from [Step 3](#step-3-check-out-the-commit-to-deploy),
+holding the `primary_substation` and `solar_farm` bundles. Everything else is derived. The script
+needs `jq`, which reads each bundle's `manifest.json` to derive the image tag, and `rsync`, which
+copies the bundles into a staging directory.
 
 The script always builds for **linux/arm64**, whatever the host is, because the deployment is ARM
 end-to-end: the Fargate task definition declares ARM64 ([Step
@@ -212,34 +213,32 @@ The script builds the image tagged `nged-forecast:<tag>`, where `<tag>` is
 `model_release` from the manifest of the demand bundle and of the solar bundle, as in
 `13932888-d1-s2`. Every refit raises its bundle's `model_release` by one, so a monthly refit with no
 code change gets a new tag. The script exits with status 2 if either manifest lacks
-`model_release`. The bundles reach the build as named build contexts, `primary_substation_bundle`
-and `solar_bundle`, so neither bundle has to sit inside the checkout. The image holds the bundles at
-`/app/primary_substation_bundle` and `/app/solar_bundle`, without the bundles' fixtures and PyTorch
-checkpoints.
+`model_release`. The image holds the bundles at `/app/bundles/<entry>`, without their fixtures and
+PyTorch checkpoints, and sets `BUNDLES_PATH` to `/app/bundles`.
 
 The script then runs two checks inside the image, both with `--network=none`:
 
 - `dagster definitions validate -m nged_substation_forecast.definitions` imports every module the
   Dagster definitions load, so it catches a missing package or a broken import before the image is
   pushed.
-- `scripts/deploy/verify_bundle.py`, run once on each bundle, fails if the bundle's component kind
-  is not the component kind its image path must hold, so two bundle directories given in the wrong
-  order fail the build. The script then compares the SHA-256 hash of every bundle file in the image
-  with the bundle's manifest, reports a missing or unlisted file, and loads the bundle the way
-  `live_primary_substation_forecasts` or `live_solar_forecasts` does. The script also checks that
-  the image's `torch` version matches the version the manifest records, without the local label such
-  as `+cpu`, and fails if the manifest records no `torch` version. The script also checks that the
-  image's `holidays` and `pvlib` versions match the manifest's versions exactly. A bundle that does
-  not use `holidays` or `pvlib` names that library in the manifest's `libraries_not_applicable`
-  list, and the script then skips that library. A `holidays` or `pvlib` version that is neither
-  recorded in `library_versions` nor listed is a fault. A manifest that records
-  `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the England bank-holiday
-  calendar instead of the `holidays` version. The script hashes the installed `holidays`' dates for
-  those years and fails if the hash differs from the manifest's. The manifest's `holidays` version
-  may then differ from the image's, or be absent. A bundle the service cannot serve fails here.
+- `scripts/deploy/verify_bundle.py`, run once on each subdirectory of the bundles directory with the
+  subdirectory's name as the registry entry, compares the SHA-256 hash of every bundle file in the
+  image with the bundle's manifest, reports a missing or unlisted file, and then loads the bundle
+  with the registry entry's loader, the loader the live asset uses, so a bundle in the wrong
+  subdirectory fails the build. The script also checks that the image's `torch` version matches the
+  version the manifest records, without the local label such as `+cpu`, and fails if the manifest
+  records no `torch` version. The script also checks that the image's `holidays` and `pvlib`
+  versions match the manifest's versions exactly. A bundle that does not use `holidays` or `pvlib`
+  names that library in the manifest's `libraries_not_applicable` list, and the script then skips
+  that library. A `holidays` or `pvlib` version that is neither recorded in `library_versions` nor
+  listed is a fault. A manifest that records `holiday_calendar_sha256` and `holiday_calendar_years`
+  is checked on the England bank-holiday calendar instead of the `holidays` version. The script
+  hashes the installed `holidays`' dates for those years and fails if the hash differs from the
+  manifest's. The manifest's `holidays` version may then differ from the image's, or be absent. A
+  bundle the service cannot serve fails here.
 
-The bundle check prints each bundle's Primaries or farms, seeds, `model_release`, refit month, and
-research commit, and the script ends by printing the image size. The script header
+The bundle check prints each bundle's number of sites, `model_release`, refit month, and research
+commit, and the script ends by printing the image size. The script header
 documents every choice it makes and is the source of truth for the mechanics.
 
 ## Step 5 — Create the ECR repository
@@ -281,10 +280,10 @@ One script pushes the image built in [Step 4](#step-4-build-and-verify-the-image
 redeploys — points the ECS (Elastic Container Service) task definition at it:
 
 ```bash
-scripts/deploy/push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>    # as in Step 4
+scripts/deploy/push_and_deploy_image.sh <bundles-dir>    # as in Step 4
 ```
 
-The script takes only the two bundle directories, so there is little to mistype: the tag is derived
+The script takes only the bundles directory, so there is little to mistype: the tag is derived
 from the current git commit and the bundles' manifests exactly as Step 4's build script derives it
 (so only an image that was built and verified, from this commit and these bundles, can be pushed),
 and the
@@ -1325,12 +1324,12 @@ this page. [Operating the live service](operations.md#installing-a-new-monthly-b
 checks to run on a new bundle first.
 
 1. Check out the commit to deploy ([Step 3](#step-3-check-out-the-commit-to-deploy)), then build and
-   verify the new image with `scripts/deploy/build_and_verify_image.sh <demand-bundle-dir>
-   <solar-bundle-dir>` ([Step 4](#step-4-build-and-verify-the-image)). A new commit or a new bundle
-   gives a new tag. For each bundle that is not changing, pass the bundle directory the deployed
-   image was built from.
-2. `scripts/deploy/push_and_deploy_image.sh <demand-bundle-dir> <solar-bundle-dir>` ([Step
-   6](#step-6-push-the-image-to-ecr)), with the same bundle directories — one command that pushes the
+   verify the new image with `scripts/deploy/build_and_verify_image.sh <bundles-dir>` ([Step
+   4](#step-4-build-and-verify-the-image)). A new commit or a new bundle gives a new tag. For each
+   bundle that is not changing, keep the bundle the deployed image was built from in the bundles
+   directory.
+2. `scripts/deploy/push_and_deploy_image.sh <bundles-dir>` ([Step
+   6](#step-6-push-the-image-to-ecr)), with the same bundles directory — one command that pushes the
    new tag and registers a new task-definition revision pointing at it. The run
    launcher resolves the family's latest revision at launch time, so the next scheduled run picks it
    up with no restart on the box.

@@ -11,12 +11,12 @@ library's version differs from the version research exported the bundle with, un
 manifest's `libraries_not_applicable` list names `holidays` or `pvlib` as unused by the bundle. A
 manifest that records `holiday_calendar_sha256` and `holiday_calendar_years` is checked on the
 England bank-holiday calendar instead of the `holidays` version.
-The second argument names the component kind the bundle must hold, `primary_substation_nn_v1` or
-`solar_farm_nn_v1`, and the script exits 1 if the manifest names another kind. That kind chooses the
-loader: `solar_forecaster.bundle.load_bundle` for a Solar farm neural net v1 bundle, and
-`substation_demand_forecaster.bundle.load_bundle` followed by `require_servable_bundle` for a
-Primary substation neural net v1 bundle. Exits non-zero, with a traceback, if the loader rejects
-the bundle.
+The second argument names the registry entry (`primary_substation` or `solar_farm`, from
+`nged_substation_forecast.defs.forecasters.LIVE_FORECASTERS`) that serves the bundle. The script
+exits 1 if no entry has that name, and loads the bundle with the entry's `load_served`, the loader
+the live asset uses, which rejects a manifest that names another component kind. It exits 1 with the
+loader's message if the loader raises a `ValueError`, and with a traceback if the loader raises any
+other exception.
 """
 
 import hashlib
@@ -27,10 +27,8 @@ from pathlib import Path
 from typing import Final
 
 import holidays
-from solar_forecaster.bundle import KIND as SOLAR_FARM_NN_V1_KIND
-from solar_forecaster.bundle import load_bundle as load_solar_bundle
-from substation_demand_forecaster.bundle import KIND as PRIMARY_SUBSTATION_NN_V1_KIND
-from substation_demand_forecaster.bundle import load_bundle, require_servable_bundle
+
+from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
 
 NOT_SHIPPED_PREFIX: Final[str] = "fixtures/"
 NOT_SHIPPED_SUFFIX: Final[str] = ".pt"
@@ -179,51 +177,30 @@ def library_faults(bundle_dir: Path) -> list[str]:
     return faults
 
 
-def kind_faults(bundle_dir: Path, expected_kind: str) -> list[str]:
-    """Return the fault, if any, when the manifest's component kind is not `expected_kind`.
-
-    The build script names the kind each image path must hold, so a demand bundle passed as the
-    solar bundle, or the reverse, fails here rather than shipping under a tag that names the
-    releases the wrong way round.
-    """
-    manifest = json.loads((bundle_dir / "manifest.json").read_text())
-    kinds = sorted(
-        str(component.get("kind")) for component in manifest.get("components", {}).values()
-    )
-    if kinds == [expected_kind]:
-        return []
-    return [f"the bundle's component kind is {kinds}, but this path must hold {expected_kind!r}"]
-
-
-def main(bundle_dir: Path, expected_kind: str) -> int:
+def main(bundle_dir: Path, entry_name: str) -> int:
     """Print the bundle's faults and return 1 if it has any, otherwise load it and return 0."""
-    if expected_kind not in (PRIMARY_SUBSTATION_NN_V1_KIND, SOLAR_FARM_NN_V1_KIND):
-        print(f"  [FAIL] no loader for the kind {expected_kind!r}", file=sys.stderr)
+    entries = {entry.name: entry for entry in LIVE_FORECASTERS}
+    if entry_name not in entries:
+        print(
+            f"  [FAIL] no registry entry is named {entry_name!r}; the entries are "
+            f"{sorted(entries)}",
+            file=sys.stderr,
+        )
         return 1
-    faults = (
-        kind_faults(bundle_dir, expected_kind)
-        + bundle_faults(bundle_dir)
-        + library_faults(bundle_dir)
-    )
+    faults = bundle_faults(bundle_dir) + library_faults(bundle_dir)
     for fault in faults:
         print(f"  [FAIL] {fault}", file=sys.stderr)
     if faults:
         return 1
-    if expected_kind == SOLAR_FARM_NN_V1_KIND:
-        solar = load_solar_bundle(bundle_dir)
+    try:
+        served = entries[entry_name].load_served(bundle_dir)
+    except ValueError as error:
         print(
-            f"  {solar.farms.height} solar farms, {len(solar.weather_to_power.seeds)}"
-            f" weather_to_power seeds, {len(solar.calibrator.seeds)} calibrator seeds,"
-            " every SHA-256 matches."
+            f"  [FAIL] the loader for {entry_name!r} rejects the bundle: {error}", file=sys.stderr
         )
-        release = solar.release
-        print(f"  model_release {release.model_release}, refit month {release.refit_month}")
-        print(f"  research commit {release.research_commit}")
-        return 0
-    bundle = load_bundle(bundle_dir)
-    require_servable_bundle(bundle)
-    print(f"  {len(bundle.primaries)} Primaries, {len(bundle.seeds)} seeds, every SHA-256 matches.")
-    release = bundle.release
+        return 1
+    print(f"  {served.sites.height} sites, every SHA-256 matches.")
+    release = served.release
     print(f"  model_release {release.model_release}, refit month {release.refit_month}")
     print(f"  research commit {release.research_commit}")
     return 0

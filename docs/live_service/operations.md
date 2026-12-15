@@ -405,10 +405,11 @@ duplicates a forecast.
   `ecmwf_ens` writes;
 - the Primaries' cleaned readings from the past 9 days, from the `cleaned_power_time_series` table,
   for the lags of one day and one week;
-- the bundle of the Primary substation neural net v1, a directory that the production image carries at
-  `/app/primary_substation_bundle`. The bundle holds each seed's weights, the standardisers, the
-  16 Primaries with their capacities, and the recipe's constants. The Primaries and their
-  capacities come from the bundle, not from the `TimeSeriesMetadata` table.
+- the bundle of the Primary substation neural net v1, the `primary_substation` subdirectory of the
+  bundles directory, which the production image carries at `/app/bundles/primary_substation`. The
+  bundle holds each seed's weights, the standardisers, the 16 Primaries with their capacities, and
+  the recipe's constants. The Primaries and their capacities come from the bundle, not from the
+  `TimeSeriesMetadata` table.
 
 **Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the 00Z ENS run the
 forecast's weather came from. On a normal day that run is the 00Z run of the partition's own day. An
@@ -522,6 +523,22 @@ Elastic Container Registry (ECR) under its own tag, ready for a rollback.
 These steps install a demand bundle. A solar bundle is installed the same way, with the
 differences that [Installing a new solar bundle](#installing-a-new-solar-bundle) lists.
 
+**The bundles live in one directory, named by `BUNDLES_PATH`.** The directory holds one
+subdirectory, or one symlink to a directory, for each live forecaster, named as the forecaster's
+registry entry: `primary_substation` and `solar_farm`. `Settings` rejects any key in the `.env`
+file that it does not know, so a `.env` file that names a per-forecaster bundle path
+(`PRIMARY_SUBSTATION_BUNDLE_PATH` or `SOLAR_BUNDLE_PATH`) stops the Dagster code location loading,
+so no schedule or sensor fires and no Sentry event is sent until that line is replaced by
+`BUNDLES_PATH`. The only alarm is the missed Sentry cron check-ins. An exported environment
+variable with one of those names raises nothing and is ignored, so a command that sets it reads the
+bundles from `<LOCAL_ARTIFACTS_PATH>/bundles`. A refit replaces the contents of one subdirectory and
+leaves the other alone.
+
+**On a workstation that runs `dg dev`, switch the `.env` file in the same minute as the code.**
+The code before and after the single bundles setting each reject the other's `.env` keys, so pull
+`main`, replace the two lines with `BUNDLES_PATH`, then reload the code location, all outside
+10:30 to 12:30 UTC, when the `ecmwf_ens` and forecast schedules run.
+
 **Every refit raises `model_release` by one.** The forecast rows carry `model_release` as
 `power_fcst_model_version`, and that column is the only field in `power_forecasts` that tells one
 bundle's rows from another's. The research repository sets `model_release` in the bundle's
@@ -537,17 +554,17 @@ bundle's rows from another's. The research repository sets `model_release` in th
    fixtures' dates:
 
     ```bash
-    PRIMARY_SUBSTATION_BUNDLE_PATH=<bundle-dir> \
+    BUNDLES_PATH=<bundles-dir> \
         uv run pytest tests/test_substation_demand_forecaster_golden.py
     ```
 
-    `<bundle-dir>` is the directory that holds the bundle's `manifest.json`. Without
-    `PRIMARY_SUBSTATION_BUNDLE_PATH`, the golden tests read the bundle at the default path,
-    `primary_substation_bundle` under the local artifacts folder, and skip when that directory
+    `<bundles-dir>` is the directory whose `primary_substation` subdirectory holds the bundle's
+    `manifest.json`. Without `BUNDLES_PATH`, the golden tests read the bundle at the default path,
+    `bundles/primary_substation` under the local artifacts folder, and skip when that directory
     holds no fixtures. A test run that reports only skips has therefore tested nothing.
 
-3. **Build, verify, push, and deploy the image** with the demand and solar bundle directories as
-   the scripts' two arguments, following [Redeploying new code](aws.md#redeploying-new-code). The
+3. **Build, verify, push, and deploy the image**, passing the bundles directory as the
+   argument to both scripts, following [Redeploying new code](aws.md#redeploying-new-code). The
    build copies each bundle into the image, leaving out the fixtures and the PyTorch checkpoints.
    The build then checks every file's SHA-256 hash against the manifest, checks the image's
    `torch`, `holidays`, and `pvlib` versions against the versions the manifest records, and loads
@@ -601,10 +618,11 @@ partition replaces that `power_fcst_init_time`'s rows of this asset only.
 
 - the day's 00Z ENS run and the 13 daily runs before the day's run, in the farms' H3 cells, from the
   `nwp` table that `ecmwf_ens` writes;
-- the bundle of the Solar farm neural net v1, a directory that the production image carries at
-  `/app/solar_bundle`. The bundle holds the farms with their locations and scales, each seed's
-  weights for the two stages of the neural network, the standardisers, the recipe's constants, and
-  each farm's climatology quantiles for every month and half-hour of day.
+- the bundle of the Solar farm neural net v1, the `solar_farm` subdirectory of the bundles
+  directory, which the production image carries at `/app/bundles/solar_farm`. The bundle holds the
+  farms with their locations and scales, each seed's weights for the two stages of the neural
+  network, the standardisers, the recipe's constants, and each farm's climatology quantiles for
+  every month and half-hour of day.
 
 **A half-hour whose midpoint has the sun at or below the horizon is zero at every quantile.** A
 daylight half-hour that no ENS run covers within the trained lead of 347.5 hours, or for which no
@@ -655,7 +673,7 @@ bundle](#installing-a-new-monthly-bundle), with three differences:**
   when the bundle holds no fixtures:
 
     ```bash
-    SOLAR_BUNDLE_PATH=<solar-bundle-dir> uv run pytest tests/test_solar_forecaster_golden.py
+    BUNDLES_PATH=<bundles-dir> uv run pytest tests/test_solar_forecaster_golden.py
     ```
 
 - the solar bundle records no `holidays` version and lists `holidays` in its manifest's

@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from contracts.settings import Settings
 from forecaster_common.served import ServedForecaster
 from solar_forecaster import MODEL_NAME as SOLAR_MODEL_NAME
 from solar_forecaster.serving import load_served as load_served_solar_farms
@@ -237,15 +236,3 @@ LIVE_FORECASTERS: Final[tuple[LiveForecaster, ...]] = (
         description=SOLAR_DESCRIPTION,
     ),
 )
-
-
-def bundle_directory(*, entry: LiveForecaster, settings: Settings) -> Path:
-    """Return the directory of the entry's bundle, from the settings."""
-    match entry.name:
-        case "primary_substation":
-            return Path(settings.primary_substation_bundle_path)
-        case "solar_farm":
-            return Path(settings.solar_bundle_path)
-        case _:
-            msg = f"no bundle directory is set for the forecaster {entry.name!r}"
-            raise ValueError(msg)

@@ -69,11 +69,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
     paths = {
         "nwp": tmp_path / "NWP",
         "forecasts": tmp_path / "power_forecasts",
-        "bundle": write_solar_bundle(tmp_path / "solar_bundle"),
+        "bundle": write_solar_bundle(tmp_path / "bundles" / "solar_farm"),
     }
     monkeypatch.setenv("NWP_DATA_PATH", str(paths["nwp"]))
     monkeypatch.setenv("POWER_FORECASTS_DATA_PATH", str(paths["forecasts"]))
-    monkeypatch.setenv("SOLAR_BUNDLE_PATH", str(paths["bundle"]))
+    monkeypatch.setenv("BUNDLES_PATH", str(tmp_path / "bundles"))
     return paths
 
 

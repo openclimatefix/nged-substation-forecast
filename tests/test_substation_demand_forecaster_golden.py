@@ -1,12 +1,11 @@
 """Golden tests: `substation_demand_forecaster` against a research bundle's fixtures.
 
-The tests read the bundle at `Settings().primary_substation_bundle_path`, which
-`PRIMARY_SUBSTATION_BUNDLE_PATH` sets and which otherwise defaults to `primary_substation_bundle`
-under the local artifacts folder. They skip when that directory holds no fixtures. The fixtures
-hold NGED telemetry, so they are not committed and the tests run on the workstation only. The
-tests read the weather and the cleaned power from production's own `nwp` and
-`cleaned_power_time_series` Delta tables (through `get_settings()`), so they test the real read
-path. The fixtures are the expected values only.
+The tests read the bundle at `Settings().bundles_path / "primary_substation"`, where `BUNDLES_PATH`
+sets the bundles directory, which otherwise defaults to `bundles` under the local artifacts folder.
+They skip when that directory holds no fixtures. The fixtures hold NGED telemetry, so they are
+not committed and the tests run on the workstation only. The tests read the weather and the
+cleaned power from production's own `nwp` and `cleaned_power_time_series` Delta tables (through
+`get_settings()`), so they test the real read path. The fixtures are the expected values only.
 """
 
 import json
@@ -41,7 +40,7 @@ from nged_substation_forecast.defs._live_forecast import read_cleaned_power, rea
 from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
 
 _ENTRY = next(entry for entry in LIVE_FORECASTERS if entry.name == "primary_substation")
-BUNDLE_PATH = Path(get_settings().primary_substation_bundle_path)
+BUNDLE_PATH = Path(get_settings().bundles_path) / _ENTRY.name
 HISTORY_DAYS = 13
 CAMS_COLUMNS = ("cams_prev_day_mean", "cams_prev_day_csi")
 
@@ -52,7 +51,7 @@ def _fixture_dirs() -> list[Path]:
 
 pytestmark = pytest.mark.skipif(
     not _fixture_dirs(),
-    reason=f"{BUNDLE_PATH} holds no fixtures; set PRIMARY_SUBSTATION_BUNDLE_PATH to a bundle",
+    reason=f"{BUNDLE_PATH} holds no fixtures; set BUNDLES_PATH to a directory with {_ENTRY.name}",
 )
 
 
