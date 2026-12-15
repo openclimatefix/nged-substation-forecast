@@ -228,12 +228,11 @@ took 6.3 s and peaked at 3.5 GB.
 ## Forecast the solar farms from the same weather run
 
 **`live_solar_forecasts` forecasts, for 14 days, the metered solar farms that the bundle names, with
-the Solar farm neural net v1.** The asset follows the Primary substation forecast's design: the same
-daily partitions, the same 12:00 UTC schedule and origin, the same choice of the freshest usable 00Z
-ENS run, the same kind of rerun sensor, and the same retry, refit-time guard, and stale-bundle
-report. Both assets are one generic asset in `defs/live_forecast_assets.py`, built from one entry
-each in the registry `defs/forecasters.py`, which also derives each job, schedule, rerun sensor, and
-Sentry monitor slug. The asset writes 13
+the Solar farm neural net v1.** One generic asset, in `defs/live_forecast_assets.py`, builds both
+live forecast assets from the registry `defs/forecasters.py`, which has one entry for each. The two
+forecasts therefore share their daily partitions, 12:00 UTC schedule and origin, choice of the
+freshest usable 00Z ENS run, rerun sensor, retry, refit-time guard, and stale-bundle report. The
+registry also derives each job, schedule, rerun sensor, and Sentry monitor slug. The asset writes 13
 quantiles in megawatts per half-hour to `power_forecasts` under
 `experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry cron
 monitor, `live-solar-forecasts`.

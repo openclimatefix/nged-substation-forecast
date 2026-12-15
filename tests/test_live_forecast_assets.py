@@ -14,7 +14,6 @@ from unittest.mock import MagicMock
 import patito as pt
 import polars as pl
 import pytest
-from contracts.common import DELIVERY_QUANTILES
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from forecaster_common.bundle import BundleRelease
 from forecaster_common.served import (
@@ -163,7 +162,7 @@ class _Harness:
             asset_name="live_stub_forecasts",
             experiment_name="stub_experiment",
             model_name="stub_model",
-            load_bundle=lambda _path: stub,
+            load_served=lambda _path: stub,
             deps=("ecmwf_ens",),
             description="A stub.",
         )
@@ -250,5 +249,10 @@ def test_the_asset_names_each_degradation_with_its_asset_and_kind(harness: _Harn
     assert call["message"] == "live_stub_forecasts input degraded"
 
 
-def test_the_quantile_columns_are_the_delivery_quantiles() -> None:
-    assert len(POWER_FCST_QUANTILE_COLUMNS) == len(DELIVERY_QUANTILES)
+def test_a_check_on_the_forecasters_output_runs_after_run_and_is_reported(
+    harness: _Harness,
+) -> None:
+    harness.run(_Stub(served_checks={"output": lambda: "output degraded"}))
+    (call,) = [call for call in harness.degradations if call["kind"] == "output"]
+    assert call["message"] == "live_stub_forecasts output degraded"
+    assert len(harness.written) == 1

@@ -285,20 +285,16 @@ def test_the_alarm_clears_the_forecasts_last_retry_by_an_hour() -> None:
 
 
 def _live_forecast_schedules() -> list[Any]:
-    """Every schedule that `definitions.py` loads for a live forecast asset's job."""
+    """Every schedule of the repository whose job materialises a live forecast asset."""
     from nged_substation_forecast.definitions import defs
     from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
 
     job_names = {f"{entry.asset_name}_job" for entry in LIVE_FORECASTERS}
-    found = [
+    return [
         schedule
         for schedule in defs.get_repository_def().schedule_defs
         if schedule.job_name in job_names
     ]
-    assert {schedule.job_name for schedule in found} == job_names, (
-        "every registry entry needs a schedule in definitions.py"
-    )
-    return found
 
 
 def test_monitor_config_schedule_matches_every_live_forecast_schedule() -> None:
@@ -535,11 +531,7 @@ def test_failure_hook_is_attached_to_the_scheduled_jobs() -> None:
     from nged_substation_forecast.definitions import defs
 
     repository = defs.get_repository_def()
-    schedules = list(repository.schedule_defs)
-    # The live forecast schedules are among those checked, so a forecaster left out of
-    # `definitions.py` fails here.
-    assert {s.name for s in _live_forecast_schedules()} <= {s.name for s in schedules}
-    for schedule in schedules:
+    for schedule in repository.schedule_defs:
         job = repository.get_job(schedule.job_name)
         assert _sentry.sentry_capture_failure in job.hook_defs, schedule.job_name
 

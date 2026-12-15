@@ -17,9 +17,9 @@ only contains code that is used by two or more forecasters.
 - `mixture_quantiles`: the quantile levels of each row's Gaussian mixture, read off the mixture's
   cumulative distribution function (CDF) by bisection.
 - `served`: the `ServedForecaster` interface that the generic live forecast asset drives. A
-  package's bundle class satisfies it, and it holds the standard `ServedSites` frame, the
-  `WeatherNeeds` of a forecaster, and the `PreparedForecast` that carries a forecast's input checks
-  and its `run` closure.
+  package's adapter around its bundle satisfies it. The module also holds the standard `ServedSites`
+  frame, the `WeatherNeeds` of a forecaster, and the `PreparedForecast` that carries a forecast's
+  input checks and its `run` closure.
 - `weather_run`: the choice of the 00Z ENS run a forecast uses (`choose_weather_run`) and the checks
   on that run (`weather_checks`, `describe_run_faults`).
 - `delivery`: the conversion of quantiles in megawatts into `PowerForecast` rows
