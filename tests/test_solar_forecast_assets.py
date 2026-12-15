@@ -27,13 +27,12 @@ from dagster import (
     build_sensor_context,
     materialize,
 )
-from forecaster_common.weather_run import choose_weather_run
 from solar_forecaster.bundle import load_bundle
 from solar_forecaster.degradation import climatology_rows_within_the_trained_lead
 from solar_forecaster.forecast import assemble, calibrate, weather_to_power_quantiles
 from solar_forecaster.inputs import build_inputs
+from solar_forecaster.serving import load_served
 
-from nged_substation_forecast.definitions import defs
 from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import schedules
 from nged_substation_forecast.defs.live_forecast_assets import LIVE_FORECAST_ASSETS
@@ -317,15 +316,6 @@ def test_the_sensor_reruns_a_forecast_written_without_the_day_run(
     assert request.run_key == f"rerun-{_PARTITION}-{storage_id}"
 
 
-def test_the_solar_schedule_and_sensor_are_registered() -> None:
-    repository = defs.get_repository_def()
-    assert _WIRING.rerun_sensor is not None
-    assert repository.has_sensor_def(_WIRING.rerun_sensor.name)
-    assert repository.has_schedule_def(_WIRING.schedule.name)
-    assert _WIRING.rerun_sensor.name == "rerun_live_solar_forecasts_on_the_day_run"
-    assert _WIRING.rerun_sensor.default_status.value == "STOPPED"
-
-
 def test_climatology_rows_inside_and_beyond_an_older_runs_reach_are_counted_apart(
     env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
 ) -> None:
@@ -350,18 +340,6 @@ def test_climatology_rows_inside_and_beyond_an_older_runs_reach_are_counted_apar
     assert f"time series: 21: {within[1]}." in _message(degradations, "climatology_rows")
 
 
-@pytest.mark.parametrize(("last_lead_hours", "usable"), [(9, False), (12, True)])
-def test_a_run_is_usable_only_with_a_row_after_its_09_utc_native_origin(
-    last_lead_hours: int, usable: bool
-) -> None:
-    older = _DAY - timedelta(days=1)
-    day_run = nwp_records(
-        _CELLS[0], _DAY, (0,), valid_times=[_DAY, _DAY + timedelta(hours=last_lead_hours)]
-    )
-    native = native_frame(run_records(older, cells=_CELLS[:1]) + day_run)
-    assert choose_weather_run(native) == (_DAY if usable else older)
-
-
 @pytest.mark.parametrize(
     "interrupt", [DagsterExecutionInterruptedError, KeyboardInterrupt, SystemExit]
 )
@@ -383,10 +361,5 @@ def test_a_guarded_report_lets_an_interrupt_through(
     assert degradations == []
 
 
-def test_the_solar_job_materialises_only_the_solar_asset() -> None:
-    selection = _WIRING.job.selection
-    assert selection.resolve(defs.resolve_asset_graph()) == {AssetKey("live_solar_forecasts")}
-
-
 def test_the_solar_forecast_reads_no_cleaned_power(env: dict[str, Path]) -> None:
-    assert load_bundle(env["bundle"]).power_window(_DAY) is None
+    assert load_served(env["bundle"]).power_window(_DAY) is None

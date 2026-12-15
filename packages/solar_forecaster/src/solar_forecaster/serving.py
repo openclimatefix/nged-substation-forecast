@@ -1,19 +1,23 @@
 """The solar forecast as the live service runs it: what it reads, prepares, and runs.
 
-`SolarFarmBundle` satisfies `forecaster_common.served.ServedForecaster` by calling the functions
-here. `prepare_forecast` builds the input columns, and the closure it returns runs the two stages
-of the neural network and fills the half-hours that no weather run covers from the climatology
-table.
+`ServedSolarFarms` wraps a `SolarFarmBundle` and satisfies
+`forecaster_common.served.ServedForecaster`. `prepare_forecast` builds the input columns, and the
+closure it returns runs the two stages of the neural network and fills the half-hours that no
+weather run covers from the climatology table.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Final
 
+import patito as pt
 import polars as pl
+from forecaster_common.bundle import BundleRelease
 from forecaster_common.delivery import FORECAST_INIT_HOUR_UTC
-from forecaster_common.served import PreparedForecast, ServedForecast, WeatherNeeds
+from forecaster_common.served import PreparedForecast, ServedForecast, ServedSites, WeatherNeeds
 
-from solar_forecaster.bundle import SolarFarmBundle
+from solar_forecaster.bundle import SolarFarmBundle, load_bundle
 from solar_forecaster.degradation import (
     climatology_rows_message,
     climatology_rows_within_the_trained_lead,
@@ -38,6 +42,69 @@ def weather_needs(bundle: SolarFarmBundle) -> WeatherNeeds:
         oldest_run_days=OLDEST_WEATHER_RUN_DAYS,
         fallback=FALLBACK,
     )
+
+
+@dataclass(frozen=True)
+class ServedSolarFarms:
+    """A `SolarFarmBundle` as `forecaster_common.served.ServedForecaster`."""
+
+    bundle: SolarFarmBundle
+
+    @property
+    def release(self) -> BundleRelease:
+        """Which refit of which research code the bundle is."""
+        return self.bundle.release
+
+    @property
+    def weather(self) -> WeatherNeeds:
+        """What the forecast reads from the `nwp` table: the farms' cells."""
+        return weather_needs(self.bundle)
+
+    @property
+    def sites(self) -> pt.DataFrame[ServedSites]:
+        """The farms in the standard sites frame, in megawatts, capped at `quantile_cap`."""
+        return ServedSites.validate(
+            self.bundle.farms.select(
+                "time_series_id",
+                capacity_mw=pl.col("power_scale_mw"),
+                unit=pl.lit("MW"),
+                max_fraction_of_capacity=pl.lit(self.bundle.quantile_cap, dtype=pl.Float64),
+            )
+        )
+
+    def power_window(self, nwp_init_time: datetime) -> None:
+        """Return `None`: the neural network has no power input."""
+
+    def prepare(
+        self,
+        *,
+        nwp_init_time: datetime,
+        weather_init_time: datetime | None,
+        weather: pl.DataFrame | None,
+        cleaned_power: pl.DataFrame | None,
+    ) -> PreparedForecast:
+        """Build the input columns of one forecast; see `prepare_forecast`."""
+        return prepare_forecast(
+            bundle=self.bundle,
+            nwp_init_time=nwp_init_time,
+            weather_init_time=weather_init_time,
+            weather=weather,
+        )
+
+
+def load_served(path: Path) -> ServedSolarFarms:
+    """Read the bundle in a directory, and wrap it for the live service.
+
+    Args:
+        path: The bundle directory, holding `manifest.json`.
+
+    Returns:
+        The bundle `load_bundle` reads.
+
+    Raises:
+        ValueError: For the reasons `load_bundle` raises it.
+    """
+    return ServedSolarFarms(load_bundle(path))
 
 
 def prepare_forecast(

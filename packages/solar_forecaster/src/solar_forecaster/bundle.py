@@ -17,12 +17,11 @@ downstream reads a file.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
-import patito as pt
 import polars as pl
 import torch
 from contracts.common import DELIVERY_QUANTILES, quantile_label
@@ -33,7 +32,6 @@ from forecaster_common.bundle import (
     read_bundle_header,
     read_json,
 )
-from forecaster_common.served import PreparedForecast, ServedSites, WeatherNeeds
 from forecaster_common.sun_position import (
     SPA_ATMOSPHERIC_REFRACTION_DEG,
     SPA_DELTA_T_S,
@@ -191,50 +189,6 @@ class SolarFarmBundle:
     """One row per (farm, month, half-hour of day): `time_series_id` (Int32), `month` (Int8, 1 to
     12, of the half-hour's UTC end label), `half_hour` (Int8, 0 for the period ending 00:30 UTC to
     47 for the period ending 00:00 UTC), and the `CLIMATOLOGY_COLUMNS` (Float64, megawatts)."""
-
-    # `forecaster_common.served.ServedForecaster` is satisfied by the members below. They import
-    # `solar_forecaster.serving` inside the method, because that module imports the inputs, which
-    # import this module.
-
-    @property
-    def weather(self) -> WeatherNeeds:
-        """What the forecast reads from the `nwp` table: the farms' cells."""
-        from solar_forecaster.serving import weather_needs
-
-        return weather_needs(self)
-
-    @property
-    def sites(self) -> pt.DataFrame[ServedSites]:
-        """The farms in the standard sites frame, in megawatts, capped at `quantile_cap`."""
-        return ServedSites.validate(
-            self.farms.select(
-                "time_series_id",
-                capacity_mw=pl.col("power_scale_mw"),
-                unit=pl.lit("MW"),
-                max_fraction_of_capacity=pl.lit(self.quantile_cap, dtype=pl.Float64),
-            )
-        )
-
-    def power_window(self, nwp_init_time: datetime) -> None:
-        """Return `None`: the neural network has no power input."""
-
-    def prepare(
-        self,
-        *,
-        nwp_init_time: datetime,
-        weather_init_time: datetime | None,
-        weather: pl.DataFrame | None,
-        cleaned_power: pl.DataFrame | None,
-    ) -> PreparedForecast:
-        """Build the input columns of one forecast; see `serving.prepare_forecast`."""
-        from solar_forecaster.serving import prepare_forecast
-
-        return prepare_forecast(
-            bundle=self,
-            nwp_init_time=nwp_init_time,
-            weather_init_time=weather_init_time,
-            weather=weather,
-        )
 
 
 def _farms(*, entries: list[dict[str, Any]]) -> pl.DataFrame:

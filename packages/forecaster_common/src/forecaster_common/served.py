@@ -1,8 +1,8 @@
 """The interface between the live forecast asset and a forecaster package that serves a bundle.
 
 The asset knows Dagster, Delta Lake, Sentry, and the delivery contract. A forecaster package knows
-its bundle, its input columns, and its neural network. A package's bundle class satisfies
-`ServedForecaster`, and one generic asset drives every package through it.
+its bundle, its input columns, and its neural network. A package's adapter around its bundle
+satisfies `ServedForecaster`, and one generic asset drives every package through it.
 
 The forecast runs in two phases, so that every input degradation reaches Sentry before the neural
 network runs. `ServedForecaster.prepare` builds the inputs and returns the input checks with a
@@ -97,7 +97,7 @@ class PreparedForecast:
 
 @runtime_checkable
 class ServedForecaster(Protocol):
-    """A bundle that a package can serve through the generic live forecast asset."""
+    """A forecaster that the generic live forecast asset can serve, wrapping a package's bundle."""
 
     @property
     def release(self) -> BundleRelease:

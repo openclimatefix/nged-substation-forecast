@@ -15,9 +15,9 @@ from typing import Final
 from contracts.settings import Settings
 from forecaster_common.served import ServedForecaster
 from solar_forecaster import MODEL_NAME as SOLAR_MODEL_NAME
-from solar_forecaster.bundle import load_bundle as load_solar_bundle
+from solar_forecaster.serving import load_served as load_served_solar_farms
 from substation_demand_forecaster import MODEL_NAME as PRIMARY_SUBSTATION_MODEL_NAME
-from substation_demand_forecaster.bundle import load_servable_bundle
+from substation_demand_forecaster.serving import load_served as load_served_primaries
 
 PRIMARY_SUBSTATION_DESCRIPTION: Final[str] = """\
 Forecast the 16 Primaries' demand for 14 days from the freshest usable 00Z ECMWF ENS run.
@@ -176,7 +176,7 @@ class LiveForecaster:
     """The `experiment_name` of every row the asset writes, naming the family of forecasts."""
     model_name: str
     """The `power_fcst_model_name` of every row, the package's `MODEL_NAME`."""
-    load_bundle: Callable[[Path], ServedForecaster]
+    load_served: Callable[[Path], ServedForecaster]
     """Reads the bundle in a directory, and raises unless the live service can serve it."""
     deps: tuple[str, ...]
     """The upstream assets. A forecaster that reads weather lists `ecmwf_ens`."""
@@ -221,7 +221,7 @@ LIVE_FORECASTERS: Final[tuple[LiveForecaster, ...]] = (
         asset_name="live_primary_substation_forecasts",
         experiment_name="primary_substation_demand_forecaster",
         model_name=PRIMARY_SUBSTATION_MODEL_NAME,
-        load_bundle=load_servable_bundle,
+        load_served=load_served_primaries,
         deps=("ecmwf_ens", "clean_nged_power_data"),
         description=PRIMARY_SUBSTATION_DESCRIPTION,
     ),
@@ -230,7 +230,7 @@ LIVE_FORECASTERS: Final[tuple[LiveForecaster, ...]] = (
         asset_name="live_solar_forecasts",
         experiment_name="solar_farm_forecaster",
         model_name=SOLAR_MODEL_NAME,
-        load_bundle=load_solar_bundle,
+        load_served=load_served_solar_farms,
         deps=("ecmwf_ens",),
         description=SOLAR_DESCRIPTION,
     ),

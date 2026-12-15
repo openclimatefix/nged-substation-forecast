@@ -27,6 +27,9 @@ HISTORY_DAYS: Final[int] = 13
 (`history_runs_missing`, `history_run_incomplete`): 13, enough to reach back 12 days before the
 09:00 UTC native origin, which is how far the cold-snap column looks back."""
 
+FALLBACK: Final[str] = "training-mean weather"
+"""What replaces weather that is missing, completing "took ..." in the degradation messages."""
+
 DAY_LAG_MISSING: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index("day_lag_missing")
 WEEK_LAG_MISSING: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index("week_lag_missing")
 
@@ -163,9 +166,7 @@ def weather_run_not_summarised_message(
         return None
     day = nwp_init_time.date().isoformat()
     instead = (
-        "took training-mean weather"
-        if used is None
-        else f"used the {used.date().isoformat()} 00Z ENS run"
+        f"took {FALLBACK}" if used is None else f"used the {used.date().isoformat()} 00Z ENS run"
     )
     return (
         f"chose the {chosen.date().isoformat()} 00Z ENS run for the {day} partition, but that run"

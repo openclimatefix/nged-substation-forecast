@@ -64,6 +64,7 @@ from solar_forecaster.forecast import (
     weather_to_power_quantiles,
 )
 from solar_forecaster.inputs import InputMatrix, build_inputs
+from solar_forecaster.serving import ServedSolarFarms
 
 from nged_substation_forecast.defs._live_forecast import read_native_nwp
 from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
@@ -114,13 +115,9 @@ def _build(*, fixture: Path, bundle: SolarFarmBundle) -> Run:
     # The `nwp` table gains every past day's run, so a fixture made from an older run would see a
     # fresher one. Reading only up to the fixture's own run reproduces the stale case.
     (fixture_run,) = pl.read_parquet(fixture / "outputs_contract.parquet")["nwp_init_time"].unique()
-    needs = bundle.weather
+    served = ServedSolarFarms(bundle)
     native = read_native_nwp(
-        settings=get_settings(),
-        cells=needs.cells,
-        columns=needs.columns,
-        oldest_init_time=fixture_run - timedelta(days=needs.oldest_run_days),
-        nwp_init_time=fixture_run,
+        settings=get_settings(), needs=served.weather, nwp_init_time=fixture_run
     )
     weather_init_time = choose_weather_run(native)
     assert weather_init_time == fixture_run
@@ -133,7 +130,7 @@ def _build(*, fixture: Path, bundle: SolarFarmBundle) -> Run:
     weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
     calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=weather_to_power.mean)
     # The end-to-end path of the live asset: `prepare`, `run`, and `delivery_rows`.
-    prepared = bundle.prepare(
+    prepared = served.prepare(
         nwp_init_time=day,
         weather_init_time=weather_init_time,
         weather=native,
@@ -141,8 +138,8 @@ def _build(*, fixture: Path, bundle: SolarFarmBundle) -> Run:
     )
     contract = delivery_rows(
         quantiles_mw=prepared.run().quantiles_mw,
-        sites=bundle.sites,
-        release=bundle.release,
+        sites=served.sites,
+        release=served.release,
         model_name=MODEL_NAME,
         experiment_name=_ENTRY.experiment_name,
         weather_init_time=prepared.weather_init_time,

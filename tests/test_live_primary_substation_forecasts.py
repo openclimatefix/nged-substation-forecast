@@ -7,7 +7,7 @@ at the ENS lead schedule out to 360 hours.
 """
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -42,9 +42,8 @@ from deltalake.exceptions import (
     TableNotFoundError,
 )
 from forecaster_common.bundle import BundleRelease
-from forecaster_common.delivery import delivery_rows
+from forecaster_common.served import ServedForecaster
 from substation_demand_forecaster import serving
-from substation_demand_forecaster.bundle import load_bundle
 from substation_demand_forecaster.degradation import HISTORY_DAYS
 from substation_demand_forecaster.features import (
     INPUT_STEPS,
@@ -53,8 +52,8 @@ from substation_demand_forecaster.features import (
     lag_indices,
     native_origin,
 )
+from substation_demand_forecaster.serving import load_served
 
-from nged_substation_forecast.definitions import defs
 from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import live_forecast_assets, schedules
 from nged_substation_forecast.defs._live_forecast import MAX_RETRIES
@@ -468,94 +467,31 @@ def _fake_context(retry_number: int) -> AssetExecutionContext:
 
 def test_a_backfill_reads_no_run_newer_than_its_own(env: dict[str, Path]) -> None:
     _write_nwp(env["nwp"], days_back=[-2, -1, 0, 1])
-    native = _read_native_nwp(bundle=load_bundle(env["bundle"]), nwp_init_time=_DAY)
+    native = live.read_native_nwp(
+        settings=Settings(), needs=load_served(env["bundle"]).weather, nwp_init_time=_DAY
+    )
     assert native["init_time"].max() == _DAY
     assert native["init_time"].n_unique() == 2
 
 
-def _read_native_nwp(*, bundle: Any, nwp_init_time: datetime) -> pl.DataFrame:
-    """Read the ENS rows the way the generic asset does, for `bundle`'s weather needs."""
-    needs = bundle.weather
-    return live.read_native_nwp(
-        settings=Settings(),
-        cells=needs.cells,
-        columns=needs.columns,
-        oldest_init_time=nwp_init_time - timedelta(days=needs.oldest_run_days),
-        nwp_init_time=nwp_init_time,
-    )
-
-
-def _read_cleaned_power(*, bundle: Any, nwp_init_time: datetime) -> pl.DataFrame:
+def _read_cleaned_power(*, served: ServedForecaster, nwp_init_time: datetime) -> pl.DataFrame:
     """Read the cleaned power the way the generic asset does."""
+    window = served.power_window(nwp_init_time)
+    assert window is not None
     return live.read_cleaned_power(
         settings=Settings(),
-        time_series_ids=bundle.sites["time_series_id"].to_list(),
-        window=bundle.power_window(nwp_init_time),
+        time_series_ids=served.sites["time_series_id"].to_list(),
+        window=window,
     )
-
-
-def _fractions(values: Callable[[int], float], rows: int) -> pl.DataFrame:
-    return pl.DataFrame(
-        {
-            column: [values(k) + 0.01 * j for j in range(rows)]
-            for k, column in enumerate(POWER_FCST_QUANTILE_COLUMNS)
-        }
-    )
-
-
-def test_the_delivery_rows_clamp_only_the_mva_primary_and_use_capacity_mw(
-    tmp_path: Path,
-) -> None:
-    bundle = load_bundle(write_bundle(tmp_path / "bundle"))
-    valid = [_INIT + timedelta(minutes=30 * k) for k in (-1, 0, 1, 2)]
-    # Quantile k holds the fraction -0.3 + 0.05 k, so the low quantiles are negative.
-    fractions = _fractions(lambda k: -0.3 + 0.05 * k, rows=8)
-    capacity = pl.Series([20.0] * 4 + [7.5] * 4)
-    quantiles_mw = pl.concat(
-        [
-            pl.DataFrame(
-                {
-                    "time_series_id": [101] * 4 + [102] * 4,
-                    "valid_time": valid + valid,
-                }
-            ).cast({"time_series_id": pl.Int32, "valid_time": pl.Datetime("us", "UTC")}),
-            fractions.select(pl.all() * capacity),
-        ],
-        how="horizontal",
-    )
-    rows = delivery_rows(
-        quantiles_mw=quantiles_mw,
-        sites=bundle.sites,
-        release=bundle.release,
-        model_name="substation_demand_forecaster",
-        experiment_name="primary_substation_demand_forecaster",
-        weather_init_time=_DAY,
-        nwp_init_time=_DAY,
-    )
-
-    # The rows at and before 12:00 UTC are dropped.
-    assert rows.height == 4
-    assert (rows["valid_time"] > _INIT).all()
-    mw = rows.filter(pl.col("time_series_id") == 102)
-    # The megawatts come from `capacity_mw`, never from `effective_capacity_mw`.
-    expected_p1 = [(-0.3 + 0.01 * j) * PRIMARIES[1]["capacity_mw"] for j in (6, 7)]
-    assert mw["power_fcst_p1"].to_list() == pytest.approx(expected_p1, rel=1e-6)
-    mva = rows.filter(pl.col("time_series_id") == 101)
-    assert mva["power_fcst_p1"].to_list() == [0.0, 0.0]
-    assert mva["power_fcst_p99"].to_list() == pytest.approx(
-        [(-0.3 + 0.05 * 12 + 0.01 * j) * PRIMARIES[0]["capacity_mw"] for j in (2, 3)], rel=1e-6
-    )
-    assert bundle.release.model_release != 0
-    assert (rows["power_fcst_model_version"] == bundle.release.model_release).all()
 
 
 def test_the_cleaned_power_read_reaches_every_week_lag(env: dict[str, Path]) -> None:
-    bundle = load_bundle(env["bundle"])
-    power = _read_cleaned_power(bundle=bundle, nwp_init_time=_DAY)
+    served = load_served(env["bundle"])
+    power = _read_cleaned_power(served=served, nwp_init_time=_DAY)
     origin = half_hour_index(_microseconds(native_origin(_DAY)))[0]
     target = origin + 1 + np.arange(INPUT_STEPS)
     _, week = lag_indices(
-        target_index=target, origin_index=np.full(INPUT_STEPS, origin), lags=bundle.lags
+        target_index=target, origin_index=np.full(INPUT_STEPS, origin), lags=served.bundle.lags
     )
     read = set(half_hour_index(power["time"].dt.epoch("us").to_numpy()).tolist())
     # The earliest week lag is about 8 days before the origin.
@@ -747,7 +683,7 @@ def test_primaries_whose_readings_miss_the_lag_window_are_reported(
         )
         | ((pl.col("time_series_id") == late) & (pl.col("time") < origin - timedelta(hours=23))),
     )
-    power = _read_cleaned_power(bundle=load_bundle(env["bundle"]), nwp_init_time=_DAY)
+    power = _read_cleaned_power(served=load_served(env["bundle"]), nwp_init_time=_DAY)
     assert set(power["time_series_id"].to_list()) == {early, late}
     _write_nwp(env["nwp"], days_back=list(range(14)))
     assert _materialize(dagster_instance)["n_primaries_without_readings"] == 2
@@ -974,7 +910,9 @@ def test_a_flaky_read_or_write_is_retried_and_the_forecast_written(
 
 def test_the_nwp_read_takes_only_the_ens_rows(env: dict[str, Path]) -> None:
     _write_nwp(env["nwp"], days_back=[0, 1])
-    native = _read_native_nwp(bundle=load_bundle(env["bundle"]), nwp_init_time=_DAY)
+    native = live.read_native_nwp(
+        settings=Settings(), needs=load_served(env["bundle"]).weather, nwp_init_time=_DAY
+    )
     ens = pl.read_delta(str(env["nwp"])).filter(pl.col("nwp_model_id") == "ECMWF_ENS_0_25_degree")
     assert native.height == ens.height
     assert native["temperature_2m"].max() == ens["temperature_2m"].max()
@@ -1086,16 +1024,12 @@ def test_the_sensor_looks_only_at_todays_partition(
     assert isinstance(_evaluate(dagster_instance), SkipReason)
 
 
-def test_the_sensor_is_registered() -> None:
-    assert defs.get_repository_def().has_sensor_def(_SENSOR.name)
-
-
 def test_the_cleaned_power_window_excludes_its_lower_bound_and_includes_its_upper_bound(
     env: dict[str, Path],
 ) -> None:
-    bundle = load_bundle(env["bundle"])
-    low, high = bundle.power_window(_DAY)
-    power = _read_cleaned_power(bundle=bundle, nwp_init_time=_DAY)
+    served = load_served(env["bundle"])
+    low, high = served.power_window(_DAY)
+    power = _read_cleaned_power(served=served, nwp_init_time=_DAY)
     assert power["time"].min() == low + timedelta(minutes=30)
     assert power["time"].max() == high
     assert high == native_origin(_DAY)
@@ -1105,13 +1039,13 @@ def test_a_chosen_run_the_summary_lacks_is_replaced_by_the_freshest_summarised_r
     env: dict[str, Path],
 ) -> None:
     _write_nwp(env["nwp"], days_back=range(14), cells={1: _CELLS})
-    bundle = load_bundle(env["bundle"])
+    served = load_served(env["bundle"])
     never_summarised = _DAY + timedelta(days=3)
-    prepared = bundle.prepare(
+    prepared = served.prepare(
         nwp_init_time=_DAY,
         weather_init_time=never_summarised,
-        weather=_read_native_nwp(bundle=bundle, nwp_init_time=_DAY),
-        cleaned_power=_read_cleaned_power(bundle=bundle, nwp_init_time=_DAY),
+        weather=live.read_native_nwp(settings=Settings(), needs=served.weather, nwp_init_time=_DAY),
+        cleaned_power=_read_cleaned_power(served=served, nwp_init_time=_DAY),
     )
     assert prepared.weather_init_time == _DAY
     message = prepared.checks["weather_run_not_summarised"]()

@@ -1,31 +1,41 @@
 """The Primary substation forecast as the live service runs it: what it reads, prepares, and runs.
 
-`PrimarySubstationBundle` satisfies `forecaster_common.served.ServedForecaster` by calling the
-functions here. `prepare_forecast` builds the 60 input columns and the degradation checks, and the
-closure it returns runs the neural network.
+`ServedPrimaries` wraps a `PrimarySubstationBundle` and satisfies
+`forecaster_common.served.ServedForecaster`. `prepare_forecast` builds the 60 input columns and the
+degradation checks, and the closure it returns runs the neural network.
 """
 
 import math
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
+from pathlib import Path
 from typing import Final
 
 import numpy as np
+import patito as pt
 import polars as pl
 from contracts.common import DELIVERY_QUANTILES
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from contracts.weather_schemas import ECMWF_ENS_LEAD_TIME_HOURS
+from forecaster_common.bundle import BundleRelease
 from forecaster_common.served import (
     Checks,
     Metadata,
     PreparedForecast,
     ServedForecast,
+    ServedSites,
     WeatherNeeds,
 )
 
-from substation_demand_forecaster.bundle import PUBLICATION_DELAY, PrimarySubstationBundle
+from substation_demand_forecaster.bundle import (
+    PUBLICATION_DELAY,
+    PrimarySubstationBundle,
+    load_servable_bundle,
+)
 from substation_demand_forecaster.degradation import (
     DAY_LAG_MISSING,
+    FALLBACK,
     WEEK_LAG_MISSING,
     describe_history_run_faults,
     expected_weather_uncovered_message,
@@ -67,8 +77,6 @@ back at most."""
 WEATHER_COLUMNS: Final[tuple[str, ...]] = (*SOURCE_COLUMNS.values(), *WIND_COMPONENTS)
 """Every `nwp` column the forecast reads."""
 
-FALLBACK: Final[str] = "training-mean weather"
-
 
 def weather_needs(bundle: PrimarySubstationBundle) -> WeatherNeeds:
     """Return what the forecast reads from the `nwp` table, in the Primaries' H3 cells."""
@@ -86,9 +94,76 @@ def power_window(nwp_init_time: datetime) -> tuple[datetime, datetime]:
     return origin - POWER_HISTORY, origin
 
 
+@dataclass(frozen=True)
+class ServedPrimaries:
+    """A `PrimarySubstationBundle` as `forecaster_common.served.ServedForecaster`."""
+
+    bundle: PrimarySubstationBundle
+
+    @property
+    def release(self) -> BundleRelease:
+        """Which refit of which research code the bundle is."""
+        return self.bundle.release
+
+    @property
+    def weather(self) -> WeatherNeeds:
+        """What the forecast reads from the `nwp` table: the Primaries' cells."""
+        return weather_needs(self.bundle)
+
+    @property
+    def sites(self) -> pt.DataFrame[ServedSites]:
+        """The Primaries in the standard sites frame, with no upper bound on the quantiles."""
+        return ServedSites.validate(
+            self.bundle.primaries.select(
+                "time_series_id",
+                "capacity_mw",
+                "unit",
+                max_fraction_of_capacity=pl.lit(None, dtype=pl.Float64),
+            )
+        )
+
+    def power_window(self, nwp_init_time: datetime) -> tuple[datetime, datetime]:
+        """Return the window `(lo, hi]` of cleaned power the lags read, up to the native origin."""
+        return power_window(nwp_init_time)
+
+    def prepare(
+        self,
+        *,
+        nwp_init_time: datetime,
+        weather_init_time: datetime | None,
+        weather: pl.DataFrame | None,
+        cleaned_power: pl.DataFrame | None,
+    ) -> PreparedForecast:
+        """Build the 60 input columns of one forecast; see `prepare_forecast`."""
+        return prepare_forecast(
+            bundle=self.bundle,
+            needs=self.weather,
+            nwp_init_time=nwp_init_time,
+            weather_init_time=weather_init_time,
+            weather=weather,
+            cleaned_power=cleaned_power,
+        )
+
+
+def load_served(path: Path) -> ServedPrimaries:
+    """Read the bundle in a directory, and wrap it for the live service.
+
+    Args:
+        path: The bundle directory, holding `manifest.json`.
+
+    Returns:
+        The bundle `load_servable_bundle` reads.
+
+    Raises:
+        ValueError: For the reasons `load_servable_bundle` raises it.
+    """
+    return ServedPrimaries(load_servable_bundle(path))
+
+
 def prepare_forecast(
     *,
     bundle: PrimarySubstationBundle,
+    needs: WeatherNeeds,
     nwp_init_time: datetime,
     weather_init_time: datetime | None,
     weather: pl.DataFrame | None,
@@ -104,6 +179,7 @@ def prepare_forecast(
 
     Args:
         bundle: The bundle.
+        needs: What the forecast reads from the `nwp` table, which `weather_needs` returns.
         nwp_init_time: The day's 00Z run.
         weather_init_time: The run the asset chose, or `None`.
         weather: The native ENS rows of the Primaries' cells, for the day's run and the 14 runs
@@ -130,13 +206,16 @@ def prepare_forecast(
         weather_init_time=used,
     )
     expected_rows = build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=nwp_init_time)
-    needs = weather_needs(bundle)
 
     @cache
     def history_faults() -> dict[datetime, list[str]]:
         return describe_history_run_faults(
             native=weather, nwp_init_time=nwp_init_time, weather=needs
         )
+
+    @cache
+    def missing() -> list[datetime]:
+        return missing_history_runs(native=weather, nwp_init_time=nwp_init_time)
 
     @cache
     def silent() -> list[int]:
@@ -147,7 +226,7 @@ def prepare_forecast(
             chosen=weather_init_time, used=used, nwp_init_time=nwp_init_time
         ),
         "history_runs_missing": lambda: history_runs_missing_message(
-            missing=missing_history_runs(native=weather, nwp_init_time=nwp_init_time),
+            missing=missing(),
             nwp_init_time=nwp_init_time,
         ),
         "history_run_incomplete": lambda: history_run_incomplete_message(
@@ -162,10 +241,7 @@ def prepare_forecast(
         ),
     }
     metadata: Metadata = {
-        "missing_history_runs": lambda: ", ".join(
-            init.date().isoformat()
-            for init in missing_history_runs(native=weather, nwp_init_time=nwp_init_time)
-        ),
+        "missing_history_runs": lambda: ", ".join(init.date().isoformat() for init in missing()),
         "incomplete_history_runs": lambda: ", ".join(
             init.date().isoformat() for init in history_faults()
         ),

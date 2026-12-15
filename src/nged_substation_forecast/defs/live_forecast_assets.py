@@ -12,8 +12,6 @@ it writes a forecast every day whatever its weather input does.
 """
 
 from collections.abc import Callable
-from datetime import timedelta
-from functools import partial
 
 from contracts.settings import Settings
 from dagster import AssetExecutionContext, AssetsDefinition, MaterializeResult, asset
@@ -69,21 +67,10 @@ def _run_checks(
             context=context,
             asset_name=entry.asset_name,
             what=f"run the {kind} check",
-            report=partial(
-                _report_check,
-                context=context,
-                settings=settings,
-                entry=entry,
-                kind=kind,
-                check=check,
+            report=lambda kind=kind, check=check: _report_check(
+                context=context, settings=settings, entry=entry, kind=kind, check=check
             ),
         )
-
-
-def _store(
-    values: dict[str, MetadataValue], key: str, compute: Callable[[], MetadataValue]
-) -> None:
-    values[key] = compute()
 
 
 def _evaluate_metadata(
@@ -97,13 +84,17 @@ def _evaluate_metadata(
     for key, value in metadata.items():
         if isinstance(value, str | int | float | bool):
             values[key] = value
-        else:
-            guarded(
-                context=context,
-                asset_name=entry.asset_name,
-                what=f"compute the {key} metadata",
-                report=partial(_store, values, key, value),
-            )
+            continue
+
+        def store(key: str = key, compute: Callable[[], MetadataValue] = value) -> None:
+            values[key] = compute()
+
+        guarded(
+            context=context,
+            asset_name=entry.asset_name,
+            what=f"compute the {key} metadata",
+            report=store,
+        )
     return values
 
 
@@ -126,31 +117,40 @@ def forecast_partition(
     settings = Settings()
     asset_name = entry.asset_name
     nwp_init_time = partition_nwp_init_time(context.partition_key)
-    bundle = entry.load_bundle(bundle_directory(entry=entry, settings=settings))
+    bundle = entry.load_served(bundle_directory(entry=entry, settings=settings))
     refuse_a_forecast_before_the_refit_time(
         asset_name=asset_name, release=bundle.release, partition_key=context.partition_key
     )
     sites = bundle.sites
     needs = bundle.weather
     window = bundle.power_window(nwp_init_time)
-    weather = (
-        None
-        if needs is None
-        else retry_transient_io(
+    # The reports that need only the bundle and the native rows come before `prepare`, so a
+    # `prepare` that raises still leaves their events.
+    checks: Checks = {
+        "bundle_stale": lambda: stale_bundle_message(
+            release=bundle.release, nwp_init_time=nwp_init_time
+        )
+    }
+    weather = None
+    weather_init_time = None
+    if needs is not None:
+        weather = retry_transient_io(
             context=context,
             asset_name=asset_name,
             nwp_init_time=nwp_init_time,
             what="read the nwp table",
             retried=TRANSIENT_READ_ERRORS,
             call=lambda: read_native_nwp(
-                settings=settings,
-                cells=needs.cells,
-                columns=needs.columns,
-                oldest_init_time=nwp_init_time - timedelta(days=needs.oldest_run_days),
-                nwp_init_time=nwp_init_time,
+                settings=settings, needs=needs, nwp_init_time=nwp_init_time
             ),
         )
-    )
+        weather_init_time = choose_weather_run(weather)
+        checks |= weather_checks(
+            native=weather,
+            nwp_init_time=nwp_init_time,
+            weather_init_time=weather_init_time,
+            needs=needs,
+        )
     cleaned_power = (
         None
         if window is None
@@ -165,21 +165,6 @@ def forecast_partition(
             ),
         )
     )
-    # The reports that need only the bundle and the native rows come before `prepare`, so a
-    # `prepare` that raises still leaves their events.
-    checks: Checks = {
-        "bundle_stale": lambda: stale_bundle_message(
-            release=bundle.release, nwp_init_time=nwp_init_time
-        )
-    }
-    weather_init_time = None if weather is None else choose_weather_run(weather)
-    if needs is not None and weather is not None:
-        checks |= weather_checks(
-            native=weather,
-            nwp_init_time=nwp_init_time,
-            weather_init_time=weather_init_time,
-            needs=needs,
-        )
     _run_checks(context=context, settings=settings, entry=entry, checks=checks)
     prepared = bundle.prepare(
         nwp_init_time=nwp_init_time,

@@ -6,7 +6,7 @@ writes to `power_forecasts`. Each helper takes the asset's name, so the Sentry t
 and retry names the asset at fault.
 """
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
@@ -32,6 +32,7 @@ from deltalake.exceptions import (
 )
 from forecaster_common.bundle import BundleRelease
 from forecaster_common.delivery import FORECAST_INIT_HOUR_UTC
+from forecaster_common.served import WeatherNeeds
 from nged_data.storage import scan_cleaned_power
 
 from nged_substation_forecast._sentry import (
@@ -78,27 +79,22 @@ def partition_nwp_init_time(partition_key: str) -> datetime:
 
 
 def read_native_nwp(
-    *,
-    settings: Settings,
-    cells: Collection[int],
-    columns: Sequence[str],
-    oldest_init_time: datetime,
-    nwp_init_time: datetime,
+    *, settings: Settings, needs: WeatherNeeds, nwp_init_time: datetime
 ) -> pl.DataFrame:
     """Return the native ENS rows of the day's run and the older runs, in the sites' cells.
 
     Args:
         settings: The settings naming the `nwp` table.
-        cells: The H3 cells of the asset's sites.
-        columns: The weather columns to read.
-        oldest_init_time: The oldest run to read.
+        needs: The cells and weather columns to read, and how many days of older runs.
         nwp_init_time: The day's 00Z run.
 
     Returns:
-        The `nwp` table's `h3_index`, `init_time`, `ensemble_member`, `valid_time`, and `columns`,
-        for runs initialised from `oldest_init_time` up to `nwp_init_time`. Runs initialised later,
-        which a backfill can see, are left out.
+        The `nwp` table's `h3_index`, `init_time`, `ensemble_member`, `valid_time`, and
+        `needs.columns`, for runs initialised from `needs.oldest_run_days` days before
+        `nwp_init_time` up to `nwp_init_time`. Runs initialised later, which a backfill can see,
+        are left out.
     """
+    oldest_init_time = nwp_init_time - timedelta(days=needs.oldest_run_days)
     return (
         pl.scan_delta(
             settings.nwp_data_path, storage_options=typeddict_to_dict(settings.storage_options)
@@ -106,9 +102,9 @@ def read_native_nwp(
         .filter(
             pl.col("nwp_model_id") == ENS_MODEL_ID,
             pl.col("init_time").is_between(oldest_init_time, nwp_init_time),
-            pl.col("h3_index").is_in(list(cells)),
+            pl.col("h3_index").is_in(list(needs.cells)),
         )
-        .select("h3_index", "init_time", "ensemble_member", "valid_time", *columns)
+        .select("h3_index", "init_time", "ensemble_member", "valid_time", *needs.columns)
         .collect()
     )
 

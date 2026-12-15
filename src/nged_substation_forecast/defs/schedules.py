@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import Final
 
 from dagster import (
     AssetKey,
@@ -168,10 +168,8 @@ normally written the day's 00Z run."""
 
 @dataclass(frozen=True)
 class LiveForecastWiring:
-    """The job, schedule, and rerun sensor of one live forecast asset."""
+    """The schedule and rerun sensor of one live forecast asset."""
 
-    job: Any
-    """What `define_asset_job` returns, a type that `dagster` exports under no public name."""
     schedule: ScheduleDefinition
     rerun_sensor: SensorDefinition | None
     """`None` for a forecaster that reads no weather, which has no day's run to wait for."""
@@ -207,7 +205,7 @@ def live_forecast_wiring(entry: LiveForecaster) -> LiveForecastWiring:
         return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
 
     if not entry.reads_weather:
-        return LiveForecastWiring(job=job, schedule=forecast_schedule, rerun_sensor=None)
+        return LiveForecastWiring(schedule=forecast_schedule, rerun_sensor=None)
 
     @sensor(
         name=f"rerun_{asset_name}_on_the_day_run",
@@ -218,7 +216,7 @@ def live_forecast_wiring(entry: LiveForecaster) -> LiveForecastWiring:
     def rerun_sensor(context: SensorEvaluationContext) -> RunRequest | SkipReason:
         return _rerun_on_the_day_run(context=context, asset_name=asset_name)
 
-    return LiveForecastWiring(job=job, schedule=forecast_schedule, rerun_sensor=rerun_sensor)
+    return LiveForecastWiring(schedule=forecast_schedule, rerun_sensor=rerun_sensor)
 
 
 LIVE_FORECAST_WIRING: Final[dict[str, LiveForecastWiring]] = {

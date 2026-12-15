@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 import numpy as np
-import patito as pt
 import polars as pl
 import torch
 from forecaster_common.bundle import (
@@ -24,7 +23,6 @@ from forecaster_common.bundle import (
     read_bundle_header,
     read_json,
 )
-from forecaster_common.served import PreparedForecast, ServedSites, WeatherNeeds
 
 KIND: Final[str] = "primary_substation_nn_v1"
 """The manifest's component `kind` of the one neural network this package implements."""
@@ -180,54 +178,6 @@ class PrimarySubstationBundle:
     seeds: tuple[int, ...]
     weights: tuple[dict[str, torch.Tensor], ...]
     """Each seed's tensors, keyed by their `state_dict` names, in `seeds` order."""
-
-    # `forecaster_common.served.ServedForecaster` is satisfied by the members below. They import
-    # `substation_demand_forecaster.serving` inside the method, because that module imports the
-    # features, which import this module.
-
-    @property
-    def weather(self) -> WeatherNeeds:
-        """What the forecast reads from the `nwp` table: the Primaries' cells."""
-        from substation_demand_forecaster.serving import weather_needs
-
-        return weather_needs(self)
-
-    @property
-    def sites(self) -> pt.DataFrame[ServedSites]:
-        """The Primaries in the standard sites frame, with no upper bound on the quantiles."""
-        return ServedSites.validate(
-            self.primaries.select(
-                "time_series_id",
-                "capacity_mw",
-                "unit",
-                max_fraction_of_capacity=pl.lit(None, dtype=pl.Float64),
-            )
-        )
-
-    def power_window(self, nwp_init_time: datetime) -> tuple[datetime, datetime]:
-        """Return the window `(lo, hi]` of cleaned power the lags read, up to the native origin."""
-        from substation_demand_forecaster.serving import power_window
-
-        return power_window(nwp_init_time)
-
-    def prepare(
-        self,
-        *,
-        nwp_init_time: datetime,
-        weather_init_time: datetime | None,
-        weather: pl.DataFrame | None,
-        cleaned_power: pl.DataFrame | None,
-    ) -> PreparedForecast:
-        """Build the 60 input columns of one forecast; see `serving.prepare_forecast`."""
-        from substation_demand_forecaster.serving import prepare_forecast
-
-        return prepare_forecast(
-            bundle=self,
-            nwp_init_time=nwp_init_time,
-            weather_init_time=weather_init_time,
-            weather=weather,
-            cleaned_power=cleaned_power,
-        )
 
 
 def _check_shared_constants(*, shared: dict[str, Any]) -> None:
