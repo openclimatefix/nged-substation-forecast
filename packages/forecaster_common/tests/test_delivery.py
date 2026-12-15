@@ -130,3 +130,12 @@ def test_a_time_series_the_bundle_does_not_list_raises_naming_the_forecaster() -
     sites = _sites((1, 10.0, "MW", None))
     with pytest.raises(ValueError, match=rf"{_NAME} forecast time series \[2\]"):
         _deliver(_quantiles((1, _FIRST, 1.0), (2, _FIRST, 1.0)), sites)
+
+
+@pytest.mark.parametrize("max_fraction_of_capacity", [1.025, None])
+def test_a_nan_quantile_stays_nan_and_the_validation_rejects_it(
+    max_fraction_of_capacity: float | None,
+) -> None:
+    sites = _sites((1, 10.0, "MW", max_fraction_of_capacity))
+    with pytest.raises(pt.exceptions.DataFrameValidationError):
+        _deliver(_quantiles((1, _FIRST, float("nan"))), sites)

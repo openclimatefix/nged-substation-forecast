@@ -6,6 +6,7 @@ The ``nwp`` table holds two members of each daily 00Z run on the two Primaries' 
 at the ENS lead schedule out to 360 hours.
 """
 
+import dataclasses
 import logging
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -497,6 +498,31 @@ def test_the_cleaned_power_read_reaches_every_week_lag(env: dict[str, Path]) -> 
     # The earliest week lag is about 8 days before the origin.
     assert origin - week.min() > 7 * STEPS_PER_DAY
     assert set(week.tolist()) <= read
+
+
+def test_an_mva_primary_is_written_at_or_above_zero_and_a_mw_primary_keeps_a_negative_quantile(
+    env: dict[str, Path],
+    dagster_instance: DagsterInstance,
+    degradations: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_forecast = serving.forecast
+
+    def every_quantile_is_negative(**kwargs: Any) -> Any:
+        out = original_forecast(**kwargs)
+        return dataclasses.replace(out, mean=np.full_like(out.mean, -0.5))
+
+    monkeypatch.setattr(serving, "forecast", every_quantile_is_negative)
+    _write_nwp(env["nwp"], days_back=list(range(14)))
+    _materialize(dagster_instance)
+
+    rows = pl.read_delta(str(env["forecasts"]))
+    mva_primary, mw_primary = (primary["time_series_id"] for primary in PRIMARIES)
+    assert [primary["unit"] for primary in PRIMARIES] == ["MVA", "MW"]
+    mva = rows.filter(pl.col("time_series_id") == mva_primary)
+    mw = rows.filter(pl.col("time_series_id") == mw_primary)
+    assert mva.select(pl.min_horizontal(POWER_FCST_QUANTILE_COLUMNS).min()).item() == 0.0
+    assert mw.select(pl.col(POWER_FCST_QUANTILE_COLUMNS[0]).max() < 0.0).item()
 
 
 def test_the_written_quantiles_are_the_seed_mean_times_capacity(

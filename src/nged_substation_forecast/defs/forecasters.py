@@ -64,7 +64,9 @@ degradation names the Sentry issue:
   judged cell by cell. The forecast uses the values present and the report names the faults.
 - ``weather_run_not_summarised``: the run chosen has a row more than 9 hours after its
   initialisation but none after its native origin that the ENS summary keeps. The forecast uses
-  the freshest run that the summary holds, or average weather.
+  the freshest run that the summary holds, or average weather. The weather checks describe the
+  chosen run, while this report, the rows' ``nwp_init_time``, and the metadata name the run the
+  forecast used.
 - ``history_runs_missing``: a history run, one of the 13 daily runs before the day's run, is
   missing. The thermal-lag and solar-gain columns are computed from the history that remains, as
   research computes them, the lags' expected-weather rows fall back to the next-freshest run, and

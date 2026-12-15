@@ -187,7 +187,7 @@ Three one-time console steps complete the setup:
 2. **Route events by their tags.** `fault_category:run_failed` means a scheduled job failed, so that
    cycle did not run — notify whoever is on for the next business day. Everything else belongs in a
    digest rather than a notification: `degraded_asset:*` (an asset carried on with reduced
-   function, including the [forecast's seven degradation
+   function, including the [forecast's eight degradation
    kinds](operations.md#the-daily-primary-substation-forecast)), `asset_check:*` (at `error` level,
    a check could not evaluate its own inputs, so one signal is unknown rather than bad; at
    `warning` level, a check found a fault in the stored data), and `retrying_asset:*` (a warning
@@ -229,9 +229,9 @@ check-in carries `FORECAST_MONITOR_CONFIG` from `nged_substation_forecast._sentr
 the monitor from that configuration, or updates the existing monitor to match:
 
 - **Schedule**: crontab `0 12 * * *`, timezone UTC, the cadence of
-  `live_primary_substation_forecasts_schedule` and `live_solar_forecasts_schedule`. The test
-  `test_monitor_config_schedule_matches_both_schedules` fails if the monitor's crontab and the two
-  schedules' crontabs drift apart.
+  every live forecast asset's schedule. The test
+  `test_monitor_config_schedule_matches_every_live_forecast_schedule` fails if the monitor's crontab
+  and any of those schedules' crontabs drift apart.
 - **Check-in margin**: 300 minutes. Each asset retries a passing storage fault every 30 minutes
   until about 16:00 UTC. A forecast run then takes a few minutes, so a day whose reads or write kept
   failing can still check in as late as about 16:10 UTC. The margin puts the alarm at 17:00 UTC,
@@ -244,6 +244,11 @@ or margin edited in the Sentry console.** Each monitor appears under **Crons** i
 first production run of its asset that succeeds with `SENTRY_MONITOR_FORECASTS=true` in the task
 definition. Set who is told about a missed check-in on each monitor's page, as step 3 above
 describes.
+
+**Each forecast asset's degradation events share one fingerprint root, `nged-<monitor slug>-degraded`.**
+For example, `live_solar_forecasts` uses `nged-live-solar-forecasts-degraded`. The event adds the
+kind of degradation and the Sentry environment to the root, so a fault that repeats every day stays
+one Sentry issue per kind and environment.
 
 **Only production sends check-ins.** A backfill of a past day sends none, because the check-in says
 that the service is alive today. `SENTRY_MONITOR_FORECASTS` defaults to `false`, so a laptop sends

@@ -70,15 +70,18 @@ def delivery_rows(
     init = nwp_init_time + timedelta(hours=FORECAST_INIT_HOUR_UTC)
     upper_bound = pl.col("max_fraction_of_capacity") * pl.col("capacity_mw")
     bounded = [
-        pl.min_horizontal(
-            pl.when(pl.col("unit") == "MVA")
-            .then(pl.col(column).clip(lower_bound=0.0))
-            .otherwise(pl.col(column)),
-            upper_bound,
-        )
+        # Polars orders NaN above every number, so a NaN must be excluded or it would be clipped.
+        pl.when(upper_bound.is_not_null() & ~floored.is_nan() & (floored > upper_bound))
+        .then(upper_bound)
+        .otherwise(floored)
         .cast(pl.Float32)
         .alias(column)
         for column in POWER_FCST_QUANTILE_COLUMNS
+        for floored in [
+            pl.when(pl.col("unit") == "MVA")
+            .then(pl.col(column).clip(lower_bound=0.0))
+            .otherwise(pl.col(column))
+        ]
     ]
     rows = (
         quantiles_mw.join(
