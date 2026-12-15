@@ -208,6 +208,6 @@ def test_an_incomplete_run_is_judged_whatever_its_age() -> None:
     assert message == (
         f"forecast from an incomplete 2026-04-14 00Z ENS run: no rows in H3 cell(s) [{_CELLS[1]}]."
         " The forecast used what is present: the ensemble mean and spread are those of the"
-        " members with a finite value, a lead missing from every member is interpolated from its"
-        " neighbours, and where an input is still missing the forecast used the fallback."
+        " members with a finite value, and where an input is still missing the forecast used the"
+        " fallback."
     )

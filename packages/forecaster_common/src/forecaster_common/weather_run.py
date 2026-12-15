@@ -156,9 +156,8 @@ def _day_run_incomplete(
     return (
         f"forecast from an incomplete {weather_init_time.date().isoformat()} 00Z ENS run:"
         f" {'; '.join(faults)}. The forecast used what is present: the ensemble mean and spread"
-        " are those of the members with a finite value, a lead missing from every member is"
-        " interpolated from its neighbours, and where an input is still missing the forecast"
-        f" used {needs.fallback}."
+        " are those of the members with a finite value, and where an input is still missing the"
+        f" forecast used {needs.fallback}."
     )
 
 

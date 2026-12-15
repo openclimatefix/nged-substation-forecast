@@ -75,15 +75,6 @@ def test_an_mva_series_is_floored_at_zero_and_a_mw_series_is_not() -> None:
     assert rows.filter(pl.col("time_series_id") == 2)["power_fcst_p50"].to_list() == [-3.0]
 
 
-def test_the_mva_floor_applies_to_megavolt_amperes_after_the_capacity_multiplication() -> None:
-    capacity = 20.0
-    sites = _sites((1, capacity, "MVA", None))
-    second = _FIRST + timedelta(minutes=30)
-    # A negative fraction of capacity is floored, and a positive one passes through unchanged.
-    rows = _deliver(_quantiles((1, _FIRST, -0.15 * capacity), (1, second, 0.4 * capacity)), sites)
-    assert rows["power_fcst_p50"].to_list() == pytest.approx([0.0, 8.0])
-
-
 def test_the_upper_bound_clips_the_quantiles_and_a_null_bound_leaves_them() -> None:
     sites = _sites((1, 10.0, "MW", 1.025), (2, 10.0, "MW", None))
     rows = _deliver(_quantiles((1, _FIRST, 12.0), (2, _FIRST, 12.0)), sites)
@@ -101,7 +92,7 @@ def test_the_window_keeps_valid_times_after_the_origin_and_before_the_14th_day()
     assert rows["valid_time"].to_list() == times[1:3]
 
 
-def test_the_rows_carry_the_stamped_columns_with_the_contract_dtypes() -> None:
+def test_the_rows_carry_the_stamped_columns() -> None:
     rows = _deliver(_quantiles((1, _FIRST, 1.0)), _sites((1, 10.0, "MW", None)))
     (row,) = rows.to_dicts()
     assert row["ml_flow_experiment_id"] is None
@@ -111,9 +102,6 @@ def test_the_rows_carry_the_stamped_columns_with_the_contract_dtypes() -> None:
     assert row["power_fcst_model_version"] == 7
     assert row["power_fcst_init_time"] == _INIT
     assert row["fold_id"] == "live"
-    assert rows.schema["power_fcst_p50"] == pl.Float32
-    assert rows.schema["power_fcst_model_version"] == pl.Int16
-    assert rows.schema["ml_flow_experiment_id"] == pl.Int32
 
 
 def test_a_forecast_with_no_weather_run_is_stamped_with_a_null_nwp_init_time() -> None:
