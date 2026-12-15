@@ -595,8 +595,8 @@ in
 ### Dagster Assets (`src/nged_substation_forecast/defs/assets.py`)
 
 Six production assets. One asset factory, `defs/live_forecast_assets.py`, builds the last two from
-the registry `defs/forecasters.py`, which also derives each job, schedule, rerun sensor, and Sentry
-monitor slug:
+the registry `defs/forecasters.py`. The registry also supplies each Sentry monitor slug, and
+`defs/schedules.py` builds each job, schedule, and rerun sensor from the registry entries:
 
 - `power_time_series_and_metadata` — pulls NGED telemetry from S3, appends to Delta Lake, upserts
   metadata parquet

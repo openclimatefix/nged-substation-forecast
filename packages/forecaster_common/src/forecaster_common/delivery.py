@@ -1,8 +1,8 @@
 """Turn a forecaster's quantiles in megawatts into the validated rows of `power_forecasts`.
 
 Every live forecaster returns its quantiles in megawatts (or megavolt-amperes) at the 13 delivery
-levels. `delivery_rows` bounds them, keeps the 14-day window after the 12:00 UTC origin, and stamps
-the columns that identify the forecast, so the bounds and the stamp live in one place.
+levels. `delivery_rows` bounds the quantiles, keeps the 14-day window after the 12:00 UTC origin,
+and stamps the columns that identify the forecast, so the bounds and the stamp live in one place.
 """
 
 from datetime import datetime, timedelta
@@ -36,10 +36,10 @@ def delivery_rows(
 ) -> pt.DataFrame[PowerForecast]:
     """Return the `PowerForecast` rows of one forecast, at the 12:00 UTC origin.
 
-    Clips each quantile at zero for an `MVA` series, because apparent power cannot be negative,
-    and at `max_fraction_of_capacity` times `capacity_mw` for a series where that is not null. A
-    `MW` series has no lower bound, because a `MW` series can be negative. The clip keeps each
-    row's quantiles in non-decreasing order. The rows keep the valid times strictly after
+    Clips each quantile at zero for an `MVA` series, because apparent power cannot be negative, and
+    at `max_fraction_of_capacity` times `capacity_mw` for a series where `max_fraction_of_capacity`
+    is not null. A `MW` series has no lower bound, because a `MW` series can be negative. The clip
+    keeps each row's quantiles in non-decreasing order. The rows keep the valid times strictly after
     `power_fcst_init_time` and strictly before `FORECAST_HORIZON` after it, in the order of
     `quantiles_mw`.
 
@@ -58,7 +58,8 @@ def delivery_rows(
 
     Raises:
         ValueError: If `quantiles_mw` is empty, or holds a `time_series_id` that is not in
-            `sites`. Either is a bug of ours, not a fault of the outside world.
+            `sites`. An empty `quantiles_mw` and an unknown `time_series_id` are each a bug of ours,
+            not a fault of the outside world.
     """
     if quantiles_mw.is_empty():
         msg = f"{experiment_name} forecast no rows: the bundle holds no sites"

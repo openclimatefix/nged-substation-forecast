@@ -125,8 +125,9 @@ def prepare_forecast(
             before it.
 
     Returns:
-        The neural network's run, which reports the climatology rows the run's age does not
-        explain.
+        The `PreparedForecast`, with no input checks and no metadata. Its `run` runs the neural
+        network and returns the `climatology_rows` check, which reports the climatology rows the
+        run's age does not explain.
 
     Raises:
         ValueError: If `weather` is `None`, which is a bug of ours.

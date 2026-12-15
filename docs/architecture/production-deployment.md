@@ -232,10 +232,10 @@ the Solar farm neural net v1.** One generic asset, in `defs/live_forecast_assets
 live forecast assets from the registry `defs/forecasters.py`, which has one entry for each. The two
 forecasts therefore share their daily partitions, 12:00 UTC schedule and origin, choice of the
 freshest usable 00Z ENS run, rerun sensor, retry, refit-time guard, and stale-bundle report. The
-registry also derives each job, schedule, rerun sensor, and Sentry monitor slug. The asset writes 13
-quantiles in megawatts per half-hour to `power_forecasts` under
-`experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry cron
-monitor, `live-solar-forecasts`.
+registry also supplies each Sentry monitor slug, and `defs/schedules.py` builds each job, schedule,
+and rerun sensor from the registry entries. The asset writes 13 quantiles in megawatts per half-hour
+to `power_forecasts` under `experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and
+checks in to its own Sentry cron monitor, `live-solar-forecasts`.
 
 **The solar forecast reads weather only.** The neural network has no power input, so the asset reads
 no telemetry. A weather run k days old therefore gives a forecast as good as that run's longer

@@ -159,8 +159,10 @@ def weather_run_not_summarised_message(
 ) -> str | None:
     """Return the message for a run the asset chose that the ENS summary does not hold, or `None`.
 
-    A run can have a row more than 9 hours after its initialisation and still contribute no
-    valid time to the summary, which keeps only the valid times after the run's native origin.
+    A run can have a row more than 9 hours after its initialisation and still contribute no valid
+    time to the summary, which keeps only the valid times from the run's native origin, 9 hours
+    after initialisation, to 351 hours after that origin. So the summary misses a chosen run only
+    when every row more than 9 hours after its initialisation lies more than 360 hours after it.
     """
     if chosen is None or chosen == used:
         return None

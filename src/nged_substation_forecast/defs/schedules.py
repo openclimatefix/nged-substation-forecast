@@ -200,6 +200,11 @@ def live_forecast_wiring(entry: LiveForecaster) -> LiveForecastWiring:
         job=job,
         cron_schedule=LIVE_FORECAST_CRON_SCHEDULE,
         execution_timezone="UTC",
+        description=(
+            f"Materialise today's {asset_name} partition daily at 12:00 UTC. The forecast's origin"
+            " is 12:00 UTC, and by then ecmwf_ens_schedule (10:30 UTC) has normally written the"
+            " day's 00Z run."
+        ),
     )
     def forecast_schedule(context: ScheduleEvaluationContext) -> RunRequest:
         return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))

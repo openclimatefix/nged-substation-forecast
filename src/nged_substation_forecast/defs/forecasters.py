@@ -59,14 +59,14 @@ degradation names the Sentry issue:
   forecast is made from average weather: every weather input takes its training mean, and the
   rows' ``nwp_init_time`` is null. Either way the forecast is written, and today's partition
   checks in.
-- ``day_run_incomplete``: the run the forecast used, however old, has fewer than 51 members at a
-  lead, a missing lead, a short run, a missing cell, or a null, NaN, or infinite weather value,
-  judged cell by cell. The forecast uses the values present and the report names the faults.
+- ``day_run_incomplete``: the run the asset chose, however old, has fewer than 51 members at a lead,
+  a missing lead, a short run, a missing cell, or a null, NaN, or infinite weather value, judged
+  cell by cell. The forecast uses the values present and the report names the faults.
 - ``weather_run_not_summarised``: the run chosen has a row more than 9 hours after its
-  initialisation but none after its native origin that the ENS summary keeps. The forecast uses
-  the freshest run that the summary holds, or average weather. The weather checks describe the
-  chosen run, while this report, the rows' ``nwp_init_time``, and the metadata name the run the
-  forecast used.
+  initialisation, but every such row lies more than 360 hours after initialisation, past the last
+  valid time the ENS summary keeps. The forecast uses the freshest run that the summary holds, or
+  average weather. The weather checks describe the chosen run, while this report, the rows'
+  ``nwp_init_time``, and the metadata name the run the forecast used.
 - ``history_runs_missing``: a history run, one of the 13 daily runs before the day's run, is
   missing. The thermal-lag and solar-gain columns are computed from the history that remains, as
   research computes them, the lags' expected-weather rows fall back to the next-freshest run, and
@@ -196,14 +196,14 @@ class LiveForecaster:
 
         The caller adds the kind of degradation and `Settings.sentry_environment`, so that each
         kind in each deployment is one ongoing issue. Each event carries a synthesised exception,
-        which has no stack trace, and its message names the ENS run, so grouping on the message
-        would open a new issue every day.
+        which has no stack trace. The exception's message names the ENS run, so grouping on the
+        message would open a new issue every day.
         """
         return f"nged-{self.monitor_slug}-degraded"
 
     @property
     def reads_weather(self) -> bool:
-        """Whether the asset depends on `ecmwf_ens`, so that a rerun sensor can watch it."""
+        """Whether the asset reads `ecmwf_ens`, whose day's partition a rerun sensor watches."""
         return "ecmwf_ens" in self.deps
 
     @property

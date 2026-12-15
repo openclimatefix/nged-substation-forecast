@@ -173,8 +173,9 @@ def weather_checks(
     Args:
         native: The native ENS rows that `needs` names.
         nwp_init_time: The day's 00Z run.
-        weather_init_time: The run the forecast used, or `None` when no run was usable. The
-            incomplete-run check judges this run, whatever its age.
+        weather_init_time: The run the asset chose with `choose_weather_run`, or `None` when no run
+            was usable. The incomplete-run check judges this run, whatever its age. The forecast may
+            use a different run when the package's ENS summary does not hold the chosen run.
         needs: What the forecaster reads, whose `fallback` the messages name.
 
     Returns:

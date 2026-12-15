@@ -500,6 +500,36 @@ def test_the_cleaned_power_read_reaches_every_week_lag(env: dict[str, Path]) -> 
     assert set(week.tolist()) <= read
 
 
+def test_a_missing_history_run_is_reported_before_an_input_build_that_raises(
+    env: dict[str, Path],
+    dagster_instance: DagsterInstance,
+    degradations: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def build_raises(**kwargs: Any) -> Any:
+        msg = "a history run's rows broke the input build"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(serving, "build_input_matrix", build_raises)
+    _write_nwp(env["nwp"], days_back=[back for back in range(14) if back != 5])
+    result = materialize(
+        [live_primary_substation_forecasts],
+        partition_key=_PARTITION,
+        instance=dagster_instance,
+        raise_on_error=False,
+    )
+
+    assert not result.success
+    # A check that reads the inputs raises too, and is reported without a fingerprint.
+    history = [
+        call
+        for call in degradations
+        if call.get("fingerprint", (None, None))[1] == "history_runs_missing"
+    ]
+    assert len(history) == 1
+    assert "2026-04-12" in str(history[0]["exc"])
+
+
 def test_an_mva_primary_is_written_at_or_above_zero_and_a_mw_primary_keeps_a_negative_quantile(
     env: dict[str, Path],
     dagster_instance: DagsterInstance,

@@ -1,8 +1,9 @@
 """The interface between the live forecast asset and a forecaster package that serves a bundle.
 
-The asset knows Dagster, Delta Lake, Sentry, and the delivery contract. A forecaster package knows
-its bundle, its input columns, and its neural network. A package's adapter around its bundle
-satisfies `ServedForecaster`, and one generic asset drives every package through it.
+The asset knows Dagster, Delta Lake, Sentry, and the delivery contract. A forecaster package
+knows its bundle, its input columns, and its neural network. A package's adapter around its
+bundle satisfies `ServedForecaster`. One generic asset drives every package through
+`ServedForecaster`.
 
 The forecast runs in two phases, so that every input degradation reaches Sentry before the neural
 network runs. `ServedForecaster.prepare` builds the inputs and returns the input checks with a
@@ -140,7 +141,8 @@ class ServedForecaster(Protocol):
         Args:
             nwp_init_time: The day's 00Z run, which sets the forecast's origin.
             weather_init_time: The run the asset chose by `choose_weather_run`, or `None`.
-            weather: The native ENS rows that `weather` names, or `None` when it is `None`.
+            weather: The native ENS rows that the forecaster's `weather` property names, or `None`
+                when that property is `None`.
             cleaned_power: The cleaned power in `power_window`, or `None` when that is `None`.
 
         Returns:

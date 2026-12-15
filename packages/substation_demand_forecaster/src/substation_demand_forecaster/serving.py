@@ -1,8 +1,8 @@
 """The Primary substation forecast as the live service runs it: what it reads, prepares, and runs.
 
 `ServedPrimaries` wraps a `PrimarySubstationBundle` and satisfies
-`forecaster_common.served.ServedForecaster`. `prepare_forecast` builds the 60 input columns and the
-degradation checks, and the closure it returns runs the neural network.
+`forecaster_common.served.ServedForecaster`. `prepare_forecast` returns the degradation checks and
+a closure that runs the neural network, and builds the 60 input columns when they are first read.
 """
 
 import math
@@ -169,7 +169,7 @@ def prepare_forecast(
     weather: pl.DataFrame | None,
     cleaned_power: pl.DataFrame | None,
 ) -> PreparedForecast:
-    """Build the 60 input columns of one forecast, and the checks on them.
+    """Prepare one forecast: the checks on its inputs, and a run that builds the 60 input columns.
 
     The forecast uses the run the asset chose when the ENS summary holds that run. The summary
     keeps only the valid times after a run's native origin, so a run that passed the asset's test
@@ -188,6 +188,7 @@ def prepare_forecast(
 
     Returns:
         The inputs' checks and metadata, the run the forecast uses, and the neural network's run.
+        The 60 input columns are built when a check, a metadata value, or the run first reads them.
 
     Raises:
         ValueError: If `weather` or `cleaned_power` is `None`, which is a bug of ours.
@@ -198,14 +199,22 @@ def prepare_forecast(
     summary = summarise_runs(weather.lazy(), bundle.primaries).collect()
     summarised = set(summary["nwp_init_time"].unique().to_list())
     used = weather_init_time if weather_init_time in summarised else max(summarised, default=None)
-    matrix = build_input_matrix(
-        bundle=bundle,
-        summary=summary,
-        cleaned_power=cleaned_power,
-        nwp_init_time=nwp_init_time,
-        weather_init_time=used,
-    )
-    expected_rows = build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=nwp_init_time)
+
+    # The inputs are built on first use, after the history checks have run, so a history run
+    # whose rows make the build raise has already been reported by name.
+    @cache
+    def matrix() -> InputMatrix:
+        return build_input_matrix(
+            bundle=bundle,
+            summary=summary,
+            cleaned_power=cleaned_power,
+            nwp_init_time=nwp_init_time,
+            weather_init_time=used,
+        )
+
+    @cache
+    def expected_rows() -> ExpectedRows:
+        return build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=nwp_init_time)
 
     @cache
     def history_faults() -> dict[datetime, list[str]]:
@@ -219,7 +228,7 @@ def prepare_forecast(
 
     @cache
     def silent() -> list[int]:
-        return primaries_without_readings(bundle=bundle, matrix=matrix)
+        return primaries_without_readings(bundle=bundle, matrix=matrix())
 
     checks: Checks = {
         "weather_run_not_summarised": lambda: weather_run_not_summarised_message(
@@ -236,7 +245,7 @@ def prepare_forecast(
             silent=silent(), nwp_init_time=nwp_init_time
         ),
         "expected_weather_uncovered": lambda: expected_weather_uncovered_message(
-            n_uncovered=n_uncovered_expected_weather_rows(expected_rows),
+            n_uncovered=n_uncovered_expected_weather_rows(expected_rows()),
             nwp_init_time=nwp_init_time,
         ),
     }
@@ -246,17 +255,17 @@ def prepare_forecast(
             init.date().isoformat() for init in history_faults()
         ),
         "n_uncovered_expected_weather_rows": lambda: n_uncovered_expected_weather_rows(
-            expected_rows
+            expected_rows()
         ),
-        "day_lag_missing_fraction": lambda: float(matrix.raw[:, DAY_LAG_MISSING].mean()),
-        "week_lag_missing_fraction": lambda: float(matrix.raw[:, WEEK_LAG_MISSING].mean()),
+        "day_lag_missing_fraction": lambda: float(matrix().raw[:, DAY_LAG_MISSING].mean()),
+        "week_lag_missing_fraction": lambda: float(matrix().raw[:, WEEK_LAG_MISSING].mean()),
         "n_primaries_without_readings": lambda: len(silent()),
     }
     return PreparedForecast(
         checks=checks,
         metadata=metadata,
         weather_init_time=used,
-        run=lambda: run_forecast(bundle=bundle, matrix=matrix, expected_rows=expected_rows),
+        run=lambda: run_forecast(bundle=bundle, matrix=matrix(), expected_rows=expected_rows()),
     )
 
 
