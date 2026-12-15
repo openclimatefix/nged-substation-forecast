@@ -21,14 +21,15 @@ copy is made.
 2. One package shape: `KIND`, `MODEL_NAME`, `load_bundle(path)`, and a `<Name>Bundle` class with a
    `release` field.
 3. A forecaster interface, `forecaster_common.served.ServedForecaster`, a `typing.Protocol` that
-   each loaded bundle satisfies. The bundle says which inputs it needs and offers
-   `forecast(...)`, which returns the quantiles in megawatts, the weather run used, and the
-   degradation checks as data. Packages hold no Dagster or Sentry code.
+   each loaded bundle satisfies. The bundle says which inputs it needs, `prepare(...)` builds the
+   inputs and returns the input degradation checks, and `forecast(...)` returns the quantiles in
+   megawatts and any output checks. Degradations are returned as data; packages hold no Dagster
+   or Sentry code.
 4. A forecaster registry, `nged_substation_forecast.forecasters.LIVE_FORECASTERS`, holding one
    `LiveForecaster` entry per forecaster, and one generic asset factory,
    `defs/live_forecast_assets.py`, that builds every live forecast asset from its entry: load the
-   bundle, read the inputs it declares, call `forecast`, run each degradation check under
-   `guarded`, stamp and write the rows. The schedules, jobs, rerun sensors, Sentry names,
+   bundle, read the inputs it declares, call `prepare`, run the input checks under `guarded`, call
+   `forecast`, run its checks, stamp and write the rows. The schedules, jobs, rerun sensors, Sentry names,
    `scripts/deploy/verify_bundle.py`, and the tests that list forecasters all read the registry.
 5. One bundles directory. The image carries every bundle under `/app/bundles/<name>/`, and
    `Settings` holds one `bundles_path` instead of one path per forecaster. The build script takes
@@ -102,108 +103,138 @@ credits are low.
 
 **The interface sits between the Dagster asset and the forecaster package.** The asset knows
 Dagster, Delta, Sentry, and the delivery contract; the package knows its bundle, its features, and
-its neural network. Today each asset mixes both; after PR b each package exposes one object that
-satisfies a `typing.Protocol`, and one generic asset drives every package the same way. The
-protocol is structural, not a parent class: each package's bundle class satisfies it by having the
-right attributes and methods, and each loader is composed from the shared functions of PR a. A
-parent class holding the bundle loading was rejected, because beyond the manifest header the
-loaders share nothing, and a template method would hide each loader's order behind hooks.
+its neural network. Today each asset mixes both; after PR b each package's bundle class satisfies
+one `typing.Protocol`, and one generic asset drives every package the same way. The protocol is
+structural, not a parent class: each bundle class satisfies it by having the right attributes and
+methods, and each loader is composed from the shared functions of PR a. A parent class holding the
+bundle loading was rejected, because beyond the manifest header the loaders share nothing, and a
+template method would hide each loader's order behind hooks.
+
+**The forecast runs in two phases, so every input degradation reaches Sentry before the neural
+network runs.** Today the Primary substation asset sends its seven reports before the forward pass,
+so a forward pass that raises on degraded input still leaves a Sentry event naming the cause. A
+single `forecast()` returning every check afterwards would lose those events, which breaks the rule
+that telemetry names the fault. The protocol therefore splits the work at the same point:
+`prepare` builds the inputs and returns the input checks, the asset runs those checks, then
+`forecast` runs the neural network and returns any output checks.
 
 **`forecaster_common/served.py`** (new, no Dagster, no Delta reads):
 
 - `Degradation` (frozen): `kind` (for example `"day_run_missing"`) and `message`. The message
   omits the asset name; the asset prepends `f"{asset_name} "`, which reproduces today's text,
-  because every message today starts with `f"{ASSET_NAME} "`.
+  because every message today, including the stale-bundle report's, starts with that prefix.
+- `CheckOutcome` (frozen): `degradation` (`Degradation | None`) and `metadata` (the run-metadata
+  keys the check contributes, such as `incomplete_history_runs`).
 - `DegradationCheck` (frozen): `what` (completing "Could not ...", as `guarded` takes today) and
-  `check: Callable[[], Degradation | None]`. A check returns `None` when nothing is degraded.
+  `check: Callable[[], CheckOutcome]`. **Every check computes its values inside `check()`, never
+  in `prepare` or `forecast`,** so a bug in that computation is caught by `guarded` as today. A
+  check that fails under `guarded` contributes no metadata, and the Sentry event carries its stack
+  trace.
+- `InputWindow` (frozen): `oldest_weather_run` (the earliest 00Z run to read, today 14 days before
+  the day's run for the Primaries and 13 for the farms), `weather_columns`, `h3_cells`, and
+  `power` (`tuple[datetime, datetime] | None`: the half-open window of cleaned power to read for
+  `time_series_ids`, computed from the package's own native origin; `None` for solar).
+- `PreparedForecast[InputsT]` (frozen, generic): `weather_init_time` (`datetime | None`),
+  `inputs` (the package's own input object, opaque to the asset), `checks`
+  (`tuple[DegradationCheck, ...]`), and `metadata` (plain values computed outside any check, which
+  today are computed unguarded too, such as `missing_history_runs` and
+  `n_primaries_without_readings`).
 - `ServedForecast` (frozen): `quantiles` (a frame of `time_series_id`, `valid_time`, and the 13
-  delivery quantile columns in megawatts or megavolt-amperes, after every clamp and scaling the
-  package applies), `weather_init_time` (`datetime | None`), `degradation_checks` (a tuple of
-  `DegradationCheck`, in the order the asset runs them), and `metadata` (the asset's extra
-  `MaterializeResult` keys as plain values).
-- `ServedForecaster` (`typing.Protocol`):
-    - `release: BundleRelease`;
-    - `time_series_ids: tuple[int, ...]` and `h3_cells: tuple[int, ...]`;
-    - `weather_columns: tuple[str, ...]`, `weather_run_days: int`, and `power_history: timedelta`
-      (zero for solar), which tell the asset what to read;
+  delivery quantile columns in megawatts or megavolt-amperes, after every scaling, clamp, and
+  window filter the package applies), `checks`, and `metadata`.
+- `ServedForecaster[InputsT]` (`typing.Protocol`):
+    - `release: BundleRelease` and `time_series_ids: tuple[int, ...]`;
     - `stale_bundle_consequence: str`, the sentence the stale-bundle report ends with;
-    - `forecast(*, nwp_init_time, weather, cleaned_power) -> ServedForecast`, where `weather` is the
-      native ENS rows the asset read and `cleaned_power` is `None` when `power_history` is zero.
+    - `input_window(nwp_init_time) -> InputWindow`;
+    - `prepare(*, nwp_init_time, weather, cleaned_power) -> PreparedForecast[InputsT]`, where
+      `weather` is the native ENS rows the asset read and `cleaned_power` is `None` when the
+      window's `power` is `None`;
+    - `forecast(prepared: PreparedForecast[InputsT]) -> ServedForecast`.
 
-**Each package's `forecast` holds what its asset does today between the reads and the write.**
+**Each package's two phases hold what its asset does today between the reads and the write.**
 
-- *Primary substation:* `PrimarySubstationBundle.forecast` runs `summarise_runs`,
-  `build_input_matrix`, `build_expected_rows`, the network's `forecast`, and the megawatt scaling,
-  capacity join, and MVA clamp that `contract_rows` does today. The asset's eleven report functions
-  become functions in a new `substation_demand_forecaster/degradation.py` that return a
-  `Degradation` or `None` (`day_run_missing`, `history_runs_missing`, `history_run_incomplete`,
-  `day_run_incomplete`, `expected_weather_uncovered`, `primaries_without_readings`), and
-  `forecast` returns them as checks, bound to the values they read.
-- *Solar farm:* `SolarFarmBundle.forecast` runs `choose_weather_run`, `build_inputs`, the three
-  stage functions, and the Float32 cast, and returns `day_run_missing`, `day_run_incomplete`, and
-  `climatology_rows` as checks, plus `n_daylight_rows` and `n_climatology_rows` as metadata.
+- *Primary substation.* `prepare` runs `summarise_runs`, chooses the weather run,
+  `build_input_matrix`, and `build_expected_rows`, and returns the seven checks the asset sends
+  before the forward pass today, in today's order: `day_run_missing`, `history_runs_missing`,
+  `history_run_incomplete`, `day_run_incomplete`, `primaries_without_readings`, and
+  `expected_weather_uncovered` (the stale-bundle report is sent by the asset). `forecast` runs the
+  network's `forecast`, scales to megawatts, joins the capacity, clamps the MVA Primaries, and
+  filters to the 14-day window, as `contract_rows` does today, and returns no checks. The report
+  functions move into a new `substation_demand_forecaster/degradation.py` as functions returning a
+  `CheckOutcome`.
+- *Solar farm.* `prepare` runs `choose_weather_run` and `build_inputs` and returns the
+  `day_run_missing` and `day_run_incomplete` checks. `forecast` runs the three stage functions and
+  the Float32 cast, and returns the `climatology_rows` check and the `n_daylight_rows` and
+  `n_climatology_rows` metadata. Solar's two input reports therefore reach Sentry before the
+  forward pass, where today they follow it.
 
 **The generic asset, `defs/live_forecast_assets.py`, builds one asset per registry entry.**
-`live_forecast_asset(entry)` returns an `@asset` with the entry's `asset_name`, the same tags,
-partitions, and dependency as today, and `description=entry.description`, which holds today's
-operator docstring word for word. The body:
+`live_forecast_asset(entry)` returns an `@asset` with `name=entry.asset_name` (so the asset keys,
+and with them the stored materialisations and the rerun sensor's reads, are unchanged),
+`description=entry.description` (today's operator docstring, word for word),
+`tags=PRODUCTION_LAYER_TAGS`, `partitions_def=ecmwf_ens_partitions`, and `deps=entry.deps`
+(`["ecmwf_ens", "clean_nged_power_data"]` for the Primaries, `["ecmwf_ens"]` for the farms). Neither
+asset has a retry policy or `op_tags` today. `definitions.py` passes the built assets explicitly,
+because `load_assets_from_modules` finds only module-level names. The body:
 
-1. loads the bundle with `entry.load_bundle` and `entry.require_servable` if set;
+1. loads the bundle with `entry.load_bundle`, then `entry.require_servable` if set;
 2. calls `refuse_a_forecast_before_the_refit_time(bundle.release, ...)`;
-3. reads `bundle.weather_run_days` of ENS runs in `bundle.h3_cells` for `bundle.weather_columns`,
-   and, if `bundle.power_history` is not zero, the cleaned power of `bundle.time_series_ids`, each
-   under `retry_transient_io` as today;
-4. calls `bundle.forecast(...)`;
-5. runs the stale-bundle report and then each returned check under `guarded`, sending each
-   `Degradation` through `report_degradation` with the entry's fingerprint;
-6. stamps the rows with `stamp_rows`, writes them with `write_forecast`, checks in to the entry's
-   monitor for today's partition, and returns `release_metadata(...)` plus `forecast.metadata`.
+3. calls `bundle.input_window(nwp_init_time)` and reads the ENS rows and, if the window has one,
+   the cleaned power, each under its own `retry_transient_io` call with today's `what` text;
+4. calls `bundle.prepare(...)`;
+5. sends the stale-bundle report, then runs each of `prepared.checks` under `guarded`; for each
+   `Degradation`, logs `context.log.warning` with the prefixed message and calls
+   `report_degradation` with the entry's fingerprint;
+6. calls `bundle.forecast(prepared)` and runs its checks the same way;
+7. stamps the rows with `stamp_rows`, writes them with `write_forecast` (which checks in to the
+   entry's monitor for today's partition), and returns `release_metadata(...)` merged with every
+   phase's and every check's metadata. `nwp_init_time` in the metadata keeps today's format,
+   `"none"` or `str(datetime)`, because the rerun sensor parses it.
 
-**Two behaviour changes, both stated for review.** (a) The Primary substation asset sends its
-weather reports before it builds the input matrix today; afterwards every report is sent after
-`forecast` returns, so a bug that makes `forecast` raise fails the run before the weather reports
-are sent. The run still fails, tagged `run_failed`, with the traceback. (b) The order of the
-Sentry events within one run may change; each event is fingerprinted by kind, so grouping does not.
+**Behaviour changes, stated for review.** (a) The order of Sentry events within one run changes:
+the stale-bundle report comes first, and solar's two input reports move before its forward pass.
+Each event is fingerprinted by kind, so grouping does not change. (b) The Primary substation
+asset's `incomplete_history_runs` metadata comes from its check's `CheckOutcome`; if that check
+raises, the key is missing, where today the faults are filled in before the report runs.
 
-**What a reader gives up.** The asset body no longer names the forecaster's steps; a reader follows
-`forecast` into the package. The package's `forecast` reads top to bottom, and the asset's six steps
-are the same for every forecaster, so the reader has fewer places to look rather than more.
+**What a reader gives up.** The asset body no longer names each forecaster's steps; a reader
+follows `prepare` and `forecast` into the package, which read top to bottom. The asset's seven
+steps are the same for every forecaster.
 
 ## Solution
 
 ### Walk through
 
-**The happy path.** This paragraph describes the state after PR a and PR b; the section above
-gives the asset's six steps. At 12:00 UTC the schedule that `defs/schedules.py` builds for the
-registry entry `primary_substation` requests today's partition of
-`live_primary_substation_forecasts`, which `live_forecast_asset` built from that entry. The asset
-reads `Settings().bundles_path`, joins the entry's `name` (`"primary_substation"`), and calls
-`substation_demand_forecaster.load_bundle`. That loader first calls
-`forecaster_common.bundle.read_bundle_header(path, kind=KIND)`, which reads `manifest.json`, checks
-`bundle_format_version == "2"`, checks there is one component of kind `primary_substation_nn_v1`,
-reads `config.json`, and returns the component's name and manifest entry, the parsed
-`config.json`, and a `BundleRelease`. The loader then checks its own shared constants and the
-quantile levels (through `check_quantile_levels`), reads `primaries.json`, the standardisers, and
-the weights as today, and returns a `PrimarySubstationBundle`
-whose `release` field is the header's `BundleRelease`. The asset calls the entry's
-`require_servable` (`require_servable_bundle`), passes `bundle.release` to
-`refuse_a_forecast_before_the_refit_time`, reads the inputs the bundle declares, and calls
-`bundle.forecast(...)`, which builds the inputs, runs the network, and scales, joins, and clamps
-the quantiles as `contract_rows` does today. The asset then calls `stamp_rows(quantiles,
+**The happy path.** This paragraph describes the state after PR a and PR b; the section above gives
+the asset's six steps. At 12:00 UTC the schedule that `defs/schedules.py` builds for the registry
+entry `primary_substation` requests today's partition of `live_primary_substation_forecasts`, which
+`live_forecast_asset` built from that entry. The asset reads `Settings().bundles_path`, joins the
+entry's `name` (`"primary_substation"`), and calls `substation_demand_forecaster.load_bundle`. That
+loader first calls `forecaster_common.bundle.read_bundle_header(path, kind=KIND)`, which reads
+`manifest.json`, checks `bundle_format_version == "2"`, checks there is one component of kind
+`primary_substation_nn_v1`, reads `config.json`, and returns the component's name and manifest
+entry, the parsed `config.json`, and a `BundleRelease`. The loader then checks its own shared
+constants and the quantile levels (through `check_quantile_levels`), reads `primaries.json`, the
+standardisers, and the weights as today, and returns a `PrimarySubstationBundle` whose `release`
+field is the header's `BundleRelease`. The asset calls the entry's `require_servable`
+(`require_servable_bundle`), passes `bundle.release` to `refuse_a_forecast_before_the_refit_time`,
+reads the inputs the bundle's `input_window` declares, and calls `bundle.prepare(...)`, which builds
+the input matrix. The asset sends the stale-bundle report and the input checks, then calls
+`bundle.forecast(prepared)`, which runs the network and scales, joins, clamps, and filters the
+quantiles as `contract_rows` does today. The asset then calls `stamp_rows(quantiles,
 forecaster=entry, release=bundle.release, nwp_init_time=..., power_fcst_init_time=...)`. That
-function appends the seven columns every `PowerForecast` row carries after the quantile columns,
-in today's order and dtypes (`ml_flow_experiment_id` null Int32, `nwp_init_time`,
+function appends the seven columns every `PowerForecast` row carries after the quantile columns, in
+today's order and dtypes (`ml_flow_experiment_id` null Int32, `nwp_init_time`,
 `power_fcst_model_name`, `experiment_name`, `power_fcst_model_version` Int16,
-`power_fcst_init_time`, `fold_id="live"`), and validates the frame. The asset writes the rows
-with `write_forecast`, and returns
-`MaterializeResult` metadata that starts from `release_metadata(...)` and adds the asset's own
-keys from `forecast.metadata`. The solar asset is built by the same factory from the entry
-`solar_farm`; its `forecast` calls the three stage functions (`weather_to_power_quantiles`,
-`calibrate`, `assemble`).
+`power_fcst_init_time`, `fold_id="live"`), and validates the frame. The asset writes the rows with
+`write_forecast`, and returns `MaterializeResult` metadata that starts from `release_metadata(...)`
+and adds the asset's own keys from `forecast.metadata`. The solar asset is built by the same factory
+from the entry `solar_farm`; its `forecast` calls the three stage functions
+(`weather_to_power_quantiles`, `calibrate`, `assemble`).
 
 **The main branches.**
 
-- *A missing or late day's run.* Each package's `forecast` still chooses its weather run as
+- *A missing or late day's run.* Each package's `prepare` still chooses its weather run as
   today and returns a `day_run_missing` check that builds today's message. The generic asset runs
   the check under `guarded` and sends the result through
   `report_degradation(forecaster=entry, kind=..., message=..., settings=...)`. The Sentry
@@ -381,6 +412,10 @@ New tests, each failing on `main` today:
   degradation function returns the exact message today's asset sends (copied from today's code
   into the test before the move) for a constructed input, and `None` when nothing is degraded.
   Fails on `main`: the functions do not exist.
+- `tests/test_live_forecast_assets.py`, with a stub forecaster satisfying the protocol: a check
+  whose `check()` raises is caught by `guarded` and the forecast is still written; a `forecast`
+  that raises after `prepare` still leaves the input checks' Sentry events sent. Fails on `main`:
+  no generic asset.
 - `tests/test_forecasters.py` also assigns each loaded synthetic bundle to a variable typed
   `ServedForecaster`, so `ty` checks that both bundle classes satisfy the protocol.
 - The degradation messages: the existing asset tests in `tests/test_live_primary_substation_forecasts.py`
@@ -392,11 +427,18 @@ Changed tests: every test that imports `Bundle`, `SolarBundle`, the two kind con
 `write_solar_bundle`, or the two bundle-path settings (about 12 modules), including
 `packages/contracts/tests/test_settings.py:90-93` and the bundle environment variables set in
 `tests/test_solar_forecast_assets.py:75` and `tests/test_live_primary_substation_forecasts.py:168`.
-The two asset test modules (1,148 and 402 lines) keep testing the assets by name through the generic
-factory; the functions they import from the deleted asset modules (`contract_rows`,
-`choose_weather_run`, `primaries_without_readings`, and others) are imported from their new homes.
-The two loader test suites lose the cases the shared module's tests now cover. Golden-test
-scaffolding moves into `tests/_golden.py`.
+About 15 to 20% of the two asset test modules' 1,550 lines change: they patch attributes of the
+deleted modules (`module.report_asset_degradation`, `module.forecast`, `module.contract_rows`,
+`module._report_degradation`, `module._read_native_nwp`, `module._read_cleaned_power`,
+`module.ASSET_NAME`, `module.choose_weather_run`), and `monkeypatch.setattr` raises on a missing
+attribute. The patches move to the new homes; patching a package function works because `prepare`
+and `forecast` look their helpers up in module globals at call time. The golden tests call
+`_read_native_nwp`, `choose_weather_run`, and `contract_rows` from the asset module today and move
+to the package and `_live_forecast.py` equivalents. The two asset test modules (1,148 and 402 lines)
+keep testing the assets by name through the generic factory; the functions they import from the
+deleted asset modules (`contract_rows`, `choose_weather_run`, `primaries_without_readings`, and
+others) are imported from their new homes. The two loader test suites lose the cases the shared
+module's tests now cover. Golden-test scaffolding moves into `tests/_golden.py`.
 
 ### Docs to update
 
@@ -421,13 +463,12 @@ scaffolding moves into `tests/_golden.py`.
 
 The green-before-push set from `implement-issue`, plus:
 
-```bash
-BUNDLES_PATH=<dir of symlinks> uv run pytest tests/test_substation_demand_forecaster_golden.py \
-    tests/test_solar_forecaster_golden.py   # must report passes, not skips
-scripts/deploy/build_and_verify_image.sh <bundles-dir>   # with the deployed releases
-uv run dagster definitions validate -m nged_substation_forecast.definitions   # every job, schedule and sensor loads
-uv run mkdocs build --strict   # and read the changed pages' rendered HTML
-```
+```bash BUNDLES_PATH=<dir of symlinks> uv run pytest
+tests/test_substation_demand_forecaster_golden.py \ tests/test_solar_forecaster_golden.py   # must
+report passes, not skips scripts/deploy/build_and_verify_image.sh <bundles-dir>   # with the
+deployed releases uv run dagster definitions validate -m nged_substation_forecast.definitions   #
+every job, schedule and sensor loads uv run mkdocs build --strict   # and read the changed pages'
+rendered HTML ```
 
 ## Risks and open questions
 
@@ -543,3 +584,23 @@ help. The plan adds a structural interface (`ServedForecaster`, a `typing.Protoc
 generic asset factory to PR b, and keeps bundle loading as shared functions rather than parent-class
 methods. `ml_core.BaseForecaster` (train, predict, save, load on `AllFeatures`) stays as it is for
 the R&D path; whether to retire it belongs to issue 1739.
+
+### Interface correctness review (Sonnet)
+
+Accepted:
+
+- The protocol could not carry the cleaned-power window, which depends on the package's native
+  origin; `InputWindow.power` now carries the window, computed by the package.
+- Checks bound to values computed in `forecast` would make today's guarded computations unguarded;
+  every check now computes inside `check()`, and metadata that a check computes travels in its
+  `CheckOutcome`.
+- One `forecast()` returning every check would lose the Primary substation asset's Sentry events
+  when the forward pass raises on degraded input; the protocol now has two phases, `prepare` and
+  `forecast`, and the input checks run between them.
+- `deps` differ per asset and come from the entry; the generic asset logs each warning; assets are
+  passed explicitly to `Definitions`; the metadata format of `nwp_init_time` is kept.
+- The asset tests need more change than stated (about 15 to 20% of 1,550 lines); the plan now
+  lists the patched attributes.
+- `weather_run_days` was ambiguous; `InputWindow.oldest_weather_run` replaces it.
+
+Rejected: none.
