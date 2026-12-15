@@ -137,8 +137,8 @@ network and returns the output checks.
       `power_window(nwp_init_time) -> tuple[datetime, datetime] | None` (the half-open window of
       cleaned power the package reads, from its own native origin; `None` for solar); and
       `prepare(*, nwp_init_time, weather_init_time, weather, cleaned_power) -> PreparedForecast`.
-    - **A check is a `Callable[[], str | None]` in a `dict[str, ...]` named `checks`.** The key is the
-      degradation kind. The callable returns the degradation message, or `None` when nothing is
+    - **A check is a `Callable[[], str | None]` in a `dict[str, ...]` named `checks`.** The key is
+      the degradation kind. The callable returns the degradation message, or `None` when nothing is
       degraded. **Every check computes its values inside the callable**, so `guarded` catches a bug
       in that computation. The asset prepends its name to the message. Run-metadata keys come only
       from `PreparedForecast.metadata` and `ServedForecast.metadata`, which the package computes
@@ -244,8 +244,8 @@ same for every forecaster.
 
 ### Direction for version 1.1 (recorded, not built)
 
-**Production will take over training from `nged-ml-research`, and MLflow is being removed.** Then the
-bundle stays as the artefact that training writes and serving reads. The manifest replaces the
+**Production will take over training from `nged-ml-research`, and MLflow is being removed.**
+Then the bundle stays as the artefact that training writes and serving reads. The manifest replaces the
 MLflow model registry: it records the release, the refit month and time, the library versions,
 production's own git commit, and the training scores. The cross-repository checks mostly go:
 `require_servable_bundle`, each package's shared-constant checks, the old-key-name hints, and the
