@@ -15,8 +15,8 @@ The package takes the ENS member summary, the sun position, and the mixture quan
 
 **The modules run in the order of the forecast:**
 
-- `bundle`: reads a bundle into a frozen `Bundle`, and raises `ValueError` on a format version,
-  a recipe, or a constant that the code does not implement.
+- `bundle`: reads a bundle into a frozen `PrimarySubstationBundle`, and raises `ValueError` on a
+  format version, a component kind, or a constant that the code does not implement.
 - `ens_summary`: the member mean and population standard deviation of each ECMWF ensemble (ENS) run,
   per Primary and half-hour.
 - `features`: the 60 input columns of one forecast, and the expected-weather rows that the lag

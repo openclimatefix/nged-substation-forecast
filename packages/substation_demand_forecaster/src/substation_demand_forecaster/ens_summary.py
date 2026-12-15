@@ -53,7 +53,8 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
         nwp: Rows of the `nwp` table with `h3_index`, `init_time`, `ensemble_member`,
             `valid_time`, and the `SOURCE_COLUMNS` and `WIND_COMPONENTS` values, for one or more
             runs of one weather model.
-        primaries: `Bundle.primaries`; each Primary takes the weather of its H3 cell.
+        primaries: `PrimarySubstationBundle.primaries`; each Primary takes the weather of its H3
+            cell.
 
     Returns:
         One row per (`nwp_init_time`, `time_series_id`, `valid_time`) for valid times after the

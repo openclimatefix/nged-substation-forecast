@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 from _solar_farm_nn_v1_bundle_test_data import FARMS, native_frame, run_records
 from forecaster_common.sun_position import solar_position
-from solar_forecaster.bundle import PhysicsConfig, SolarBundle
+from solar_forecaster.bundle import PhysicsConfig, SolarFarmBundle
 from solar_forecaster.inputs import (
     FORECAST_HALF_HOURS,
     InputMatrix,
@@ -69,7 +69,7 @@ def test_relative_humidity_magnus() -> None:
 
 
 def _inputs(
-    bundle: SolarBundle, members: dict[int, dict[str, float]], *, weather_days_back: int = 0
+    bundle: SolarFarmBundle, members: dict[int, dict[str, float]], *, weather_days_back: int = 0
 ) -> InputMatrix:
     """Build the day's inputs from one run whose members hold the given constant values."""
     init_time = _DAY - timedelta(days=weather_days_back)
@@ -87,7 +87,7 @@ def _inputs(
     )
 
 
-def test_wind_speed_derived_per_member_before_averaging(bundle: SolarBundle) -> None:
+def test_wind_speed_derived_per_member_before_averaging(bundle: SolarFarmBundle) -> None:
     opposite = {
         0: {"wind_u_10m": 3.0, "wind_v_10m": 4.0},
         1: {"wind_u_10m": -3.0, "wind_v_10m": -4.0},
@@ -98,7 +98,7 @@ def test_wind_speed_derived_per_member_before_averaging(bundle: SolarBundle) -> 
     np.testing.assert_allclose(rows["wind_sd"].to_numpy(), 0.0, atol=1e-6)
 
 
-def test_relative_humidity_from_ensemble_means(bundle: SolarBundle) -> None:
+def test_relative_humidity_from_ensemble_means(bundle: SolarFarmBundle) -> None:
     members = {
         0: {"temperature_2m": 0.0, "dew_point_temperature_2m": -20.0},
         1: {"temperature_2m": 30.0, "dew_point_temperature_2m": 30.0},
@@ -120,13 +120,13 @@ def test_relative_humidity_from_ensemble_means(bundle: SolarBundle) -> None:
     assert abs(of_means - mean_of_each) > 5.0
 
 
-def test_spread_is_population_standard_deviation(bundle: SolarBundle) -> None:
+def test_spread_is_population_standard_deviation(bundle: SolarFarmBundle) -> None:
     rows = _inputs(bundle, {0: {"temperature_2m": 10.0}, 1: {"temperature_2m": 20.0}}).rows
     # The population standard deviation of 10 and 20; the sample one would be about 7.07.
     np.testing.assert_allclose(rows["temp_sd"].to_numpy(), 5.0, rtol=1e-6)
 
 
-def test_physics_lite_and_cell_temperature_per_member(bundle: SolarBundle) -> None:
+def test_physics_lite_and_cell_temperature_per_member(bundle: SolarFarmBundle) -> None:
     bright, dark = (
         {"downward_short_wave_radiation_flux_surface": 2000.0},
         {"downward_short_wave_radiation_flux_surface": 0.0},
@@ -141,7 +141,7 @@ def test_physics_lite_and_cell_temperature_per_member(bundle: SolarBundle) -> No
     np.testing.assert_allclose(rows["pl_sd"].to_numpy(), 0.5, rtol=1e-6)
 
 
-def test_daylight_at_end_label_minus_15_minutes(bundle: SolarBundle) -> None:
+def test_daylight_at_end_label_minus_15_minutes(bundle: SolarFarmBundle) -> None:
     rows = _inputs(bundle, {0: {}, 1: {}}).rows.filter(pl.col("time_series_id") == 21)
     stamps = rows["valid_time"].dt.epoch("us").to_numpy()
     farm = FARMS[0]
@@ -163,7 +163,7 @@ def test_daylight_at_end_label_minus_15_minutes(bundle: SolarBundle) -> None:
 
 
 def test_every_half_hour_of_14_days_is_a_row_and_leads_past_the_trained_lead_are_uncovered(
-    bundle: SolarBundle,
+    bundle: SolarFarmBundle,
 ) -> None:
     rows = _inputs(bundle, {0: {}, 1: {}}, weather_days_back=2).rows
     assert rows.group_by("time_series_id").len()["len"].to_list() == [FORECAST_HALF_HOURS] * 2
@@ -190,7 +190,7 @@ def _with_nan_radiation(native: pl.DataFrame, *, members: tuple[int, ...]) -> pl
     )
 
 
-def test_one_members_nan_value_is_left_out_of_the_member_mean(bundle: SolarBundle) -> None:
+def test_one_members_nan_value_is_left_out_of_the_member_mean(bundle: SolarFarmBundle) -> None:
     native = native_frame(run_records(_DAY))
     rows = build_inputs(
         native=_with_nan_radiation(native, members=(1,)), bundle=bundle, weather_init_time=_DAY,
@@ -211,7 +211,7 @@ def test_one_members_nan_value_is_left_out_of_the_member_mean(bundle: SolarBundl
     )
 
 
-def test_a_lead_with_no_finite_radiation_leaves_its_rows_uncovered(bundle: SolarBundle) -> None:
+def test_a_lead_with_no_finite_radiation_leaves_its_rows_uncovered(bundle: SolarFarmBundle) -> None:
     native = _with_nan_radiation(native_frame(run_records(_DAY)), members=(0, 1))
     rows = build_inputs(
         native=native, bundle=bundle, weather_init_time=_DAY, power_fcst_init_time=_ORIGIN
@@ -222,7 +222,7 @@ def test_a_lead_with_no_finite_radiation_leaves_its_rows_uncovered(bundle: Solar
     assert rows.filter(pl.col("covered"))["ghi_mean"].is_finite().all()
 
 
-def test_each_feature_column_takes_its_own_summary(bundle: SolarBundle) -> None:
+def test_each_feature_column_takes_its_own_summary(bundle: SolarFarmBundle) -> None:
     member = {
         "temperature_2m": 10.0,
         "wind_u_10m": 3.0,
@@ -241,7 +241,7 @@ def test_each_feature_column_takes_its_own_summary(bundle: SolarBundle) -> None:
     )
 
 
-def test_azimuth_and_day_of_year_columns(bundle: SolarBundle) -> None:
+def test_azimuth_and_day_of_year_columns(bundle: SolarFarmBundle) -> None:
     rows = _inputs(bundle, {0: {}, 1: {}}).rows.filter(pl.col("time_series_id") == 21)
     farm = FARMS[0]
     _, azimuth = solar_position(
@@ -262,7 +262,7 @@ def test_azimuth_and_day_of_year_columns(bundle: SolarBundle) -> None:
 
 
 def test_a_non_finite_calibrator_only_input_leaves_its_rows_uncovered(
-    bundle: SolarBundle,
+    bundle: SolarFarmBundle,
 ) -> None:
     # `weather_to_power` reads only the sun's elevation, so only the calibrator's `ghi_sd` is left
     # to be null under a radiation lead missing from every member.

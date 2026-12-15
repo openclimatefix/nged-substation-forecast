@@ -509,8 +509,8 @@ def test_contract_rows_scale_by_capacity_and_clamp_only_the_mva_primary(
     assert mva["power_fcst_p99"].to_list() == pytest.approx(
         [(-0.3 + 0.05 * 12 + 0.01 * j) * PRIMARIES[0]["capacity_mw"] for j in (2, 3)], rel=1e-6
     )
-    assert bundle.model_release != 0
-    assert (rows["power_fcst_model_version"] == bundle.model_release).all()
+    assert bundle.release.model_release != 0
+    assert (rows["power_fcst_model_version"] == bundle.release.model_release).all()
 
 
 def _day_run(cells: tuple[int, ...] = _CELLS) -> pl.DataFrame:

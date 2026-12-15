@@ -20,7 +20,7 @@ import polars as pl
 import pytest
 from contracts.settings import get_settings
 from nged_data.storage import scan_cleaned_power
-from substation_demand_forecaster.bundle import Bundle, load_bundle
+from substation_demand_forecaster.bundle import PrimarySubstationBundle, load_bundle
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, summarise_runs
 from substation_demand_forecaster.features import (
     ExpectedRows,
@@ -50,7 +50,7 @@ pytestmark = pytest.mark.skipif(
 @dataclass(frozen=True)
 class Run:
     fixture: Path
-    bundle: Bundle
+    bundle: PrimarySubstationBundle
     nwp_init_time: datetime
     summary: pl.DataFrame
     power: pl.DataFrame
@@ -61,7 +61,7 @@ class Run:
 
 
 @pytest.fixture(scope="module")
-def bundle() -> Bundle:
+def bundle() -> PrimarySubstationBundle:
     return load_bundle(BUNDLE_PATH)
 
 
@@ -73,7 +73,7 @@ def _levels(columns: list[str], *, suffix: str) -> tuple[float, ...]:
     return tuple(int(c.removeprefix("q").removesuffix(suffix)) / 100 for c in columns)
 
 
-def _build(*, fixture: Path, bundle: Bundle) -> Run:
+def _build(*, fixture: Path, bundle: PrimarySubstationBundle) -> Run:
     day = datetime.fromisoformat(fixture.name.removeprefix("origin=")).replace(tzinfo=UTC)
     settings = get_settings()
     cells = bundle.primaries["h3_index"].unique().to_list()
@@ -117,7 +117,12 @@ def _build(*, fixture: Path, bundle: Bundle) -> Run:
 
 
 def _input_matrix(
-    *, fixture: Path, bundle: Bundle, summary: pl.DataFrame, power: pl.DataFrame, day: datetime
+    *,
+    fixture: Path,
+    bundle: PrimarySubstationBundle,
+    summary: pl.DataFrame,
+    power: pl.DataFrame,
+    day: datetime,
 ) -> InputMatrix:
     """Return the input matrix, with the fixture's CAMS columns for a bundle trained on them."""
     matrix = build_input_matrix(
@@ -159,7 +164,7 @@ _RUNS: dict[Path, Run] = {}
 
 
 @pytest.fixture(params=_fixture_dirs(), ids=lambda path: path.name)
-def run(request: pytest.FixtureRequest, bundle: Bundle) -> Run:
+def run(request: pytest.FixtureRequest, bundle: PrimarySubstationBundle) -> Run:
     fixture = request.param
     if fixture not in _RUNS:
         _RUNS[fixture] = _build(fixture=fixture, bundle=bundle)
@@ -298,7 +303,7 @@ def test_outputs_contract(run: Run) -> None:
     assert worst <= 2e-5
 
 
-def test_outputs_with_every_lag_missing(bundle: Bundle) -> None:
+def test_outputs_with_every_lag_missing(bundle: PrimarySubstationBundle) -> None:
     """With no cleaned power at all, every lag reads the missing encoding the neural network knows.
 
     The bundle's `outputs_lags_removed.parquet` holds research's per-seed quantiles at the

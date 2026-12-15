@@ -5,7 +5,7 @@ from datetime import datetime
 import numpy as np
 import polars as pl
 
-from substation_demand_forecaster.bundle import PUBLICATION_DELAY, Bundle
+from substation_demand_forecaster.bundle import PUBLICATION_DELAY, PrimarySubstationBundle
 from substation_demand_forecaster.ens_summary import WEATHER_VARIABLES
 from substation_demand_forecaster.features._common import (
     EXPECTED_WEATHER_DAYS,
@@ -22,7 +22,11 @@ from substation_demand_forecaster.features._trailing_weather import _values_on_h
 
 
 def _date_time_columns(
-    *, valid_microseconds: np.ndarray, latitude: float, longitude: float, bundle: Bundle
+    *,
+    valid_microseconds: np.ndarray,
+    latitude: float,
+    longitude: float,
+    bundle: PrimarySubstationBundle,
 ) -> np.ndarray:
     """Return the 21 date-time columns (sun, then calendar), float64 (n, 21)."""
     return np.concatenate(
@@ -54,7 +58,7 @@ def _weather_columns(values: np.ndarray) -> np.ndarray:
 
 
 def build_expected_rows(
-    *, bundle: Bundle, summary: pl.DataFrame, nwp_init_time: datetime
+    *, bundle: PrimarySubstationBundle, summary: pl.DataFrame, nwp_init_time: datetime
 ) -> ExpectedRows:
     """Return every Primary's expected-weather row at each half-hour a lag of this forecast reads.
 

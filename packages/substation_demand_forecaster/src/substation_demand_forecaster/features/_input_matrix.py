@@ -5,7 +5,7 @@ from datetime import datetime
 import numpy as np
 import polars as pl
 
-from substation_demand_forecaster.bundle import Bundle
+from substation_demand_forecaster.bundle import PrimarySubstationBundle
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS
 from substation_demand_forecaster.features._common import (
     _TRAILING_WEATHER_START,
@@ -40,7 +40,7 @@ from substation_demand_forecaster.features._trailing_weather import (
 )
 
 
-def _check_columns(bundle: Bundle) -> None:
+def _check_columns(bundle: PrimarySubstationBundle) -> None:
     if bundle.column_names != PRIMARY_SUBSTATION_NN_V1_COLUMNS:
         msg = "the bundle's column order differs from the Primary substation neural net v1 recipe's"
         raise ValueError(msg)
@@ -48,7 +48,7 @@ def _check_columns(bundle: Bundle) -> None:
 
 def raw_input_matrix(
     *,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
     summary: pl.DataFrame,
     cleaned_power: pl.DataFrame,
     nwp_init_time: datetime,
@@ -146,7 +146,7 @@ def raw_input_matrix(
 
 
 def standardise_input_matrix(
-    *, raw: np.ndarray, target_index: np.ndarray, bundle: Bundle
+    *, raw: np.ndarray, target_index: np.ndarray, bundle: PrimarySubstationBundle
 ) -> np.ndarray:
     """Return the standardised matrix the neural network reads from the raw columns.
 
@@ -191,7 +191,7 @@ def standardise_input_matrix(
 
 def build_input_matrix(
     *,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
     summary: pl.DataFrame,
     cleaned_power: pl.DataFrame,
     nwp_init_time: datetime,

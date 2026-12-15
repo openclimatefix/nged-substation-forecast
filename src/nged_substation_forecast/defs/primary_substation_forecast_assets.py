@@ -22,7 +22,7 @@ from nged_data.storage import scan_cleaned_power
 from substation_demand_forecaster import MODEL_NAME
 from substation_demand_forecaster.bundle import (
     PUBLICATION_DELAY,
-    Bundle,
+    PrimarySubstationBundle,
     load_bundle,
     require_servable_bundle,
 )
@@ -102,7 +102,7 @@ def history_init_times(nwp_init_time: datetime) -> list[datetime]:
 
 
 def _read_native_nwp(
-    *, settings: Settings, bundle: Bundle, nwp_init_time: datetime
+    *, settings: Settings, bundle: PrimarySubstationBundle, nwp_init_time: datetime
 ) -> pl.DataFrame:
     """Return the native ENS rows in the Primaries' cells: the day's run and the 14 runs before it.
 
@@ -124,7 +124,9 @@ def _read_native_nwp(
     )
 
 
-def _describe_run_faults(*, native: pl.DataFrame, init_time: datetime, bundle: Bundle) -> list[str]:
+def _describe_run_faults(
+    *, native: pl.DataFrame, init_time: datetime, bundle: PrimarySubstationBundle
+) -> list[str]:
     """Return `describe_run_faults`' sentences for one run in the Primaries' cells."""
     return describe_run_faults(
         native=native,
@@ -135,7 +137,7 @@ def _describe_run_faults(*, native: pl.DataFrame, init_time: datetime, bundle: B
 
 
 def _read_cleaned_power(
-    *, settings: Settings, bundle: Bundle, nwp_init_time: datetime
+    *, settings: Settings, bundle: PrimarySubstationBundle, nwp_init_time: datetime
 ) -> pl.DataFrame:
     """Return the Primaries' cleaned readings in the `POWER_HISTORY` before the native origin.
 
@@ -166,7 +168,7 @@ def contract_rows(
     *,
     keys: pl.DataFrame,
     quantiles: pl.DataFrame,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
     nwp_init_time: datetime,
     weather_init_time: datetime | None,
 ) -> pt.DataFrame[PowerForecast]:
@@ -219,7 +221,7 @@ def contract_rows(
             nwp_init_time=pl.lit(weather_init_time, dtype=pl.Datetime("us", "UTC")),
             power_fcst_model_name=pl.lit(MODEL_NAME),
             experiment_name=pl.lit(EXPERIMENT_NAME),
-            power_fcst_model_version=pl.lit(bundle.model_release, dtype=pl.Int16),
+            power_fcst_model_version=pl.lit(bundle.release.model_release, dtype=pl.Int16),
             power_fcst_init_time=pl.lit(init, dtype=pl.Datetime("us", "UTC")),
             fold_id=pl.lit("live"),
         )
@@ -267,7 +269,7 @@ def _report_missing_history_runs(
 
 
 def describe_history_run_faults(
-    *, native: pl.DataFrame, nwp_init_time: datetime, bundle: Bundle
+    *, native: pl.DataFrame, nwp_init_time: datetime, bundle: PrimarySubstationBundle
 ) -> dict[datetime, list[str]]:
     """Return the faults of each present history run that falls short of a whole run.
 
@@ -320,7 +322,7 @@ def _check_history_runs(
     settings: Settings,
     native: pl.DataFrame,
     nwp_init_time: datetime,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
     faults: dict[datetime, list[str]],
 ) -> None:
     """Fill `faults` with the incomplete history runs' faults, then report them.
@@ -397,7 +399,9 @@ def _report_day_run_missing(
     _report_degradation(kind="day_run_missing", message=message, settings=settings)
 
 
-def primaries_without_readings(*, bundle: Bundle, matrix: InputMatrix) -> list[int]:
+def primaries_without_readings(
+    *, bundle: PrimarySubstationBundle, matrix: InputMatrix
+) -> list[int]:
     """Return the `time_series_id` of each Primary whose every day and week lag is missing.
 
     The targets' week lags cover every half-hour of the 7 days the lags read, which end 1 day
@@ -454,7 +458,11 @@ def _report_uncovered_expected_weather(
 
 
 def _read_inputs(
-    *, context: AssetExecutionContext, settings: Settings, bundle: Bundle, nwp_init_time: datetime
+    *,
+    context: AssetExecutionContext,
+    settings: Settings,
+    bundle: PrimarySubstationBundle,
+    nwp_init_time: datetime,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Return the native ENS rows and the Primaries' cleaned power, each read retried.
 
@@ -487,7 +495,7 @@ def _report_weather_degradation(
     *,
     context: AssetExecutionContext,
     settings: Settings,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
     native: pl.DataFrame,
     nwp_init_time: datetime,
     weather_init_time: datetime | None,
@@ -524,7 +532,7 @@ def _report_weather_degradation(
         what="check the bundle's age",
         report=lambda: report_stale_bundle(
             asset_name=ASSET_NAME,
-            refit_month=bundle.refit_month,
+            refit_month=bundle.release.refit_month,
             nwp_init_time=nwp_init_time,
             consequence="The offset is held at the last knot's value",
             report=lambda message: _report_degradation(
@@ -576,7 +584,7 @@ def _report_input_gaps(
     *,
     context: AssetExecutionContext,
     settings: Settings,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
     matrix: InputMatrix,
     expected_rows: ExpectedRows,
     nwp_init_time: datetime,
@@ -704,8 +712,8 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
     require_servable_bundle(bundle)
     refuse_a_forecast_before_the_refit_time(
         asset_name=ASSET_NAME,
-        refit_month=bundle.refit_month,
-        refit_time_utc=bundle.refit_time_utc,
+        refit_month=bundle.release.refit_month,
+        refit_time_utc=bundle.release.refit_time_utc,
         partition_key=context.partition_key,
     )
     native, cleaned_power = _read_inputs(
@@ -775,9 +783,9 @@ def live_primary_substation_forecasts(context: AssetExecutionContext) -> Materia
             "power_fcst_init_time": str(power_fcst_init_time),
             "n_rows": rows.height,
             "n_time_series": rows["time_series_id"].n_unique(),
-            "model_release": bundle.model_release,
-            "research_commit": bundle.research_commit,
-            "refit_month": bundle.refit_month,
+            "model_release": bundle.release.model_release,
+            "research_commit": bundle.release.research_commit,
+            "refit_month": bundle.release.refit_month,
             "missing_history_runs": ", ".join(init.date().isoformat() for init in missing_runs),
             "incomplete_history_runs": ", ".join(
                 init.date().isoformat() for init in history_faults

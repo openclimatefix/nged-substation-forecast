@@ -29,7 +29,7 @@ from solar_forecaster.bundle import (
     SUMMARY_ORIGIN_OFFSET,
     SUN_POSITION_OFFSET,
     PhysicsConfig,
-    SolarBundle,
+    SolarFarmBundle,
 )
 
 SOURCE_COLUMNS: Final[dict[str, str]] = {
@@ -114,7 +114,7 @@ def forecast_valid_times(power_fcst_init_time: datetime) -> list[datetime]:
 
 
 def _member_summary(
-    *, native: pl.DataFrame, bundle: SolarBundle, weather_init_time: datetime
+    *, native: pl.DataFrame, bundle: SolarFarmBundle, weather_init_time: datetime
 ) -> pl.DataFrame:
     """Return the member mean and spread of one run, per farm and half-hour.
 
@@ -195,7 +195,7 @@ def _sun(*, farms: pl.DataFrame, valid_times: list[datetime]) -> pl.DataFrame:
 def build_inputs(
     *,
     native: pl.DataFrame,
-    bundle: SolarBundle,
+    bundle: SolarFarmBundle,
     weather_init_time: datetime | None,
     power_fcst_init_time: datetime,
 ) -> InputMatrix:

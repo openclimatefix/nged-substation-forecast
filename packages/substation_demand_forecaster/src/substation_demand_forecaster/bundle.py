@@ -5,10 +5,9 @@ bundle is a plain directory, described by its own `README.md`: `manifest.json` (
 release number, seeds, file list), `config.json` (every constant of the recipe), `primaries.json`
 (the 16 Primaries), and one component folder holding the column order, the standardisers, the offset
 knots, and each seed's weights as `seed<N>.npz`. `load_bundle` reads every file of the bundle once
-and returns a frozen `Bundle`, so nothing downstream reads a file.
+and returns a frozen `PrimarySubstationBundle`, so nothing downstream reads a file.
 """
 
-import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,13 +16,16 @@ from typing import Any, Final, Literal
 import numpy as np
 import polars as pl
 import torch
-from contracts.common import DELIVERY_QUANTILES
+from forecaster_common.bundle import (
+    BundleRelease,
+    check,
+    check_quantile_levels,
+    read_bundle_header,
+    read_json,
+)
 
-BUNDLE_FORMAT_VERSION: Final[str] = "2"
-"""The `bundle_format_version` this package reads; the manifest stores it as a string."""
-
-PRIMARY_SUBSTATION_NN_V1_RECIPE: Final[str] = "primary_substation_nn_v1"
-"""The manifest's `kind` of the one recipe this package implements."""
+KIND: Final[str] = "primary_substation_nn_v1"
+"""The manifest's component `kind` of the one neural network this package implements."""
 
 NATIVE_ORIGIN_HOUR_UTC: Final[int] = 9
 """The hour at which the neural network treats the 00Z ECMWF ensemble (ENS) run as available.
@@ -158,16 +160,10 @@ class Standardisers:
 
 
 @dataclass(frozen=True)
-class Bundle:
+class PrimarySubstationBundle:
     """Everything the forecast reads from one exported bundle."""
 
-    model_release: int
-    """The release number that production gives the bundle's neural network, 0 if not a release."""
-    research_commit: str
-    refit_month: str
-    refit_time_utc: datetime
-    """The refit's look-ahead boundary, from the manifest: the training rows' origins are at or
-    before it, so the bundle's forecasts are honest only for origins at or after it."""
+    release: BundleRelease
     primaries: pl.DataFrame
     """One row per Primary in `primary_index` order: `primary_index` (Int64), `time_series_id`
     (Int32), `h3_index` (Int64), `latitude` and `longitude` (Float64), `effective_capacity_mw`
@@ -184,50 +180,40 @@ class Bundle:
     """Each seed's tensors, keyed by their `state_dict` names, in `seeds` order."""
 
 
-def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text())
-
-
-def _check(*, name: str, found: object, expected: object) -> None:
-    if found != expected:
-        msg = f"bundle {name} is {found!r}; this package implements {expected!r}"
-        raise ValueError(msg)
-
-
 def _check_shared_constants(*, shared: dict[str, Any]) -> None:
     """Raise if a shared constant differs from the value the code implements."""
-    _check(
+    check(
         name="native_origin_hour_utc",
         found=shared["native_origin_hour_utc"],
         expected=NATIVE_ORIGIN_HOUR_UTC,
     )
-    _check(
+    check(
         name="publication_delay_hours",
         found=shared["publication_delay_hours"],
         expected=PUBLICATION_DELAY / timedelta(hours=1),
     )
-    _check(
+    check(
         name="max_lead_hours_ens_summaries",
         found=shared["max_lead_hours_ens_summaries"],
         expected=SUMMARY_HORIZON / timedelta(hours=1),
     )
-    _check(
+    check(
         name="max_lead_hours_trained_and_stored",
         found=shared["max_lead_hours_trained_and_stored"],
         expected=INPUT_HORIZON / timedelta(hours=1),
     )
-    _check(
+    check(
         name="half_hour_index_start_utc",
         found=datetime.fromisoformat(shared["half_hour_index_start_utc"]),
         expected=HALF_HOUR_INDEX_START,
     )
-    _check(
+    check(
         name="half_hour_index_step_minutes",
         found=shared["half_hour_index_step_minutes"],
         expected=HALF_HOUR_INDEX_STEP / timedelta(minutes=1),
     )
-    _check(name="calendar_timezone", found=shared["calendar_timezone"], expected=CALENDAR_TIMEZONE)
-    _check(
+    check(name="calendar_timezone", found=shared["calendar_timezone"], expected=CALENDAR_TIMEZONE)
+    check(
         name="holidays.calendar", found=shared["holidays"]["calendar"], expected=_HOLIDAY_CALENDAR
     )
 
@@ -291,8 +277,8 @@ def _neural_net_config(*, component_config: dict[str, Any], n_knots: int) -> Neu
 
 
 def _lag_config(*, lags: dict[str, Any]) -> LagConfig:
-    _check(name="lags.cap_steps", found=lags["cap_steps"], expected=LAG_CAP_STEPS)
-    _check(name="lags.week_steps", found=lags["week_steps"], expected=WEEK_STEPS)
+    check(name="lags.cap_steps", found=lags["cap_steps"], expected=LAG_CAP_STEPS)
+    check(name="lags.week_steps", found=lags["week_steps"], expected=WEEK_STEPS)
     return LagConfig(
         cap_steps=int(lags["cap_steps"]),
         week_steps=int(lags["week_steps"]),
@@ -305,7 +291,7 @@ def _lag_config(*, lags: dict[str, Any]) -> LagConfig:
 
 
 def _trailing_weather_config(*, trailing_weather: dict[str, Any]) -> TrailingWeatherConfig:
-    _check(
+    check(
         name="trailing_weather_constants.trailing_windows_steps",
         found=trailing_weather["trailing_windows_steps"],
         expected=list(TRAILING_WEATHER_WINDOW_STEPS),
@@ -368,7 +354,7 @@ def _load_weights(*, root: Path, files: list[str]) -> tuple[dict[str, torch.Tens
     return tuple(weights)
 
 
-def load_bundle(path: Path) -> Bundle:
+def load_bundle(path: Path) -> PrimarySubstationBundle:
     """Read an exported bundle of the Primary substation neural net v1.
 
     Args:
@@ -395,50 +381,28 @@ def load_bundle(path: Path) -> Bundle:
         raise ValueError(msg) from missing
 
 
-def _read_bundle(path: Path) -> Bundle:
-    manifest = _read_json(path / "manifest.json")
-    _check(
-        name="bundle_format_version",
-        found=manifest["bundle_format_version"],
-        expected=BUNDLE_FORMAT_VERSION,
-    )
-    if len(manifest["components"]) != 1:
-        msg = f"expected one component, found {sorted(manifest['components'])}"
-        raise ValueError(msg)
-    (component_name, component), *_ = manifest["components"].items()
-    if component["kind"] != PRIMARY_SUBSTATION_NN_V1_RECIPE:
-        msg = (
-            f"bundle recipe {component['kind']!r} is not implemented;"
-            f" only {PRIMARY_SUBSTATION_NN_V1_RECIPE!r} is"
-        )
-        raise ValueError(msg)
-    config = _read_json(path / manifest["shared_files"]["config"])
+def _read_bundle(path: Path) -> PrimarySubstationBundle:
+    component_name, component, config, release = read_bundle_header(path, KIND)
+    manifest = read_json(path / "manifest.json")
     shared, component_config = config["shared"], config["components"][component_name]
     _check_shared_constants(shared=shared)
     files = component["files"]
-    columns = _read_json(path / files["columns"])
-    knots = _read_json(path / files["offset_knots"])
+    columns = read_json(path / files["columns"])
+    knots = read_json(path / files["offset_knots"])
     primaries = _primaries(
-        entries=_read_json(path / manifest["shared_files"]["primaries"])["primaries"]
+        entries=read_json(path / manifest["shared_files"]["primaries"])["primaries"]
     )
     # The forecast's quantile columns are `DELIVERY_QUANTILES`, so the neural network must have
     # been trained to read those levels out.
-    _check(
-        name="quantile_levels",
-        found=tuple(float(level) for level in component_config["quantile_levels"]),
-        expected=DELIVERY_QUANTILES,
-    )
+    check_quantile_levels(levels=component_config["quantile_levels"], name="quantile_levels")
     if len(component["seeds"]) != len(files["weights"]):
         msg = (
             f"bundle lists {len(component['seeds'])} seed(s) and {len(files['weights'])} weights"
             " file(s); each seed needs one weights file"
         )
         raise ValueError(msg)
-    return Bundle(
-        model_release=int(manifest["model_release"]),
-        research_commit=str(manifest["research_git"]["commit"]),
-        refit_month=str(manifest["refit_month"]),
-        refit_time_utc=datetime.fromisoformat(manifest["refit_time_utc"]),
+    return PrimarySubstationBundle(
+        release=release,
         primaries=primaries,
         column_names=tuple(column["name"] for column in columns),
         neural_net=_neural_net_config(
@@ -450,14 +414,14 @@ def _read_bundle(path: Path) -> Bundle:
         ),
         calendar=_calendar_config(holidays=shared["holidays"]),
         standardisers=_standardisers(
-            stored=_read_json(path / files["standardisers"]), n_primaries=primaries.height
+            stored=read_json(path / files["standardisers"]), n_primaries=primaries.height
         ),
         seeds=tuple(int(seed) for seed in component["seeds"]),
         weights=_load_weights(root=path, files=files["weights"]),
     )
 
 
-def require_servable_bundle(bundle: Bundle) -> None:
+def require_servable_bundle(bundle: PrimarySubstationBundle) -> None:
     """Raise unless the live service computes every input column the way `bundle` was trained.
 
     `load_bundle` accepts a bundle trained on real CAMS values, because the golden tests replay its
@@ -472,7 +436,7 @@ def require_servable_bundle(bundle: Bundle) -> None:
         ValueError: If the bundle's CAMS columns came from a source the live service cannot
             reproduce.
     """
-    _check(
+    check(
         name="trailing_weather_constants.cams_columns_source",
         found=bundle.trailing_weather.cams_columns_source,
         expected=SERVABLE_CAMS_COLUMNS_SOURCE,
