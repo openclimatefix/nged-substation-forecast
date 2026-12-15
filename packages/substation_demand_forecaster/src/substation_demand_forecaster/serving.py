@@ -201,20 +201,36 @@ def prepare_forecast(
     used = weather_init_time if weather_init_time in summarised else max(summarised, default=None)
 
     # The inputs are built on first use, after the history checks have run, so a history run
-    # whose rows make the build raise has already been reported by name.
+    # whose rows make the build raise has already been reported by name. `functools.cache` does
+    # not keep an exception, so `inputs` keeps the build's outcome, and a build that raises runs
+    # once and raises the same exception to every reader.
     @cache
-    def matrix() -> InputMatrix:
-        return build_input_matrix(
-            bundle=bundle,
-            summary=summary,
-            cleaned_power=cleaned_power,
-            nwp_init_time=nwp_init_time,
-            weather_init_time=used,
-        )
+    def inputs() -> tuple[InputMatrix, ExpectedRows] | Exception:
+        try:
+            return (
+                build_input_matrix(
+                    bundle=bundle,
+                    summary=summary,
+                    cleaned_power=cleaned_power,
+                    nwp_init_time=nwp_init_time,
+                    weather_init_time=used,
+                ),
+                build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=nwp_init_time),
+            )
+        except Exception as error:  # noqa: BLE001 - re-raised by `matrix` and `expected_rows`
+            return error
 
-    @cache
+    def matrix() -> InputMatrix:
+        built = inputs()
+        if isinstance(built, Exception):
+            raise built
+        return built[0]
+
     def expected_rows() -> ExpectedRows:
-        return build_expected_rows(bundle=bundle, summary=summary, nwp_init_time=nwp_init_time)
+        built = inputs()
+        if isinstance(built, Exception):
+            raise built
+        return built[1]
 
     @cache
     def history_faults() -> dict[datetime, list[str]]:

@@ -506,7 +506,10 @@ def test_a_missing_history_run_is_reported_before_an_input_build_that_raises(
     degradations: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    builds: list[None] = []
+
     def build_raises(**kwargs: Any) -> Any:
+        builds.append(None)
         msg = "a history run's rows broke the input build"
         raise ValueError(msg)
 
@@ -520,6 +523,7 @@ def test_a_missing_history_run_is_reported_before_an_input_build_that_raises(
     )
 
     assert not result.success
+    assert len(builds) == 1
     # A check that reads the inputs raises too, and is reported without a fingerprint.
     history = [
         call
