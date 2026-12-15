@@ -611,12 +611,13 @@ the registry `defs/forecasters.py`. The registry also supplies each Sentry monit
 - `live_primary_substation_forecasts` — daily at 12:00 UTC, forecasts the 16 Primaries for 14 days
   from the day's 00Z ENS run with the bundle of Primary substation neural net v1
   (`<Settings.bundles_path>/primary_substation`, carried in the image), writes `fold_id="live"`
-  rows to `power_forecasts`, and checks in to the Sentry cron monitor `live-primary-substation-forecasts`
+  rows to `power_forecasts`, and checks in to the Sentry cron monitor
+  `live-primary-substation-forecasts`
 - `live_solar_forecasts` — daily at 12:00 UTC, forecasts the metered solar farms for 14 days from
   the freshest usable 00Z ENS run with the bundle of Solar farm neural net v1
-  (`<Settings.bundles_path>/solar_farm`, carried in the image), takes each farm's climatology quantiles
-  where no run covers a daylight half-hour, writes `fold_id="live"` rows to `power_forecasts`, and
-  checks in to the Sentry cron monitor `live-solar-forecasts`
+  (`<Settings.bundles_path>/solar_farm`, carried in the image), takes each farm's climatology
+  quantiles where no run covers a daylight half-hour, writes `fold_id="live"` rows to
+  `power_forecasts`, and checks in to the Sentry cron monitor `live-solar-forecasts`
 
 ### Data Contracts (`packages/contracts/`)
 

@@ -57,10 +57,10 @@ COPY conf/ conf/
 
 # The bundles that the live forecast assets serve, one subdirectory per registry entry
 # (primary_substation, solar_farm), from the named build context `bundles`. Their fixtures (golden
-# test data) and .pt weights (read only by research's reference_check.py) are left out. The path is
-# set explicitly, so an override of LOCAL_ARTIFACTS_PATH on the deployment cannot move the setting
-# away from the copy.
-COPY --from=bundles --exclude=fixtures --exclude=**/*.pt . /app/bundles/
+# test data, in <entry>/fixtures) and .pt weights (read only by research's reference_check.py) are
+# left out. The path is set explicitly, so an override of LOCAL_ARTIFACTS_PATH on the deployment
+# cannot move the setting away from the copy.
+COPY --from=bundles --exclude=*/fixtures --exclude=**/*.pt . /app/bundles/
 ENV BUNDLES_PATH=/app/bundles
 
 ENTRYPOINT ["dagster"]

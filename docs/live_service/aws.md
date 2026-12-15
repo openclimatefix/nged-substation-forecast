@@ -213,12 +213,8 @@ The script builds the image tagged `nged-forecast:<tag>`, where `<tag>` is
 `model_release` from the manifest of the demand bundle and of the solar bundle, as in
 `13932888-d1-s2`. Every refit raises its bundle's `model_release` by one, so a monthly refit with no
 code change gets a new tag. The script exits with status 2 if either manifest lacks
-`model_release`. The script copies the bundles, following symlinks and leaving out the fixtures
-and PyTorch checkpoints, into a staging directory, because a Docker build context does not follow
-symlinks that point outside it. The staging directory reaches the build as the named build context
-`bundles`, so the bundles do not have to sit inside the checkout. The image holds them at
-`/app/bundles/primary_substation` and `/app/bundles/solar_farm`, and sets `BUNDLES_PATH` to
-`/app/bundles`.
+`model_release`. The image holds the bundles at `/app/bundles/<entry>`, without their fixtures and
+PyTorch checkpoints, and sets `BUNDLES_PATH` to `/app/bundles`.
 
 The script then runs two checks inside the image, both with `--network=none`:
 
@@ -226,11 +222,10 @@ The script then runs two checks inside the image, both with `--network=none`:
   Dagster definitions load, so it catches a missing package or a broken import before the image is
   pushed.
 - `scripts/deploy/verify_bundle.py`, run once on each subdirectory of the bundles directory with the
-  subdirectory's name as the registry entry, fails if the entry's loader rejects the bundle's
-  component kind, so a bundle in the wrong subdirectory fails the build. The script also compares
-  the SHA-256 hash of every bundle file in the image with the bundle's manifest, reports a missing
-  or unlisted file, and loads the bundle the way `live_primary_substation_forecasts` or
-  `live_solar_forecasts` does. The script also checks that the image's `torch` version matches the
+  subdirectory's name as the registry entry, compares the SHA-256 hash of every bundle file in the
+  image with the bundle's manifest, reports a missing or unlisted file, and then loads the bundle
+  with the registry entry's loader, the loader the live asset uses, so a bundle in the wrong
+  subdirectory fails the build. The script also checks that the image's `torch` version matches the
   version the manifest records, without the local label such as `+cpu`, and fails if the manifest
   records no `torch` version. The script also checks that the image's `holidays` and `pvlib`
   versions match the manifest's versions exactly. A bundle that does not use `holidays` or `pvlib`
@@ -242,8 +237,8 @@ The script then runs two checks inside the image, both with `--network=none`:
   manifest's. The manifest's `holidays` version may then differ from the image's, or be absent. A
   bundle the service cannot serve fails here.
 
-The bundle check prints each bundle's Primaries or farms, seeds, `model_release`, refit month, and
-research commit, and the script ends by printing the image size. The script header
+The bundle check prints each bundle's number of sites, `model_release`, refit month, and research
+commit, and the script ends by printing the image size. The script header
 documents every choice it makes and is the source of truth for the mechanics.
 
 ## Step 5 — Create the ECR repository

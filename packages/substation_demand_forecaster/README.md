@@ -25,10 +25,9 @@ The package takes the ENS member summary, the sun position, and the mixture quan
   Gaussian mixture.
 
 **The golden tests compare every stage with a bundle's fixtures, and run only when the bundle
-directory `Settings().bundles_path / "primary_substation"` names holds fixtures.**
-`BUNDLES_PATH` sets the bundles directory, which otherwise defaults to `bundles` under the local
-artifacts folder. The golden tests read production's
-Delta tables, so they need `DATA_PATH_INTERNAL` set as well:
+directory `<bundles_path>/primary_substation` holds fixtures.** `BUNDLES_PATH` sets the bundles
+directory, which otherwise defaults to `bundles` under the local artifacts folder. The golden tests
+read production's Delta tables, so they need `DATA_PATH_INTERNAL` set as well:
 
 ```bash
 BUNDLES_PATH=/path/to/bundles \

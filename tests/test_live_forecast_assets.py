@@ -136,8 +136,9 @@ class _Harness:
         self.written: list[dict[str, Any]] = []
         self.nwp_reads = 0
         self.native = _native()
-        monkeypatch.setattr(module, "Settings", lambda: SimpleNamespace(sentry_environment="test"))
-        monkeypatch.setattr(module, "bundle_directory", lambda **_: None)
+        monkeypatch.setattr(
+            module, "Settings", lambda: SimpleNamespace(sentry_environment="test", bundles_path="")
+        )
         monkeypatch.setattr(module, "read_native_nwp", self._read_native)
         monkeypatch.setattr(module, "report_degradation", lambda **kw: self.degradations.append(kw))
         monkeypatch.setattr(module, "write_forecast", lambda **kw: self.written.append(kw))

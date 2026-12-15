@@ -14,11 +14,11 @@
 # entry is: `primary_substation`, the exported Primary substation neural net v1 bundle that the
 # live_primary_substation_forecasts asset serves, and `solar_farm`, the exported Solar farm neural
 # net v1 bundle that the live_solar_forecasts asset serves. Each holds the bundle's manifest.json.
-# The script copies the directory, following symlinks and leaving out each bundle's fixtures and
-# .pt weights, into a staging directory, because a Docker build context does not follow symlinks
+# The script copies the directory, following symlinks, into a staging directory, because a Docker build context does not follow symlinks
 # that point outside it. The staging directory reaches the image as the named build context
 # `bundles`, so the bundles do not have to sit inside the repository checkout or pass through
-# .dockerignore. Everything else is derived.
+# .dockerignore. The Dockerfile leaves out each bundle's fixtures and .pt weights when it copies
+# the staging directory into the image. Everything else is derived.
 #
 # The image is built for linux/arm64 REGARDLESS of the host architecture. The Elastic Container
 # Service (ECS) task definition declares ARM64, and the control-plane box is a Graviton instance.
@@ -81,9 +81,7 @@ STAGING_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGING_DIR"' EXIT
 ENTRIES=(primary_substation solar_farm)
 for ENTRY in "${ENTRIES[@]}"; do
-  mkdir -p "${STAGING_DIR}/${ENTRY}"
-  rsync --archive --copy-links --exclude=fixtures --exclude='*.pt' \
-    "${BUNDLES_DIR}/${ENTRY}/" "${STAGING_DIR}/${ENTRY}/"
+  rsync --archive --copy-links "${BUNDLES_DIR}/${ENTRY}/" "${STAGING_DIR}/${ENTRY}/"
 done
 
 echo "==> Building ${IMAGE} for linux/arm64"
