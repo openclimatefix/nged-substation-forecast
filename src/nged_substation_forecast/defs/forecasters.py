@@ -240,12 +240,5 @@ LIVE_FORECASTERS: Final[tuple[LiveForecaster, ...]] = (
 
 
 def bundle_directory(*, entry: LiveForecaster, settings: Settings) -> Path:
-    """Return the directory of the entry's bundle, from the settings."""
-    match entry.name:
-        case "primary_substation":
-            return Path(settings.primary_substation_bundle_path)
-        case "solar_farm":
-            return Path(settings.solar_bundle_path)
-        case _:
-            msg = f"no bundle directory is set for the forecaster {entry.name!r}"
-            raise ValueError(msg)
+    """Return the directory of the entry's bundle: a subdirectory of the bundles directory."""
+    return Path(settings.bundles_path) / entry.name

@@ -87,10 +87,17 @@ def test_delivery_fields_are_exactly_the_known_delivery_tables():
             assert value.startswith("/internal"), f"{field_name} should derive from /internal"
 
 
-def test_primary_substation_bundle_path_derives_from_local_artifacts():
-    """The bundle is an always-local artifact, so it stays local when the data tables are on S3."""
+def test_bundles_path_derives_from_local_artifacts():
+    """The bundles are an always-local artifact, so they stay local when the tables are on S3."""
     settings = Settings(data_path_internal="s3://bucket/data", local_artifacts_path="/app/data")
-    assert settings.primary_substation_bundle_path == "/app/data/primary_substation_bundle"
+    assert settings.bundles_path == "/app/data/bundles"
+
+
+@pytest.mark.parametrize("old_field", ["primary_substation_bundle_path", "solar_bundle_path"])
+def test_the_per_forecaster_bundle_settings_are_rejected(old_field: str):
+    """A `.env` that still names a per-forecaster bundle path fails loudly."""
+    with pytest.raises(ValidationError):
+        Settings.model_validate({old_field: "/somewhere"})
 
 
 def test_explicit_path_overrides_derivation():

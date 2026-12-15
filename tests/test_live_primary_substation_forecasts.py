@@ -163,12 +163,12 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
         "nged": nged_path,
         "nwp": tmp_path / "NWP",
         "forecasts": tmp_path / "power_forecasts",
-        "bundle": write_bundle(tmp_path / "bundle"),
+        "bundle": write_bundle(tmp_path / "bundles" / "primary_substation"),
     }
     monkeypatch.setenv("NGED_DATA_PATH", str(nged_path))
     monkeypatch.setenv("NWP_DATA_PATH", str(paths["nwp"]))
     monkeypatch.setenv("POWER_FORECASTS_DATA_PATH", str(paths["forecasts"]))
-    monkeypatch.setenv("PRIMARY_SUBSTATION_BUNDLE_PATH", str(paths["bundle"]))
+    monkeypatch.setenv("BUNDLES_PATH", str(tmp_path / "bundles"))
     _write_power(nged_path)
     return paths
 

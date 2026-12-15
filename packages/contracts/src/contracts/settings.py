@@ -319,23 +319,13 @@ class Settings(BaseSettings):
 
     # --- Always-local artifacts (derive from local_artifacts_path unless explicitly set) --
 
-    primary_substation_bundle_path: str = Field(
+    bundles_path: str = Field(
         default="",
         description=(
-            "Directory of the exported Primary substation neural net v1 bundle that the"
-            " live_primary_substation_forecasts asset loads with"
-            " substation_demand_forecaster.bundle.load_bundle. The production image copies the"
-            " bundle here at build time, from the primary_substation_bundle build context."
-        ),
-    )
-
-    solar_bundle_path: str = Field(
-        default="",
-        description=(
-            "Directory of the exported Solar farm neural net v1 bundle that the"
-            " live_solar_forecasts asset loads with solar_forecaster.bundle.load_bundle. The"
-            " production image copies the bundle here at build time, from the solar_bundle build"
-            " context."
+            "Directory holding one subdirectory per live forecaster, named after the forecaster's"
+            " registry entry (primary_substation, solar_farm), each an exported bundle that the"
+            " forecaster's asset loads. The production image copies the directory here at build"
+            " time, from the bundles build context."
         ),
     )
 
@@ -423,12 +413,7 @@ class Settings(BaseSettings):
             self.nged_data_path, "list_of_downloaded_files.parquet"
         )
         # Always-local artifacts.
-        self.primary_substation_bundle_path = self.primary_substation_bundle_path or uri_join(
-            self.local_artifacts_path, "primary_substation_bundle"
-        )
-        self.solar_bundle_path = self.solar_bundle_path or uri_join(
-            self.local_artifacts_path, "solar_bundle"
-        )
+        self.bundles_path = self.bundles_path or uri_join(self.local_artifacts_path, "bundles")
         return self
 
     # Tell Pydantic to override defaults with fields set in the .env file.
