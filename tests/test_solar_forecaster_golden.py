@@ -1,13 +1,14 @@
 """Golden tests: `solar_forecaster` against a research bundle's fixtures.
 
-The tests read the bundle at `Settings().solar_bundle_path`, which `SOLAR_BUNDLE_PATH` sets and
-which otherwise defaults to `solar_bundle` under the local artifacts folder. They skip when that
-directory holds no fixtures. The fixtures are computed from NGED telemetry-trained weights on real
-weather, so they are not committed and the tests run on the workstation only. The tests read the
-weather from production's own `nwp` Delta table (through `get_settings()`), so they test the real
-read path, including the choice of weather run. Each origin reads the table only up to the
-weather run its `outputs_contract.parquet` names, so an origin built from an older run stays
-reproducible after the table gains that day's run. The fixtures are the expected values only.
+The tests read the bundle at `Settings().bundles_path / "solar_farm"`, where `BUNDLES_PATH` sets the
+bundles directory, which otherwise defaults to `bundles` under the local artifacts folder. They
+skip when that directory holds no fixtures. The fixtures are computed from NGED telemetry-trained
+weights on real weather, so they are not committed and the tests run on the workstation only. The
+tests read the weather from production's own `nwp` Delta table (through `get_settings()`), so
+they test the real read path, including the choice of weather run. Each origin reads the table
+only up to the weather run its `outputs_contract.parquet` names, so an origin built from an older
+run stays reproducible after the table gains that day's run. The fixtures are the expected values
+only.
 
 Each fixture origin is a directory `fixtures/solar_farm_nn_v1/origin=<YYYY-MM-DD>/` whose parquet
 files are keyed by `time_series_id` and `valid_time`:
@@ -70,7 +71,7 @@ from nged_substation_forecast.defs._live_forecast import read_native_nwp
 from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
 
 _ENTRY = next(entry for entry in LIVE_FORECASTERS if entry.name == "solar_farm")
-BUNDLE_PATH = Path(get_settings().solar_bundle_path)
+BUNDLE_PATH = Path(get_settings().bundles_path) / _ENTRY.name
 LABELS = tuple(quantile_label(level) for level in DELIVERY_QUANTILES)
 RELATIVE_TOLERANCE = 1e-5
 """Of the larger of the value and 1: `pressure_surface` is about 1e5 Pa."""
@@ -90,7 +91,7 @@ def _fixture_dirs() -> list[Path]:
 
 pytestmark = pytest.mark.skipif(
     not _fixture_dirs(),
-    reason=f"{BUNDLE_PATH} holds no fixtures; set SOLAR_BUNDLE_PATH to a bundle",
+    reason=f"{BUNDLE_PATH} holds no fixtures; set BUNDLES_PATH to a directory with {_ENTRY.name}",
 )
 
 
