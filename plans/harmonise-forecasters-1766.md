@@ -215,8 +215,10 @@ keep that true:
 - **The bundle kind names the architecture, and several entries may share one kind.** The
   registry test asserts that names, tag letters, slugs, and fingerprints are unique, and does not
   assert that kinds are. `verify_bundle.py` checks each bundle directory against its own entry's
-  kind, so a GSP bundle in the BSP directory is caught by its sites, not by its kind; the bundle's
-  `time_series_ids` are printed so the operator can see which sites it holds.
+  kind, which cannot tell a GSP bundle from a BSP bundle. The GSP and BSP work therefore adds a
+  check that each entry's bundle holds the expected sites (for example a `site_type` field in the
+  bundle's site file, compared with the entry); until then `verify_bundle.py` prints each bundle's
+  `time_series_ids` so the operator can see which sites it holds.
 - **Nothing in a package hard-codes its site count or its site list.** Both packages read their
   sites from the bundle's site file today (`primaries.json`, `farms.json`); the plan keeps that,
   and the protocol's `time_series_ids` and `input_window` come from the bundle.
