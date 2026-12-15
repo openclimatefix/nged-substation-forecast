@@ -201,6 +201,34 @@ raises, the key is missing, where today the faults are filled in before the repo
 follows `prepare` and `forecast` into the package, which read top to bottom. The asset's seven
 steps are the same for every forecaster.
 
+### One architecture, several bundles
+
+**A registry entry is a deployment (one bundle, one asset), not an architecture, so one package can
+serve several entries.** The maintainer expects the Grid Supply Point (GSP) and Bulk Supply Point
+(BSP) forecasters to share one architecture with two sets of weights, one trained on both GSPs and
+one on both BSPs (2026-12-15; not built in this work). The design must let that be two registry
+entries pointing at one package, with no second package. The plan already keys everything that
+differs per deployment by the entry: the bundle directory (`entry.name`), the asset, the
+`experiment_name`, the image-tag letter, the monitor slug, and the fingerprint. Three further rules
+keep that true:
+
+- **The bundle kind names the architecture, and several entries may share one kind.** The
+  registry test asserts that names, tag letters, slugs, and fingerprints are unique, and does not
+  assert that kinds are. `verify_bundle.py` checks each bundle directory against its own entry's
+  kind, so a GSP bundle in the BSP directory is caught by its sites, not by its kind; the bundle's
+  `time_series_ids` are printed so the operator can see which sites it holds.
+- **Nothing in a package hard-codes its site count or its site list.** Both packages read their
+  sites from the bundle's site file today (`primaries.json`, `farms.json`); the plan keeps that,
+  and the protocol's `time_series_ids` and `input_window` come from the bundle.
+- **Text that names the site type comes from the bundle, not the package.** The Primary
+  substation messages say "the Primaries' H3 cells" and "Primaries without readings"; a GSP
+  deployment of the same package would need "the GSPs'". PR b moves those words into one
+  constant per package; making them a bundle field is left to the GSP and BSP work, because the
+  research export for those bundles does not exist yet.
+
+The package name then names the architecture rather than one site type. The skill rewrite records
+this as part of the naming rule.
+
 ## Solution
 
 ### Walk through
@@ -604,3 +632,10 @@ Accepted:
 - `weather_run_days` was ambiguous; `InputWindow.oldest_weather_run` replaces it.
 
 Rejected: none.
+
+### Maintainer note (2026-12-15): GSP and BSP bundles
+
+The GSP and BSP forecasters are expected to share one architecture with two sets of weights. The
+plan now treats a registry entry as a deployment and lets several entries share one package and one
+bundle kind (section "One architecture, several bundles"). Nothing for those forecasters is built in
+this work.
