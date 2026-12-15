@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -94,10 +95,12 @@ def test_bundles_path_derives_from_local_artifacts():
 
 
 @pytest.mark.parametrize("old_field", ["primary_substation_bundle_path", "solar_bundle_path"])
-def test_the_per_forecaster_bundle_settings_are_rejected(old_field: str):
+def test_the_per_forecaster_bundle_settings_are_rejected(old_field: str, tmp_path: Path):
     """A `.env` that still names a per-forecaster bundle path fails loudly."""
-    with pytest.raises(ValidationError):
-        Settings.model_validate({old_field: "/somewhere"})
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{old_field.upper()}=/somewhere\n")
+    with pytest.raises(ValidationError, match=old_field):
+        Settings(_env_file=env_file)
 
 
 def test_explicit_path_overrides_derivation():

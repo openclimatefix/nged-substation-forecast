@@ -525,9 +525,11 @@ differences that [Installing a new solar bundle](#installing-a-new-solar-bundle)
 
 **The bundles live in one directory, named by `BUNDLES_PATH`.** The directory holds one
 subdirectory, or one symlink to a directory, for each live forecaster, named as the forecaster's
-registry entry: `primary_substation` and `solar_farm`. `Settings` rejects any variable it does not
-know, so a `.env` file that names a per-forecaster bundle path (`PRIMARY_SUBSTATION_BUNDLE_PATH` or
-`SOLAR_BUNDLE_PATH`) makes every run fail until that line is replaced by `BUNDLES_PATH`. A refit
+registry entry: `primary_substation` and `solar_farm`. `Settings` rejects any key in the `.env`
+file that it does not know, so a `.env` file that names a per-forecaster bundle path
+(`PRIMARY_SUBSTATION_BUNDLE_PATH` or `SOLAR_BUNDLE_PATH`) makes every run fail until that line is
+replaced by `BUNDLES_PATH`. An exported environment variable with one of those names raises nothing
+and is ignored, so a command that sets it reads the bundles from the default `BUNDLES_PATH`. A refit
 replaces the contents of one subdirectory and leaves the other alone.
 
 **Every refit raises `model_release` by one.** The forecast rows carry `model_release` as
