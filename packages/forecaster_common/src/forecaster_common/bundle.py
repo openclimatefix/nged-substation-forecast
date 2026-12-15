@@ -22,7 +22,8 @@ class BundleRelease:
     """Which refit of which research code a bundle is, and the earliest origin it can serve."""
 
     model_release: int
-    """The release number that production gives the bundle, 0 if not a release."""
+    """The release number that production gives the bundle, or 0 for a bundle that is not a
+    release."""
     research_commit: str
     refit_month: str
     refit_time_utc: datetime
@@ -50,14 +51,14 @@ def read_json(path: Path) -> Any:
 
 
 def check(*, name: str, found: object, expected: object) -> None:
-    """Raise `ValueError` unless the bundle's value `found` equals the one the code implements."""
+    """Raise `ValueError` unless the bundle's value `found` equals the code's value `expected`."""
     if found != expected:
         msg = f"bundle {name} is {found!r}; this package implements {expected!r}"
         raise ValueError(msg)
 
 
 def check_quantile_levels(*, levels: list[float], name: str) -> None:
-    """Raise `ValueError` unless a neural network was trained to read out `DELIVERY_QUANTILES`."""
+    """Raise `ValueError` unless a neural network's quantile `levels` are `DELIVERY_QUANTILES`."""
     check(
         name=name,
         found=tuple(float(level) for level in levels),
@@ -78,7 +79,7 @@ def read_bundle_header(*, path: Path, kind: str) -> BundleHeader:
     Raises:
         ValueError: If the format version is not `BUNDLE_FORMAT_VERSION`, the manifest does not
             hold exactly one component, or the component's kind is not `kind`.
-        KeyError: If the manifest or `config.json` lacks a key this function reads.
+        KeyError: If the manifest lacks a key this function reads.
         FileNotFoundError: If `manifest.json` or `config.json` is missing.
     """
     manifest = read_json(path / "manifest.json")
