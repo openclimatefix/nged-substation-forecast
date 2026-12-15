@@ -228,13 +228,14 @@ took 6.3 s and peaked at 3.5 GB.
 ## Forecast the solar farms from the same weather run
 
 **`live_solar_forecasts` forecasts, for 14 days, the metered solar farms that the bundle names, with
-the Solar farm neural net v1.** The asset follows the Primary substation forecast's design: the same
-daily partitions, the same 12:00 UTC schedule and origin, the same choice of the freshest usable 00Z
-ENS run, the same kind of rerun sensor, and the same retry, refit-time guard, and stale-bundle
-report, from the helpers both assets share in `defs/_live_forecast.py`. The asset writes 13
-quantiles in megawatts per half-hour to `power_forecasts` under
-`experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry cron
-monitor, `live-solar-forecasts`.
+the Solar farm neural net v1.** One generic asset, in `defs/live_forecast_assets.py`, builds both
+live forecast assets from the registry `defs/forecasters.py`, which has one entry for each. The two
+forecasts therefore share their daily partitions, 12:00 UTC schedule and origin, choice of the
+freshest usable 00Z ENS run, rerun sensor, retry, refit-time guard, and stale-bundle report. The
+registry also supplies each Sentry monitor slug, and `defs/schedules.py` builds each job, schedule,
+and rerun sensor from the registry entries. The asset writes 13 quantiles in megawatts per half-hour
+to `power_forecasts` under `experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and
+checks in to its own Sentry cron monitor, `live-solar-forecasts`.
 
 **The solar forecast reads weather only.** The neural network has no power input, so the asset reads
 no telemetry. A weather run k days old therefore gives a forecast as good as that run's longer
@@ -313,7 +314,7 @@ configured — so laptops and CI stay silent by default.
     tagged `degraded_asset`, for an *asset* that degrades rather than failing. Today that happens
     when `power_time_series_and_metadata` cannot upsert the metadata table or write the downloaded-files
     list, when `clean_nged_power_data` cannot vacuum the cleaned table, and when
-    `live_primary_substation_forecasts` meets any of the seven degradation kinds that [Operating the
+    `live_primary_substation_forecasts` meets any of the eight degradation kinds that [Operating the
     live service](../live_service/operations.md#the-daily-primary-substation-forecast) lists, from a
     missing or incomplete ENS run to a stale bundle or a Primary with no recent readings, and when
     `live_solar_forecasts` meets any of the four degradation kinds that [The daily solar

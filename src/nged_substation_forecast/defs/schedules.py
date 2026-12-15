@@ -1,6 +1,8 @@
 """Dagster schedules and sensors for the NGED Substation Forecast project."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Final
 
 from dagster import (
     AssetKey,
@@ -11,6 +13,7 @@ from dagster import (
     RunRequest,
     ScheduleDefinition,
     ScheduleEvaluationContext,
+    SensorDefinition,
     SensorEvaluationContext,
     SkipReason,
     define_asset_job,
@@ -19,8 +22,8 @@ from dagster import (
 )
 
 from nged_substation_forecast._sentry import sentry_capture_failure
-from nged_substation_forecast.defs import primary_substation_forecast_assets, solar_forecast_assets
 from nged_substation_forecast.defs._live_forecast import partition_nwp_init_time
+from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS, LiveForecaster
 
 # Define a job that targets the power_time_series_and_metadata asset and the clean_nged_power_data
 # asset that cleans its output
@@ -93,31 +96,6 @@ def ecmwf_ens_schedule(context: ScheduleEvaluationContext) -> RunRequest:
     return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
 
 
-live_primary_substation_forecasts_job = define_asset_job(
-    "live_primary_substation_forecasts_job",
-    selection=AssetSelection.assets("live_primary_substation_forecasts"),
-    hooks={sentry_capture_failure},
-    description=(
-        "Forecast the 16 Primaries for 14 days with Primary substation neural net v1, from the"
-        " freshest usable 00Z ECMWF ENS run (normally the day's own run), or from average weather"
-        " when no run is usable, and write the 13 quantiles to power_forecasts at the 12:00 UTC"
-        " origin."
-    ),
-)
-
-
-@schedule(
-    job=live_primary_substation_forecasts_job, cron_schedule="0 12 * * *", execution_timezone="UTC"
-)
-def live_primary_substation_forecasts_schedule(context: ScheduleEvaluationContext) -> RunRequest:
-    """Materialise today's ``live_primary_substation_forecasts`` partition daily at 12:00 UTC.
-
-    The forecast's origin is 12:00 UTC, and by then ``ecmwf_ens_schedule`` (10:30 UTC) has normally
-    written the day's 00Z run.
-    """
-    return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
-
-
 def _latest_materialization(
     *, instance: DagsterInstance, asset_name: str, partition_key: str
 ) -> EventLogRecord | None:
@@ -183,50 +161,70 @@ def _rerun_description(asset_name: str) -> str:
     )
 
 
-@sensor(
-    job=live_primary_substation_forecasts_job,
-    minimum_interval_seconds=600,
-    description=_rerun_description(primary_substation_forecast_assets.ASSET_NAME),
-)
-def rerun_live_primary_substation_forecasts_on_the_day_run(
-    context: SensorEvaluationContext,
-) -> RunRequest | SkipReason:
-    """Rerun today's demand forecast once the day's ENS run lands after the forecast was written."""
-    return _rerun_on_the_day_run(
-        context=context, asset_name=primary_substation_forecast_assets.ASSET_NAME
+LIVE_FORECAST_CRON_SCHEDULE: Final[str] = "0 12 * * *"
+"""The live forecasts' origin is 12:00 UTC, and by then ``ecmwf_ens_schedule`` (10:30 UTC) has
+normally written the day's 00Z run."""
+
+
+@dataclass(frozen=True)
+class LiveForecastWiring:
+    """The schedule and rerun sensor of one live forecast asset."""
+
+    schedule: ScheduleDefinition
+    rerun_sensor: SensorDefinition | None
+    """`None` for a forecaster that reads no weather, which has no day's run to wait for."""
+
+
+def live_forecast_wiring(entry: LiveForecaster) -> LiveForecastWiring:
+    """Return the job, the 12:00 UTC schedule, and the rerun sensor of a live forecast asset.
+
+    The names are explicit (``<asset>_job``, ``<asset>_schedule``, and
+    ``rerun_<asset>_on_the_day_run``), because Dagster keys run history and sensor cursors by name.
+
+    Args:
+        entry: The forecaster, whose asset the job materialises.
+
+    Returns:
+        The wiring, with a rerun sensor when the asset depends on ``ecmwf_ens``.
+    """
+    asset_name = entry.asset_name
+    job = define_asset_job(
+        f"{asset_name}_job",
+        selection=AssetSelection.assets(asset_name),
+        hooks={sentry_capture_failure},
+        description=entry.job_description,
     )
 
+    @schedule(
+        name=f"{asset_name}_schedule",
+        job=job,
+        cron_schedule=LIVE_FORECAST_CRON_SCHEDULE,
+        execution_timezone="UTC",
+        description=(
+            f"Materialise today's {asset_name} partition daily at 12:00 UTC. The forecast's origin"
+            " is 12:00 UTC, and by then ecmwf_ens_schedule (10:30 UTC) has normally written the"
+            " day's 00Z run."
+        ),
+    )
+    def forecast_schedule(context: ScheduleEvaluationContext) -> RunRequest:
+        return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
 
-live_solar_forecasts_job = define_asset_job(
-    "live_solar_forecasts_job",
-    selection=AssetSelection.assets("live_solar_forecasts"),
-    hooks={sentry_capture_failure},
-    description=(
-        "Forecast the metered solar farms for 14 days with Solar farm neural net v1, from the"
-        " freshest usable 00Z ECMWF ENS run (normally the day's own run), with the farms'"
-        " climatology quantiles where no run covers a daylight half-hour, and write the 13"
-        " quantiles to power_forecasts at the 12:00 UTC origin."
-    ),
-)
+    if not entry.reads_weather:
+        return LiveForecastWiring(schedule=forecast_schedule, rerun_sensor=None)
+
+    @sensor(
+        name=f"rerun_{asset_name}_on_the_day_run",
+        job=job,
+        minimum_interval_seconds=600,
+        description=_rerun_description(asset_name),
+    )
+    def rerun_sensor(context: SensorEvaluationContext) -> RunRequest | SkipReason:
+        return _rerun_on_the_day_run(context=context, asset_name=asset_name)
+
+    return LiveForecastWiring(schedule=forecast_schedule, rerun_sensor=rerun_sensor)
 
 
-@schedule(job=live_solar_forecasts_job, cron_schedule="0 12 * * *", execution_timezone="UTC")
-def live_solar_forecasts_schedule(context: ScheduleEvaluationContext) -> RunRequest:
-    """Materialise today's ``live_solar_forecasts`` partition daily at 12:00 UTC.
-
-    The forecast's origin is 12:00 UTC, and by then ``ecmwf_ens_schedule`` (10:30 UTC) has normally
-    written the day's 00Z run.
-    """
-    return RunRequest(partition_key=context.scheduled_execution_time.strftime("%Y-%m-%d"))
-
-
-@sensor(
-    job=live_solar_forecasts_job,
-    minimum_interval_seconds=600,
-    description=_rerun_description(solar_forecast_assets.ASSET_NAME),
-)
-def rerun_live_solar_forecasts_on_the_day_run(
-    context: SensorEvaluationContext,
-) -> RunRequest | SkipReason:
-    """Rerun today's solar forecast once the day's ENS run lands after the forecast was written."""
-    return _rerun_on_the_day_run(context=context, asset_name=solar_forecast_assets.ASSET_NAME)
+LIVE_FORECAST_WIRING: Final[dict[str, LiveForecastWiring]] = {
+    entry.asset_name: live_forecast_wiring(entry) for entry in LIVE_FORECASTERS
+}
+"""The wiring of every live forecast asset, by asset name."""

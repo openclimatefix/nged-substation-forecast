@@ -419,6 +419,23 @@ def _read_bundle(path: Path) -> PrimarySubstationBundle:
     )
 
 
+def load_servable_bundle(path: Path) -> PrimarySubstationBundle:
+    """Read an exported bundle, and raise unless the live service can serve it.
+
+    Args:
+        path: The bundle directory, holding `manifest.json`.
+
+    Returns:
+        What `load_bundle` returns, for a bundle `require_servable_bundle` accepts.
+
+    Raises:
+        ValueError: For the reasons `load_bundle` and `require_servable_bundle` raise it.
+    """
+    bundle = load_bundle(path)
+    require_servable_bundle(bundle)
+    return bundle
+
+
 def require_servable_bundle(bundle: PrimarySubstationBundle) -> None:
     """Raise unless the live service computes every input column the way `bundle` was trained.
 

@@ -1,12 +1,12 @@
-"""Helpers the live forecast assets share: the partition's run, retries, reports, and the write.
+"""Helpers the generic live forecast asset uses: the reads, retries, reports, and the write.
 
-`live_primary_substation_forecasts` and `live_solar_forecasts` both forecast 14 days from the day's
-00Z ECMWF ensemble (ENS) run at a 12:00 UTC origin, read the `nwp` table in their sites' H3 cells,
-retry a passing storage fault, and write to `power_forecasts`. Each helper takes the asset's name,
-so the Sentry tag of every report and retry names the asset at fault.
+Every live forecast asset forecasts 14 days from the day's 00Z ECMWF ensemble (ENS) run at a 12:00
+UTC origin, reads the `nwp` table in its sites' H3 cells, retries a passing storage fault, and
+writes to `power_forecasts`. Each helper takes the asset's name, so the Sentry tag of every report
+and retry names the asset at fault.
 """
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
@@ -16,12 +16,7 @@ from contracts.power_schemas import PowerForecast
 from contracts.settings import Settings
 from contracts.typing_utils import typeddict_to_dict
 from contracts.uri import if_local_path_then_make_parent_dir
-from contracts.weather_schemas import (
-    ECMWF_ENS_ENSEMBLE_MEMBERS,
-    ECMWF_ENS_LEAD_TIME_HOURS,
-    Nwp,
-    NwpModelId,
-)
+from contracts.weather_schemas import NwpModelId
 from dagster import (
     AssetExecutionContext,
     DagsterExecutionInterruptedError,
@@ -35,6 +30,10 @@ from deltalake.exceptions import (
     DeltaProtocolError,
     SchemaMismatchError,
 )
+from forecaster_common.bundle import BundleRelease
+from forecaster_common.delivery import FORECAST_INIT_HOUR_UTC
+from forecaster_common.served import WeatherNeeds
+from nged_data.storage import scan_cleaned_power
 
 from nged_substation_forecast._sentry import (
     report_asset_degradation,
@@ -42,14 +41,7 @@ from nged_substation_forecast._sentry import (
     send_forecast_checkin,
 )
 from nged_substation_forecast.defs.assets import _is_too_old_to_retry
-
-FORECAST_INIT_HOUR_UTC: Final[int] = 12
-"""`power_fcst_init_time` is the partition's date at 12:00 UTC: the contract origin."""
-
-FORECAST_HORIZON: Final[timedelta] = timedelta(days=14)
-"""The assets keep the valid times strictly after `power_fcst_init_time` and strictly before
-`power_fcst_init_time + FORECAST_HORIZON`: 671 half-hours, from 12:30 UTC to 11:30 UTC 14 days
-later."""
+from nged_substation_forecast.defs.forecasters import LiveForecaster
 
 MAX_RETRIES: Final[int] = 8
 """Retries of a passing storage fault, `RETRY_DELAY_SECONDS` apart, so the last attempt starts at
@@ -87,27 +79,22 @@ def partition_nwp_init_time(partition_key: str) -> datetime:
 
 
 def read_native_nwp(
-    *,
-    settings: Settings,
-    cells: Collection[int],
-    columns: Sequence[str],
-    oldest_init_time: datetime,
-    nwp_init_time: datetime,
+    *, settings: Settings, needs: WeatherNeeds, nwp_init_time: datetime
 ) -> pl.DataFrame:
     """Return the native ENS rows of the day's run and the older runs, in the sites' cells.
 
     Args:
         settings: The settings naming the `nwp` table.
-        cells: The H3 cells of the asset's sites.
-        columns: The weather columns to read.
-        oldest_init_time: The oldest run to read.
+        needs: The cells and weather columns to read, and how many days of older runs.
         nwp_init_time: The day's 00Z run.
 
     Returns:
-        The `nwp` table's `h3_index`, `init_time`, `ensemble_member`, `valid_time`, and `columns`,
-        for runs initialised from `oldest_init_time` up to `nwp_init_time`. Runs initialised later,
-        which a backfill can see, are left out.
+        The `nwp` table's `h3_index`, `init_time`, `ensemble_member`, `valid_time`, and
+        `needs.columns`, for runs initialised from `needs.oldest_run_days` days before
+        `nwp_init_time` up to `nwp_init_time`. Runs initialised later, which a backfill can see,
+        are left out.
     """
+    oldest_init_time = nwp_init_time - timedelta(days=needs.oldest_run_days)
     return (
         pl.scan_delta(
             settings.nwp_data_path, storage_options=typeddict_to_dict(settings.storage_options)
@@ -115,90 +102,42 @@ def read_native_nwp(
         .filter(
             pl.col("nwp_model_id") == ENS_MODEL_ID,
             pl.col("init_time").is_between(oldest_init_time, nwp_init_time),
-            pl.col("h3_index").is_in(list(cells)),
+            pl.col("h3_index").is_in(list(needs.cells)),
         )
-        .select("h3_index", "init_time", "ensemble_member", "valid_time", *columns)
+        .select("h3_index", "init_time", "ensemble_member", "valid_time", *needs.columns)
         .collect()
     )
 
 
-def describe_run_faults(
+def read_cleaned_power(
     *,
-    native: pl.DataFrame,
-    init_time: datetime,
-    cells: Collection[int],
-    weather_columns: Sequence[str],
-) -> list[str]:
-    """Return one sentence per way one run falls short of a whole run in the sites' cells.
-
-    The forecast is still made from the members and values present, so these faults degrade the
-    forecast silently unless they are reported. The five cases, in the order they are returned,
-    are a cell with no rows, a cell with fewer than 51 members at some lead, a lead missing inside
-    the run, a run that stops short of 360 hours, and a null, NaN, or infinite value of a column
-    the forecast reads. A de-accumulated column is null at lead 0 in every whole run, so its bad
-    values are counted after lead 0 only.
+    settings: Settings,
+    time_series_ids: Collection[int],
+    window: tuple[datetime, datetime],
+) -> pl.DataFrame:
+    """Return the cleaned readings of some series in a window `(lo, hi]`.
 
     Args:
-        native: `read_native_nwp`'s rows; only the run initialised at `init_time` is read.
-        init_time: The run to judge.
-        cells: The H3 cells of the asset's sites.
-        weather_columns: The weather columns the forecast reads.
+        settings: The settings naming the `cleaned_power_time_series` table.
+        time_series_ids: The series to read.
+        window: The window of `time`, excluding the lower bound and including the upper bound.
 
     Returns:
-        One sentence per case that occurs; empty for a whole run.
+        `time_series_id` (Int32), `time` (Datetime, UTC), and `power` (Float32).
     """
-    run = native.filter(pl.col("init_time") == init_time)
-    faults = []
-    missing_cells = sorted(set(cells) - set(run["h3_index"].unique().to_list()))
-    if missing_cells:
-        faults.append(f"no rows in H3 cell(s) {missing_cells}")
-    # Counted per lead, because a member that stops part-way through the run is still present in
-    # the cell as a whole.
-    short_cells = (
-        run.group_by("h3_index", "valid_time")
-        .agg(n=pl.col("ensemble_member").n_unique())
-        .filter(pl.col("n") < len(ECMWF_ENS_ENSEMBLE_MEMBERS))
-        .group_by("h3_index")
-        .agg(pl.col("n").min(), n_leads=pl.len())
-        .sort("h3_index")
+    lo, hi = window
+    return (
+        scan_cleaned_power(
+            delta_path=settings.cleaned_power_time_series_data_path,
+            storage_options=settings.storage_options,
+        )
+        .filter(
+            pl.col("time_series_id").is_in(list(time_series_ids)),
+            pl.col("time") > lo,
+            pl.col("time") <= hi,
+        )
+        .collect()
     )
-    if short_cells.height:
-        faults.append(
-            f"fewer than {len(ECMWF_ENS_ENSEMBLE_MEMBERS)} members at some lead in H3 cell(s) "
-            f"{short_cells['h3_index'].to_list()} (fewest {short_cells['n'].min()}, at up to"
-            f" {short_cells['n_leads'].max()} lead(s) in a cell)"
-        )
-    missing_leads: dict[int, list[int]] = {}
-    short: dict[int, int] = {}
-    for cell, valid_times in (
-        run.group_by("h3_index").agg(pl.col("valid_time").unique()).sort("h3_index").iter_rows()
-    ):
-        leads = {int((valid_time - init_time) / timedelta(hours=1)) for valid_time in valid_times}
-        last = max(leads)
-        gaps = [lead for lead in ECMWF_ENS_LEAD_TIME_HOURS if lead < last and lead not in leads]
-        if gaps:
-            missing_leads[cell] = gaps
-        if last < ECMWF_ENS_LEAD_TIME_HOURS[-1]:
-            short[cell] = last
-    if missing_leads:
-        faults.append(f"missing lead time(s) in hours, by H3 cell: {missing_leads}")
-    if short:
-        faults.append(
-            f"the run stops short of {ECMWF_ENS_LEAD_TIME_HOURS[-1]} h, by H3 cell: {short}"
-        )
-    after_lead_0 = run.filter(pl.col("valid_time") > init_time)
-    for column in weather_columns:
-        if column in Nwp.deaccumulated_var_names:
-            values, where = after_lead_0[column], " after lead 0"
-        else:
-            values, where = run[column], ""
-        bad = values.is_null()
-        if values.dtype.is_float():
-            bad = bad | ~values.is_finite().fill_null(value=True)
-        n_bad = int(bad.sum())
-        if n_bad:
-            faults.append(f"{n_bad} null or non-finite {column} value(s){where}")
-    return faults
 
 
 def guarded(
@@ -246,34 +185,49 @@ def bundle_is_stale(*, refit_month: str, nwp_init_time: datetime) -> bool:
     return months > 1 or (months == 1 and nwp_init_time.day > STALE_GRACE_DAYS)
 
 
-def report_stale_bundle(
-    *,
-    asset_name: str,
-    refit_month: str,
-    nwp_init_time: datetime,
-    consequence: str,
-    report: Callable[[str], None],
-) -> None:
-    """Pass `report` the `bundle_stale` message when the bundle is stale, otherwise do nothing.
+def stale_bundle_message(*, release: BundleRelease, nwp_init_time: datetime) -> str | None:
+    """Return the `bundle_stale` message when the bundle is stale, otherwise `None`.
 
     Args:
-        asset_name: The asset, named in the message.
-        refit_month: The bundle's refit month, `YYYY-MM`.
+        release: The bundle's release, whose refit month is named in the message.
         nwp_init_time: The day's 00Z run.
-        consequence: The sentence that says what the old bundle does to the forecast.
-        report: Sends the message to Sentry as the asset's `bundle_stale` degradation.
+
+    Returns:
+        The message, or `None` when the bundle is not stale.
     """
-    if bundle_is_stale(refit_month=refit_month, nwp_init_time=nwp_init_time):
-        months = months_past_refit(refit_month=refit_month, nwp_init_time=nwp_init_time)
-        report(
-            f"{asset_name} forecast the {nwp_init_time.date().isoformat()} 00Z ENS run with the"
-            f" {refit_month} bundle, {months} month(s) after its refit month, by when the next"
-            f" monthly bundle should exist. {consequence}; deploy the current month's bundle."
-        )
+    if not bundle_is_stale(refit_month=release.refit_month, nwp_init_time=nwp_init_time):
+        return None
+    months = months_past_refit(refit_month=release.refit_month, nwp_init_time=nwp_init_time)
+    return (
+        f"forecast the {nwp_init_time.date().isoformat()} 00Z ENS run with the"
+        f" {release.refit_month} bundle, {months} month(s) after its refit month, by when the next"
+        " monthly bundle should exist. The forecast used the old bundle; deploy the current"
+        " month's bundle."
+    )
+
+
+def report_degradation(
+    *, entry: LiveForecaster, kind: str, message: str, settings: Settings
+) -> None:
+    """Send one synthesised degradation to Sentry, grouped per kind and per environment."""
+    report_asset_degradation(
+        asset_name=entry.asset_name,
+        exc=RuntimeError(message),
+        fingerprint=[entry.degraded_fingerprint, kind, settings.sentry_environment],
+    )
+
+
+def release_metadata(release: BundleRelease) -> dict[str, str | int]:
+    """Return the run metadata that names the bundle's release."""
+    return {
+        "model_release": release.model_release,
+        "research_commit": release.research_commit,
+        "refit_month": release.refit_month,
+    }
 
 
 def refuse_a_forecast_before_the_refit_time(
-    *, asset_name: str, refit_month: str, refit_time_utc: datetime, partition_key: str
+    *, asset_name: str, release: BundleRelease, partition_key: str
 ) -> None:
     """Raise `Failure` when the partition's 12:00 UTC origin is before the bundle's refit time.
 
@@ -282,20 +236,20 @@ def refuse_a_forecast_before_the_refit_time(
 
     Args:
         asset_name: The asset, named in the failure.
-        refit_month: The bundle's refit month, named in the failure.
-        refit_time_utc: The bundle's look-ahead boundary.
+        release: The bundle's release, whose refit month is named in the failure and whose
+            `refit_time_utc` is the look-ahead boundary.
         partition_key: The partition to forecast.
 
     Raises:
-        Failure: If the partition's origin is before `refit_time_utc`.
+        Failure: If the partition's origin is before `release.refit_time_utc`.
     """
     origin = partition_nwp_init_time(partition_key) + timedelta(hours=FORECAST_INIT_HOUR_UTC)
-    if origin < refit_time_utc:
+    if origin < release.refit_time_utc:
         raise Failure(
             description=(
                 f"{asset_name} refuses partition {partition_key}, because its 12:00 UTC origin is"
-                f" before the deployed bundle's refit time {refit_time_utc.isoformat()}"
-                f" (refit month {refit_month}), so the bundle was trained on the readings"
+                f" before the deployed bundle's refit time {release.refit_time_utc.isoformat()}"
+                f" (refit month {release.refit_month}), so the bundle was trained on the readings"
                 " it would forecast. Backfill that day with a bundle refitted before it."
             )
         )

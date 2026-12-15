@@ -26,6 +26,10 @@ from nged_substation_forecast.defs.checks import PowerFreshnessResult
 _DSN = "https://k@o1.ingest.sentry.io/1"
 
 
+_PRIMARY_MONITOR_SLUG = "live-primary-substation-forecasts"
+_SOLAR_MONITOR_SLUG = "live-solar-forecasts"
+
+
 def _settings(**overrides: Any) -> Settings:
     """Build a ``Settings`` with Sentry fields overridden (nged creds come from the conftest)."""
     return Settings(**overrides)
@@ -209,9 +213,7 @@ def test_send_checkin_is_a_noop_when_the_flag_is_off(monkeypatch: pytest.MonkeyP
     """``sentry_monitor_forecasts`` False (the default) ⇒ no check-in is sent."""
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
-    _sentry.send_forecast_checkin(
-        _settings(sentry_monitor_forecasts=False), _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG
-    )
+    _sentry.send_forecast_checkin(_settings(sentry_monitor_forecasts=False), _PRIMARY_MONITOR_SLUG)
     assert calls == []
 
 
@@ -221,13 +223,11 @@ def test_send_checkin_sends_ok_when_the_flag_is_on(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(_sentry, "capture_checkin", lambda **kw: calls.append(kw))
     flushes: list[float] = []
     monkeypatch.setattr(_sentry.sentry_sdk, "flush", lambda **kw: flushes.append(kw["timeout"]))
-    _sentry.send_forecast_checkin(
-        _settings(sentry_monitor_forecasts=True), _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG
-    )
+    _sentry.send_forecast_checkin(_settings(sentry_monitor_forecasts=True), _PRIMARY_MONITOR_SLUG)
     assert flushes == [5]
     assert calls == [
         {
-            "monitor_slug": _sentry.PRIMARY_SUBSTATION_FORECAST_MONITOR_SLUG,
+            "monitor_slug": _PRIMARY_MONITOR_SLUG,
             "status": "ok",
             "monitor_config": _sentry.FORECAST_MONITOR_CONFIG,
         }
@@ -258,14 +258,12 @@ def test_send_checkin_logs_and_swallows_a_send_error(
 
     monkeypatch.setattr(_sentry, "capture_checkin", boom)
     with caplog.at_level(logging.ERROR, logger="nged_substation_forecast._sentry"):
-        _sentry.send_forecast_checkin(
-            _settings(sentry_monitor_forecasts=True), _sentry.SOLAR_FORECAST_MONITOR_SLUG
-        )
+        _sentry.send_forecast_checkin(_settings(sentry_monitor_forecasts=True), _SOLAR_MONITOR_SLUG)
     # One record must carry all three: a message naming the monitor, ERROR level, and the
     # traceback. Asserting them separately would pass on three different records.
     assert any(
         "check-in" in r.message
-        and _sentry.SOLAR_FORECAST_MONITOR_SLUG in r.getMessage()
+        and _SOLAR_MONITOR_SLUG in r.getMessage()
         and r.levelno == logging.ERROR
         and r.exc_info is not None
         for r in caplog.records
@@ -286,16 +284,24 @@ def test_the_alarm_clears_the_forecasts_last_retry_by_an_hour() -> None:
     assert margin_seconds >= MAX_RETRIES * RETRY_DELAY_SECONDS + 3600
 
 
-def test_monitor_config_schedule_matches_both_schedules() -> None:
-    """Drift guard: the monitors' crontab is a hand-kept copy of both forecast assets' schedules."""
-    from nged_substation_forecast.defs.schedules import (
-        live_primary_substation_forecasts_schedule,
-        live_solar_forecasts_schedule,
-    )
+def _live_forecast_schedules() -> list[Any]:
+    """Every schedule of the repository whose job materialises a live forecast asset."""
+    from nged_substation_forecast.definitions import defs
+    from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
 
+    job_names = {f"{entry.asset_name}_job" for entry in LIVE_FORECASTERS}
+    return [
+        schedule
+        for schedule in defs.get_repository_def().schedule_defs
+        if schedule.job_name in job_names
+    ]
+
+
+def test_monitor_config_schedule_matches_every_live_forecast_schedule() -> None:
+    """Drift guard: the monitors' crontab is a hand-kept copy of the live forecast schedules'."""
     crontab = _sentry.FORECAST_MONITOR_CONFIG["schedule"]["value"]
-    assert crontab == live_primary_substation_forecasts_schedule.cron_schedule
-    assert crontab == live_solar_forecasts_schedule.cron_schedule
+    for schedule in _live_forecast_schedules():
+        assert crontab == schedule.cron_schedule, schedule.name
 
 
 def test_failure_hook_captures_the_real_exception(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -522,18 +528,12 @@ def test_report_check_warning_sends_a_fingerprinted_warning_tagged_with_the_chec
 def test_failure_hook_is_attached_to_the_scheduled_jobs() -> None:
     """Regression guard: the failure hook stays wired onto every scheduled asset job, so dropping
     ``hooks={sentry_capture_failure}`` from a ``define_asset_job`` call is caught here."""
-    from nged_substation_forecast.defs import schedules
+    from nged_substation_forecast.definitions import defs
 
-    scheduled_jobs = (
-        schedules.power_time_series_and_metadata_job,
-        schedules.ecmwf_ens_job,
-        schedules.live_primary_substation_forecasts_job,
-        schedules.live_solar_forecasts_job,
-    )
-    for job in scheduled_jobs:
-        hooks = job.hooks
-        assert hooks is not None
-        assert _sentry.sentry_capture_failure in hooks, job.name
+    repository = defs.get_repository_def()
+    for schedule in repository.schedule_defs:
+        job = repository.get_job(schedule.job_name)
+        assert _sentry.sentry_capture_failure in job.hook_defs, schedule.job_name
 
 
 def test_report_power_freshness_noop_without_dsn(monkeypatch: pytest.MonkeyPatch) -> None:

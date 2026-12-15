@@ -10,15 +10,15 @@ from nged_substation_forecast.defs import (
     cleaning_assets,
     cv_assets,
     jobs,
-    primary_substation_forecast_assets,
     schedules,
     sign_repair_check,
-    solar_forecast_assets,
 )
+from nged_substation_forecast.defs.live_forecast_assets import LIVE_FORECAST_ASSETS
 
-all_assets = load_assets_from_modules(
-    [assets, cleaning_assets, cv_assets, primary_substation_forecast_assets, solar_forecast_assets]
-)
+all_assets = [
+    *load_assets_from_modules([assets, cleaning_assets, cv_assets]),
+    *LIVE_FORECAST_ASSETS,
+]
 
 # Initialise Sentry once per process. This module is imported by every Dagster process — the
 # daemon, the webserver, and each run worker — so error telemetry is active wherever code runs.
@@ -36,11 +36,11 @@ defs = Definitions(
     schedules=[
         schedules.power_time_series_and_metadata_schedule,
         schedules.ecmwf_ens_schedule,
-        schedules.live_primary_substation_forecasts_schedule,
-        schedules.live_solar_forecasts_schedule,
+        *(wiring.schedule for wiring in schedules.LIVE_FORECAST_WIRING.values()),
     ],
     sensors=[
-        schedules.rerun_live_primary_substation_forecasts_on_the_day_run,
-        schedules.rerun_live_solar_forecasts_on_the_day_run,
+        wiring.rerun_sensor
+        for wiring in schedules.LIVE_FORECAST_WIRING.values()
+        if wiring.rerun_sensor is not None
     ],
 )

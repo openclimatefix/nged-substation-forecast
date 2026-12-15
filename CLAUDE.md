@@ -585,7 +585,7 @@ in
 | `geo` | H3 spatial indexing utilities |
 | `weather_utils` | Shared NWP query helpers used by both the dashboard and the feature pipeline (the analysis-proxy selection) |
 | `substation_demand_forecaster` | Serves the demand forecast for the 16 Primaries of Primary substation neural net v1 from a bundle the research repository exports: bundle loading, the summary of the ECMWF ensemble (ENS), the 60 input columns, and the PyTorch forward pass. Imports nothing from the research repository |
-| `forecaster_common` | Inference code the demand and solar forecasters share, and the wind forecaster planned in issue 1733 will share, so that no forecaster package imports another: the ENS member summary, pvlib's sun position, the read-out of quantiles from a Gaussian mixture, and the bundle header (format version, component kind, release) |
+| `forecaster_common` | Inference code the demand and solar forecasters share, and the wind forecaster planned in issue 1733 will share, so that no forecaster package imports another: the ENS member summary, pvlib's sun position, the read-out of quantiles from a Gaussian mixture, the bundle header (format version, component kind, release), the `ServedForecaster` interface that the generic live forecast asset drives, the choice of the weather run and its checks, and the delivery rows (the clamp, the window, and the contract columns) |
 | `solar_forecaster` | Serves the solar forecast for the metered solar farms of Solar farm neural net v1 from a bundle the research repository exports: bundle loading, the input columns from the ENS summary and the sun's position, the two-stage PyTorch forward pass, and the climatology fallback. Imports nothing from the research repository |
 | `baseline_forecasters` | Naive baseline `BaseForecaster` implementations that any trained forecasting model must beat, currently `manual_heuristic` and `climatology` |
 | `plotting` | The OCF-brand Altair theme and shared plotting helpers |
@@ -594,7 +594,9 @@ in
 
 ### Dagster Assets (`src/nged_substation_forecast/defs/assets.py`)
 
-Six production assets:
+Six production assets. One asset factory, `defs/live_forecast_assets.py`, builds the last two from
+the registry `defs/forecasters.py`. The registry also supplies each Sentry monitor slug, and
+`defs/schedules.py` builds each job, schedule, and rerun sensor from the registry entries:
 
 - `power_time_series_and_metadata` — pulls NGED telemetry from S3, appends to Delta Lake, upserts
   metadata parquet
@@ -606,16 +608,15 @@ Six production assets:
   aggregation
 - `ecmwf_ens` — daily-partitioned asset that downloads ECMWF ENS NWP and writes it to Delta Lake via
   `delta_store.nwp.write_nwp`, which replaces that `(nwp_model_id, init_time)` partition
-- `live_primary_substation_forecasts` (in `defs/primary_substation_forecast_assets.py`) — daily at
-  12:00 UTC, forecasts the 16 Primaries for 14 days from the day's 00Z ENS run with the bundle of Primary
-  substation neural net v1 (`Settings.primary_substation_bundle_path`, carried in the image), writes
-  `fold_id="live"` rows to `power_forecasts`, and checks in to the Sentry cron monitor
-  `live-primary-substation-forecasts`
-- `live_solar_forecasts` (in `defs/solar_forecast_assets.py`) — daily at 12:00 UTC, forecasts the
-  metered solar farms for 14 days from the freshest usable 00Z ENS run with the bundle of Solar farm
-  neural net v1 (`Settings.solar_bundle_path`, carried in the image), takes each farm's climatology
-  quantiles where no run covers a daylight half-hour, writes `fold_id="live"` rows to
-  `power_forecasts`, and checks in to the Sentry cron monitor `live-solar-forecasts`
+- `live_primary_substation_forecasts` — daily at 12:00 UTC, forecasts the 16 Primaries for 14 days
+  from the day's 00Z ENS run with the bundle of Primary substation neural net v1
+  (`Settings.primary_substation_bundle_path`, carried in the image), writes `fold_id="live"` rows to
+  `power_forecasts`, and checks in to the Sentry cron monitor `live-primary-substation-forecasts`
+- `live_solar_forecasts` — daily at 12:00 UTC, forecasts the metered solar farms for 14 days from
+  the freshest usable 00Z ENS run with the bundle of Solar farm neural net v1
+  (`Settings.solar_bundle_path`, carried in the image), takes each farm's climatology quantiles
+  where no run covers a daylight half-hour, writes `fold_id="live"` rows to `power_forecasts`, and
+  checks in to the Sentry cron monitor `live-solar-forecasts`
 
 ### Data Contracts (`packages/contracts/`)
 

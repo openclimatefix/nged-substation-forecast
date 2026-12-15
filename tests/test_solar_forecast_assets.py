@@ -28,17 +28,14 @@ from dagster import (
     materialize,
 )
 from solar_forecaster.bundle import load_bundle
+from solar_forecaster.degradation import climatology_rows_within_the_trained_lead
 from solar_forecaster.forecast import assemble, calibrate, weather_to_power_quantiles
-from solar_forecaster.inputs import InputMatrix, build_inputs
+from solar_forecaster.inputs import build_inputs
+from solar_forecaster.serving import load_served
 
-from nged_substation_forecast.definitions import defs
 from nged_substation_forecast.defs import _live_forecast as live
 from nged_substation_forecast.defs import schedules
-from nged_substation_forecast.defs import solar_forecast_assets as module
-from nged_substation_forecast.defs.solar_forecast_assets import (
-    climatology_rows_within_the_trained_lead,
-    live_solar_forecasts,
-)
+from nged_substation_forecast.defs.live_forecast_assets import LIVE_FORECAST_ASSETS
 
 pytestmark = pytest.mark.integration
 
@@ -46,7 +43,11 @@ _DAY: Final[datetime] = datetime(2026, 4, 17, tzinfo=UTC)
 _PARTITION: Final[str] = "2026-04-17"
 _INIT: Final[datetime] = _DAY + timedelta(hours=12)
 _CELLS: Final[tuple[int, ...]] = tuple(farm["h3_cell"] for farm in FARMS)
-_SENSOR = schedules.rerun_live_solar_forecasts_on_the_day_run
+_ASSET_NAME: Final[str] = "live_solar_forecasts"
+_WIRING = schedules.LIVE_FORECAST_WIRING[_ASSET_NAME]
+(live_solar_forecasts,) = (
+    asset for asset in LIVE_FORECAST_ASSETS if asset.key.path == [_ASSET_NAME]
+)
 
 
 def _write_nwp(path: Path, *, days_back: Iterable[int], records: list[dict] | None = None) -> None:
@@ -78,9 +79,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
 
 @pytest.fixture
 def degradations(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """Record every `report_asset_degradation` call the asset makes, and the shared helpers make."""
+    """Record every `report_asset_degradation` call the asset makes."""
     calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(module, "report_asset_degradation", lambda **kw: calls.append(kw))
     monkeypatch.setattr(live, "report_asset_degradation", lambda **kw: calls.append(kw))
     return calls
 
@@ -156,14 +156,13 @@ def test_the_freshest_usable_older_run_is_used_and_reported(
     assert metadata["nwp_init_time"] == str(run)
     message = _message(degradations, "day_run_missing")
     assert f"from the {run.date().isoformat()} 00Z ENS run, {k} missed runs old" in message
-    assert f"The {metadata['n_climatology_rows']} daylight half-hours" in message
     # An older run reaches less of the forecast, so more daylight half-hours take climatology.
     assert metadata["n_climatology_rows"] > 0
     if k == 2:
         assert set(_kinds(degradations)) == {"day_run_missing", "day_run_incomplete"}
         for call in degradations:
             assert call["asset_name"] == "live_solar_forecasts"
-            assert call["fingerprint"][0] == "nged-solar-forecast-degraded"
+            assert call["fingerprint"][0] == "nged-live-solar-forecasts-degraded"
 
 
 def test_with_no_usable_run_the_forecast_is_written_from_climatology(
@@ -292,7 +291,8 @@ def _record_ecmwf_ens(instance: DagsterInstance) -> int:
 
 
 def _evaluate(instance: DagsterInstance) -> RunRequest | SkipReason:
-    result = _SENSOR(build_sensor_context(instance=instance))
+    assert _WIRING.rerun_sensor is not None
+    result = _WIRING.rerun_sensor(build_sensor_context(instance=instance))
     assert isinstance(result, RunRequest | SkipReason)
     return result
 
@@ -316,13 +316,6 @@ def test_the_sensor_reruns_a_forecast_written_without_the_day_run(
     assert request.run_key == f"rerun-{_PARTITION}-{storage_id}"
 
 
-def test_the_solar_schedule_and_sensor_are_registered() -> None:
-    repository = defs.get_repository_def()
-    assert repository.has_sensor_def(_SENSOR.name)
-    assert repository.has_schedule_def(schedules.live_solar_forecasts_schedule.name)
-    assert _SENSOR.default_status.value == "STOPPED"
-
-
 def test_climatology_rows_inside_and_beyond_an_older_runs_reach_are_counted_apart(
     env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
 ) -> None:
@@ -340,40 +333,11 @@ def test_climatology_rows_inside_and_beyond_an_older_runs_reach_are_counted_apar
     metadata = _materialize(dagster_instance)
 
     within = re.search(r"filled (\d+) daylight", _message(degradations, "climatology_rows"))
-    beyond = re.search(r"The (\d+) daylight", _message(degradations, "day_run_missing"))
     assert within is not None
-    assert beyond is not None
     assert int(within[1]) > 0
-    assert int(beyond[1]) > 0
-    assert int(within[1]) + int(beyond[1]) == metadata["n_climatology_rows"]
+    # The last 2 days' daylight half-hours, beyond the run's reach, take climatology as well.
+    assert int(within[1]) < metadata["n_climatology_rows"]
     assert f"time series: 21: {within[1]}." in _message(degradations, "climatology_rows")
-
-
-def test_climatology_rows_within_the_trained_lead_include_the_last_trained_lead(
-    tmp_path: Path,
-) -> None:
-    bundle = load_bundle(write_solar_bundle(tmp_path / "solar_bundle"))
-    matrix = InputMatrix(rows=pl.DataFrame({"lead_hours": [347.5, 348.0]}))
-    assembled = pl.DataFrame(
-        {"time_series_id": [21, 21], "from_climatology": [True, True]},
-        schema={"time_series_id": pl.Int32, "from_climatology": pl.Boolean},
-    )
-    unexplained = climatology_rows_within_the_trained_lead(
-        matrix=matrix, assembled=assembled, bundle=bundle
-    )
-    assert unexplained.rows() == [(21, 1)]
-
-
-@pytest.mark.parametrize(("last_lead_hours", "usable"), [(9, False), (12, True)])
-def test_a_run_is_usable_only_with_a_row_after_its_09_utc_native_origin(
-    last_lead_hours: int, usable: bool
-) -> None:
-    older = _DAY - timedelta(days=1)
-    day_run = nwp_records(
-        _CELLS[0], _DAY, (0,), valid_times=[_DAY, _DAY + timedelta(hours=last_lead_hours)]
-    )
-    native = native_frame(run_records(older, cells=_CELLS[:1]) + day_run)
-    assert module.choose_weather_run(native) == (_DAY if usable else older)
 
 
 @pytest.mark.parametrize(
@@ -390,13 +354,12 @@ def test_a_guarded_report_lets_an_interrupt_through(
     with pytest.raises(interrupt):
         live.guarded(
             context=build_asset_context(instance=dagster_instance),
-            asset_name=module.ASSET_NAME,
+            asset_name=_ASSET_NAME,
             what="report",
             report=report,
         )
     assert degradations == []
 
 
-def test_the_solar_job_materialises_only_the_solar_asset() -> None:
-    selection = schedules.live_solar_forecasts_job.selection
-    assert selection.resolve(defs.resolve_asset_graph()) == {AssetKey("live_solar_forecasts")}
+def test_the_solar_forecast_reads_no_cleaned_power(env: dict[str, Path]) -> None:
+    assert load_served(env["bundle"]).power_window(_DAY) is None

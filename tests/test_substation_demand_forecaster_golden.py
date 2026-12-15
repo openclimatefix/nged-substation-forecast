@@ -18,8 +18,12 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
+from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from contracts.settings import get_settings
+from forecaster_common.delivery import delivery_rows
+from forecaster_common.weather_run import choose_weather_run
 from nged_data.storage import scan_cleaned_power
+from substation_demand_forecaster import MODEL_NAME
 from substation_demand_forecaster.bundle import PrimarySubstationBundle, load_bundle
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, summarise_runs
 from substation_demand_forecaster.features import (
@@ -31,7 +35,12 @@ from substation_demand_forecaster.features import (
     standardise_input_matrix,
 )
 from substation_demand_forecaster.neural_network import QuantileForecast, forecast
+from substation_demand_forecaster.serving import load_served
 
+from nged_substation_forecast.defs._live_forecast import read_cleaned_power, read_native_nwp
+from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
+
+_ENTRY = next(entry for entry in LIVE_FORECASTERS if entry.name == "primary_substation")
 BUNDLE_PATH = Path(get_settings().primary_substation_bundle_path)
 HISTORY_DAYS = 13
 CAMS_COLUMNS = ("cams_prev_day_mean", "cams_prev_day_csi")
@@ -342,4 +351,62 @@ def test_outputs_with_every_lag_missing(bundle: PrimarySubstationBundle) -> None
         want = stored.select(_level_columns(stored, suffix=f"_s{seed}")).to_numpy()[theirs]
         worst = max(worst, float(np.abs(quantiles.per_seed[s][mine] - want).max()))
     print("outputs_lags_removed max abs diff per seed", worst)
+    assert worst <= 2e-5
+
+
+def test_the_live_path_delivers_outputs_contract(run: Run) -> None:
+    """`prepare`, `run`, and `delivery_rows` reproduce the contract rows research stored.
+
+    The fixture holds megawatts before the zero floor of a `MVA` Primary, so the test applies that
+    floor to the fixture. The deployed bundle's `cams_columns_source` is `"arm drop"`, which the
+    live service can serve, so the test loads it with `load_served`.
+    """
+    served = load_served(BUNDLE_PATH)
+    day = run.nwp_init_time
+    settings = get_settings()
+    native = read_native_nwp(settings=settings, needs=served.weather, nwp_init_time=day)
+    cleaned_power = read_cleaned_power(
+        settings=settings,
+        time_series_ids=served.sites["time_series_id"].to_list(),
+        window=served.power_window(day),
+    )
+    prepared = served.prepare(
+        nwp_init_time=day,
+        weather_init_time=choose_weather_run(native),
+        weather=native,
+        cleaned_power=cleaned_power,
+    )
+    assert prepared.weather_init_time == day
+    rows = delivery_rows(
+        quantiles_mw=prepared.run().quantiles_mw,
+        sites=served.sites,
+        release=served.release,
+        model_name=MODEL_NAME,
+        experiment_name=_ENTRY.experiment_name,
+        weather_init_time=prepared.weather_init_time,
+        nwp_init_time=day,
+    )
+
+    contract_origin = day + timedelta(hours=12)
+    stored = (
+        pl.read_parquet(run.fixture / "outputs_contract.parquet")
+        .filter(pl.col("valid_time") > contract_origin)
+        .with_columns(pl.col("time_series_id").cast(pl.Int32))
+        .join(served.sites.select("time_series_id", "capacity_mw", "unit"), on="time_series_id")
+    )
+    assert rows.height == stored.height == served.bundle.primaries.height * 671
+    level_columns = _level_columns(stored, suffix="_mw")
+    floored = stored.with_columns(
+        pl.when(pl.col("unit") == "MVA")
+        .then(pl.col(column).clip(lower_bound=0.0))
+        .otherwise(pl.col(column))
+        .alias(column)
+        for column in level_columns
+    )
+    joined = floored.join(rows, on=["time_series_id", "valid_time"], how="inner", suffix="_prod")
+    assert joined.height == stored.height
+    want = joined.select(level_columns).to_numpy()
+    got = joined.select(POWER_FCST_QUANTILE_COLUMNS).to_numpy().astype(np.float64)
+    worst = float((np.abs(got - want) / joined["capacity_mw"].to_numpy()[:, None]).max())
+    print("live path max abs diff over capacity", worst)
     assert worst <= 2e-5
