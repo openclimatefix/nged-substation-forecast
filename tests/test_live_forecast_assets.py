@@ -166,10 +166,10 @@ class _Harness:
             deps=("ecmwf_ens",),
             description="A stub.",
         )
-        context = MagicMock()
-        context.partition_key = _PARTITION
-        context.retry_number = 0
-        return module.forecast_partition(context=context, entry=entry)
+        self.context = MagicMock()
+        self.context.partition_key = _PARTITION
+        self.context.retry_number = 0
+        return module.forecast_partition(context=self.context, entry=entry)
 
 
 @pytest.fixture
@@ -247,6 +247,7 @@ def test_the_asset_names_each_degradation_with_its_asset_and_kind(harness: _Harn
     harness.run(_Stub(checks={"input": lambda: "input degraded"}))
     (call,) = [call for call in harness.degradations if call["kind"] == "input"]
     assert call["message"] == "live_stub_forecasts input degraded"
+    harness.context.log.warning.assert_any_call("live_stub_forecasts input degraded")
 
 
 def test_a_check_on_the_forecasters_output_runs_after_run_and_is_reported(

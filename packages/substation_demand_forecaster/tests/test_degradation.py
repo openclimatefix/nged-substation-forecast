@@ -77,8 +77,10 @@ def test_a_primary_is_without_readings_when_every_lag_of_every_row_is_missing(
     n_rows = 3
     raw = np.zeros((2 * n_rows, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS)), dtype=np.float32)
     raw[:n_rows, [DAY_LAG_MISSING, WEEK_LAG_MISSING]] = 1.0
-    # The second Primary misses its week lag only, which is a partial gap and is not reported.
+    # The second Primary misses both lags on its first row and its week lag on every row, which
+    # is a partial gap and is not reported.
     raw[n_rows:, WEEK_LAG_MISSING] = 1.0
+    raw[n_rows, DAY_LAG_MISSING] = 1.0
     keys = pl.DataFrame({"primary_index": [0] * n_rows + [1] * n_rows})
     matrix = InputMatrix(keys=keys, raw=raw, standardised=raw)
     silent = primaries_without_readings(bundle=bundle, matrix=matrix)
