@@ -2,11 +2,10 @@
 
 The tests read the bundle at `Settings().bundles_path / "primary_substation"`, where `BUNDLES_PATH`
 sets the bundles directory, which otherwise defaults to `bundles` under the local artifacts folder.
-They skip when that directory holds no fixtures. The fixtures
-hold NGED telemetry, so they are not committed and the tests run on the workstation only. The
-tests read the weather and the cleaned power from production's own `nwp` and
-`cleaned_power_time_series` Delta tables (through `get_settings()`), so they test the real read
-path. The fixtures are the expected values only.
+They skip when that directory holds no fixtures. The fixtures hold NGED telemetry, so they are
+not committed and the tests run on the workstation only. The tests read the weather and the
+cleaned power from production's own `nwp` and `cleaned_power_time_series` Delta tables (through
+`get_settings()`), so they test the real read path. The fixtures are the expected values only.
 """
 
 import json

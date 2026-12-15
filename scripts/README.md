@@ -73,9 +73,9 @@ gets a new tag. `_image_tag.sh` derives the tag for both scripts.
   validate`, so an import of a missing module fails the build rather than the deployed service, and
   runs `verify_bundle.py` on each bundle, named as its registry entry, to check the bundle's files
   and library versions and to load the bundle.
-- `push_and_deploy_image.sh <bundles-dir>` — pushes that image to the
-  Elastic Container Registry and registers a new Elastic Container Service task-definition revision
-  pointing at the pushed image.
+- `push_and_deploy_image.sh <bundles-dir>` — pushes that image to the Elastic Container Registry
+  and registers a new Elastic Container Service task-definition revision pointing at the pushed
+  image.
 
 ## `forecasting/` — study scoring and NWP-table maintenance scripts
 

@@ -46,8 +46,8 @@
 # the command's exit code: 0 means every code location loaded.
 #
 # The bundle check then runs scripts/deploy/verify_bundle.py inside the image on each subdirectory
-# of the bundles directory, naming the subdirectory as the registry entry, also
-# with --network=none. verify_bundle.py compares the SHA-256 of every bundle file the image holds
+# of the bundles directory, naming the subdirectory as the registry entry, also with
+# --network=none. verify_bundle.py compares the SHA-256 of every bundle file the image holds
 # against the bundle's manifest.json, checks the image's torch, holidays, and pvlib versions against
 # the manifest's library_versions (a bundle lists a library it does not use in
 # libraries_not_applicable, as the solar bundle lists holidays), and loads the bundle the way its
@@ -106,12 +106,13 @@ fi
 # Each bundle is checked against the registry entry named after its subdirectory, so a bundle in
 # the wrong subdirectory fails here.
 for ENTRY in "${ENTRIES[@]}"; do
+  BUNDLE="/app/bundles/${ENTRY}"
   echo
-  echo "==> Checking /app/bundles/${ENTRY} inside ${IMAGE} against its manifest, with zero network access"
+  echo "==> Checking ${BUNDLE} inside ${IMAGE} against its manifest, with zero network access"
   if ! docker run --rm -i --network=none --platform linux/arm64 --entrypoint python \
     "$IMAGE" \
-    -I - "/app/bundles/${ENTRY}" "$ENTRY" <"$(dirname "$0")/verify_bundle.py"; then
-    echo "  [FAIL] /app/bundles/${ENTRY} in ${IMAGE} does not match its manifest. Read the log above." >&2
+    -I - "$BUNDLE" "$ENTRY" <"$(dirname "$0")/verify_bundle.py"; then
+    echo "  [FAIL] ${BUNDLE} in ${IMAGE} does not match its manifest. Read the log above." >&2
     exit 1
   fi
 done

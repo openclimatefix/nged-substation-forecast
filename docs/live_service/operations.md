@@ -527,10 +527,17 @@ differences that [Installing a new solar bundle](#installing-a-new-solar-bundle)
 subdirectory, or one symlink to a directory, for each live forecaster, named as the forecaster's
 registry entry: `primary_substation` and `solar_farm`. `Settings` rejects any key in the `.env`
 file that it does not know, so a `.env` file that names a per-forecaster bundle path
-(`PRIMARY_SUBSTATION_BUNDLE_PATH` or `SOLAR_BUNDLE_PATH`) makes every run fail until that line is
-replaced by `BUNDLES_PATH`. An exported environment variable with one of those names raises nothing
-and is ignored, so a command that sets it reads the bundles from the default `BUNDLES_PATH`. A refit
-replaces the contents of one subdirectory and leaves the other alone.
+(`PRIMARY_SUBSTATION_BUNDLE_PATH` or `SOLAR_BUNDLE_PATH`) stops the Dagster code location loading,
+so no schedule or sensor fires and no Sentry event is sent until that line is replaced by
+`BUNDLES_PATH`. The only alarm is the missed Sentry cron check-ins. An exported environment
+variable with one of those names raises nothing and is ignored, so a command that sets it reads the
+bundles from `<LOCAL_ARTIFACTS_PATH>/bundles`. A refit replaces the contents of one subdirectory and
+leaves the other alone.
+
+**On a workstation that runs `dg dev`, switch the `.env` file in the same minute as the code.**
+The code before and after the single bundles setting each reject the other's `.env` keys, so pull
+`main`, replace the two lines with `BUNDLES_PATH`, then reload the code location, all outside
+10:30 to 12:30 UTC, when the `ecmwf_ens` and forecast schedules run.
 
 **Every refit raises `model_release` by one.** The forecast rows carry `model_release` as
 `power_fcst_model_version`, and that column is the only field in `power_forecasts` that tells one
@@ -556,8 +563,8 @@ bundle's rows from another's. The research repository sets `model_release` in th
     `bundles/primary_substation` under the local artifacts folder, and skip when that directory
     holds no fixtures. A test run that reports only skips has therefore tested nothing.
 
-3. **Build, verify, push, and deploy the image** with the bundles directory as
-   the scripts' one argument, following [Redeploying new code](aws.md#redeploying-new-code). The
+3. **Build, verify, push, and deploy the image**, passing the bundles directory as the
+   argument to both scripts, following [Redeploying new code](aws.md#redeploying-new-code). The
    build copies each bundle into the image, leaving out the fixtures and the PyTorch checkpoints.
    The build then checks every file's SHA-256 hash against the manifest, checks the image's
    `torch`, `holidays`, and `pvlib` versions against the versions the manifest records, and loads

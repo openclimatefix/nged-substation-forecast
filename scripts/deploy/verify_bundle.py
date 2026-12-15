@@ -15,7 +15,8 @@ The second argument names the registry entry (`primary_substation` or `solar_far
 `nged_substation_forecast.defs.forecasters.LIVE_FORECASTERS`) that serves the bundle. The script
 exits 1 if no entry has that name, and loads the bundle with the entry's `load_served`, the loader
 the live asset uses, which rejects a manifest that names another component kind. It exits 1 with the
-loader's message if the loader rejects the bundle.
+loader's message if the loader raises a `ValueError`, and with a traceback if the loader raises any
+other exception.
 """
 
 import hashlib
