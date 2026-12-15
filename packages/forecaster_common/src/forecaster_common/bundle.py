@@ -36,7 +36,7 @@ class BundleHeader:
 
     component_name: str
     component: dict[str, Any]
-    """The component's entry in `manifest.json`: its kind, seeds, and file names."""
+    """The component's entry in `manifest.json`."""
     shared_files: dict[str, str]
     """Paths, relative to the bundle directory, of the files every component reads."""
     config: dict[str, Any]
