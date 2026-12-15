@@ -47,6 +47,9 @@ import pytest
 from contracts.common import DELIVERY_QUANTILES, quantile_label
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from contracts.settings import get_settings
+from forecaster_common.delivery import delivery_rows
+from forecaster_common.weather_run import choose_weather_run
+from solar_forecaster import MODEL_NAME
 from solar_forecaster.bundle import (
     MEDIAN_INDEX,
     QUANTILE_INPUT_COLUMNS,
@@ -56,15 +59,16 @@ from solar_forecaster.bundle import (
 )
 from solar_forecaster.forecast import (
     StageQuantiles,
-    assemble,
     calibrate,
     calibrator_inputs,
     weather_to_power_quantiles,
 )
 from solar_forecaster.inputs import InputMatrix, build_inputs
 
-from nged_substation_forecast.defs import solar_forecast_assets
+from nged_substation_forecast.defs._live_forecast import read_native_nwp
+from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
 
+_ENTRY = next(entry for entry in LIVE_FORECASTERS if entry.name == "solar_farm")
 BUNDLE_PATH = Path(get_settings().solar_bundle_path)
 LABELS = tuple(quantile_label(level) for level in DELIVERY_QUANTILES)
 RELATIVE_TOLERANCE = 1e-5
@@ -110,10 +114,15 @@ def _build(*, fixture: Path, bundle: SolarFarmBundle) -> Run:
     # The `nwp` table gains every past day's run, so a fixture made from an older run would see a
     # fresher one. Reading only up to the fixture's own run reproduces the stale case.
     (fixture_run,) = pl.read_parquet(fixture / "outputs_contract.parquet")["nwp_init_time"].unique()
-    native = solar_forecast_assets._read_native_nwp(
-        settings=get_settings(), bundle=bundle, nwp_init_time=fixture_run
+    needs = bundle.weather
+    native = read_native_nwp(
+        settings=get_settings(),
+        cells=needs.cells,
+        columns=needs.columns,
+        oldest_init_time=fixture_run - timedelta(days=needs.oldest_run_days),
+        nwp_init_time=fixture_run,
     )
-    weather_init_time = solar_forecast_assets.choose_weather_run(native)
+    weather_init_time = choose_weather_run(native)
     assert weather_init_time == fixture_run
     matrix = build_inputs(
         native=native,
@@ -123,11 +132,21 @@ def _build(*, fixture: Path, bundle: SolarFarmBundle) -> Run:
     )
     weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
     calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=weather_to_power.mean)
-    contract = solar_forecast_assets.contract_rows(
-        assembled=assemble(bundle=bundle, matrix=matrix, quantiles=calibrated.mean),
-        bundle=bundle,
+    # The end-to-end path of the live asset: `prepare`, `run`, and `delivery_rows`.
+    prepared = bundle.prepare(
         nwp_init_time=day,
         weather_init_time=weather_init_time,
+        weather=native,
+        cleaned_power=None,
+    )
+    contract = delivery_rows(
+        quantiles_mw=prepared.run().quantiles_mw,
+        sites=bundle.sites,
+        release=bundle.release,
+        model_name=MODEL_NAME,
+        experiment_name=_ENTRY.experiment_name,
+        weather_init_time=prepared.weather_init_time,
+        nwp_init_time=day,
     )
     return Run(
         fixture=fixture,
