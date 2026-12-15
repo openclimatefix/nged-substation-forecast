@@ -12,13 +12,12 @@ bundle is a plain directory, described by its own `README.md`:
 - `components/solar_farm_nn_v1/climatology/<time_series_id>.parquet`: each farm's climatology
   quantiles, which the forecast falls back on at a daylight half-hour that no ENS run covers.
 
-`load_bundle` reads every file of the bundle once and returns a frozen `SolarBundle`, so nothing
+`load_bundle` reads every file of the bundle once and returns a frozen `SolarFarmBundle`, so nothing
 downstream reads a file.
 """
 
-import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -26,16 +25,20 @@ import numpy as np
 import polars as pl
 import torch
 from contracts.common import DELIVERY_QUANTILES, quantile_label
+from forecaster_common.bundle import (
+    BundleRelease,
+    check,
+    check_quantile_levels,
+    read_bundle_header,
+    read_json,
+)
 from forecaster_common.sun_position import (
     SPA_ATMOSPHERIC_REFRACTION_DEG,
     SPA_DELTA_T_S,
     SPA_TEMPERATURE_C,
 )
 
-BUNDLE_FORMAT_VERSION: Final[str] = "2"
-"""The `bundle_format_version` this package reads; the manifest stores it as a string."""
-
-SOLAR_FARM_NN_V1_KIND: Final[str] = "solar_farm_nn_v1"
+KIND: Final[str] = "solar_farm_nn_v1"
 """The manifest's component `kind` of the one neural network this package implements."""
 
 STAGE_NAMES: Final[tuple[str, str]] = ("weather_to_power", "calibrator")
@@ -166,16 +169,10 @@ class CalibratorConfig:
 
 
 @dataclass(frozen=True)
-class SolarBundle:
+class SolarFarmBundle:
     """Everything the forecast reads from one exported bundle of Solar farm neural net v1."""
 
-    model_release: int
-    """The release number that production gives the bundle, 0 if not a release."""
-    research_commit: str
-    refit_month: str
-    refit_time_utc: datetime
-    """The refit's look-ahead boundary, from the manifest: the training rows are at or before it,
-    so the bundle's forecasts are honest only for origins at or after it."""
+    release: BundleRelease
     farms: pl.DataFrame
     """One row per farm, in `farms.json` order: `time_series_id` (Int32), `h3_index` (Int64), and
     `latitude`, `longitude`, `altitude_m`, `pressure_pa`, and `power_scale_mw` (Float64)."""
@@ -192,16 +189,6 @@ class SolarBundle:
     """One row per (farm, month, half-hour of day): `time_series_id` (Int32), `month` (Int8, 1 to
     12, of the half-hour's UTC end label), `half_hour` (Int8, 0 for the period ending 00:30 UTC to
     47 for the period ending 00:00 UTC), and the `CLIMATOLOGY_COLUMNS` (Float64, megawatts)."""
-
-
-def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text())
-
-
-def _check(*, name: str, found: object, expected: object) -> None:
-    if found != expected:
-        msg = f"bundle {name} is {found!r}; this package implements {expected!r}"
-        raise ValueError(msg)
 
 
 def _farms(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
@@ -229,22 +216,22 @@ def _farms(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
 
 def _check_shared_constants(*, shared: dict[str, Any]) -> None:
     """Raise if a shared constant differs from the value the code implements."""
-    _check(
+    check(
         name="lead_hours.min_exclusive",
         found=shared["lead_hours"]["min_exclusive"],
         expected=SUMMARY_ORIGIN_OFFSET / timedelta(hours=1),
     )
-    _check(
+    check(
         name="sun_position.offset_minutes",
         found=shared["sun_position"]["offset_minutes"],
         expected=SUN_POSITION_OFFSET / timedelta(minutes=1),
     )
-    _check(
+    check(
         name="sun_position.spa",
         found=shared["sun_position"]["spa"],
         expected=_SPA_CONSTANTS,
     )
-    _check(
+    check(
         name="daylight.max_apparent_zenith_deg",
         found=shared["daylight"]["max_apparent_zenith_deg"],
         expected=MAX_DAYLIGHT_APPARENT_ZENITH_DEG,
@@ -281,7 +268,7 @@ def _check_layers(
 ) -> None:  # fmt: skip
     """Raise unless the first layer reads `n_inputs` columns and the last emits `n_outputs`."""
     found = (weights[f"{first}.weight"].shape[1], weights[f"{last}.weight"].shape[0])
-    _check(name=f"{stage_name} (inputs, outputs)", found=found, expected=(n_inputs, n_outputs))
+    check(name=f"{stage_name} (inputs, outputs)", found=found, expected=(n_inputs, n_outputs))
 
 
 def _stage(
@@ -289,12 +276,12 @@ def _stage(
     std_floor: float | None, allowed_columns: tuple[str, ...],
 ) -> Stage:  # fmt: skip
     directory = root / component_dir / stage_name
-    columns = tuple(str(column["name"]) for column in _read_json(directory / "columns.json"))
+    columns = tuple(str(column["name"]) for column in read_json(directory / "columns.json"))
     unknown = [column for column in columns if column not in allowed_columns]
     if unknown:
         msg = f"bundle {stage_name} reads column(s) {unknown} that this package cannot build"
         raise ValueError(msg)
-    standardisers = _read_json(directory / "standardisers.json")
+    standardisers = read_json(directory / "standardisers.json")
     mean = np.asarray(standardisers["mean"], dtype=np.float64)
     std = np.asarray(standardisers["std"], dtype=np.float64)
     if mean.shape != (len(columns),) or std.shape != (len(columns),):
@@ -342,7 +329,7 @@ def _climatology(*, directory: Path, farms: pl.DataFrame) -> pl.DataFrame:
     return pl.concat(tables)
 
 
-def load_bundle(path: Path) -> SolarBundle:
+def load_bundle(path: Path) -> SolarFarmBundle:
     """Read an exported bundle of Solar farm neural net v1.
 
     Args:
@@ -370,39 +357,27 @@ def load_bundle(path: Path) -> SolarBundle:
         raise ValueError(msg) from missing
 
 
-def _read_bundle(path: Path) -> SolarBundle:
-    manifest = _read_json(path / "manifest.json")
-    _check(
-        name="bundle_format_version",
-        found=manifest["bundle_format_version"],
-        expected=BUNDLE_FORMAT_VERSION,
-    )
-    if len(manifest["components"]) != 1:
-        msg = f"expected one component, found {sorted(manifest['components'])}"
-        raise ValueError(msg)
-    (component_name, component), *_ = manifest["components"].items()
-    _check(name="component kind", found=component["kind"], expected=SOLAR_FARM_NN_V1_KIND)
-    _check(name="stages", found=sorted(component["stages"]), expected=sorted(STAGE_NAMES))
-    config = _read_json(path / manifest["shared_files"]["config"])
+def _read_bundle(path: Path) -> SolarFarmBundle:
+    header = read_bundle_header(path=path, kind=KIND)
+    component_name, component, config = header.component_name, header.component, header.config
+    check(name="stages", found=sorted(component["stages"]), expected=sorted(STAGE_NAMES))
     shared, stages = config["shared"], config["components"][component_name]
     _check_shared_constants(shared=shared)
     for stage_name in STAGE_NAMES:
         # The forecast's quantile columns are `DELIVERY_QUANTILES`, so both stages must have been
         # trained at those levels.
-        _check(
-            name=f"{stage_name}.quantile_levels",
-            found=tuple(float(level) for level in stages[stage_name]["quantile_levels"]),
-            expected=DELIVERY_QUANTILES,
+        check_quantile_levels(
+            levels=stages[stage_name]["quantile_levels"], name=f"{stage_name}.quantile_levels"
         )
     weather_config, calibrator_config = stages["weather_to_power"], stages["calibrator"]
-    _check(name="calibrator.shift", found=calibrator_config["shift"], expected=False)
+    check(name="calibrator.shift", found=calibrator_config["shift"], expected=False)
     quantile_cap = float(weather_config["quantile_cap"])
-    _check(
+    check(
         name="calibrator.quantile_cap",
         found=float(calibrator_config["quantile_cap"]),
         expected=quantile_cap,
     )
-    farms = _farms(entries=_read_json(path / manifest["shared_files"]["farms"])["farms"])
+    farms = _farms(entries=read_json(path / header.shared_files["farms"])["farms"])
     component_dir = f"components/{component_name}"
     weather_to_power = _stage(
         root=path,
@@ -451,11 +426,8 @@ def _read_bundle(path: Path) -> SolarBundle:
             n_inputs=len(calibrator.columns),
             n_outputs=len(DELIVERY_QUANTILES) - 1,
         )
-    return SolarBundle(
-        model_release=int(manifest["model_release"]),
-        research_commit=str(manifest["research_git"]["commit"]),
-        refit_month=str(manifest["refit_month"]),
-        refit_time_utc=datetime.fromisoformat(manifest["refit_time_utc"]),
+    return SolarFarmBundle(
+        release=header.release,
         farms=farms,
         weather_to_power=weather_to_power,
         calibrator=calibrator,

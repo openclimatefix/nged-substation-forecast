@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 from pvlib import spa
-from substation_demand_forecaster.bundle import PUBLICATION_DELAY, Bundle
+from substation_demand_forecaster.bundle import PUBLICATION_DELAY, PrimarySubstationBundle
 from substation_demand_forecaster.ens_summary import SUMMARY_COLUMNS, WEATHER_VARIABLES
 from substation_demand_forecaster.features import (
     ANALYSIS_PROXY_LEADS,
@@ -42,7 +42,7 @@ def _microseconds(*stamps: datetime) -> np.ndarray:
 
 
 def _trailing_weather(
-    *, bundle: Bundle, temperature: np.ndarray, at: np.ndarray = _AT
+    *, bundle: PrimarySubstationBundle, temperature: np.ndarray, at: np.ndarray = _AT
 ) -> np.ndarray:
     return trailing_weather_columns(
         temperature=temperature,
@@ -68,7 +68,9 @@ def _cold_snap_reference(*, temperature: np.ndarray, threshold: float, cap: floa
 
 
 @pytest.mark.parametrize(("days_back", "expected"), [(11.0, 10.0), (9.5, 9.5)])
-def test_cold_snap_days_caps_at_ten(bundle: Bundle, days_back: float, expected: float) -> None:
+def test_cold_snap_days_caps_at_ten(
+    bundle: PrimarySubstationBundle, days_back: float, expected: float
+) -> None:
     # One value of -1000 C pulls any 24-hour window holding it below 5 C, so the last warm
     # 24-hour mean ends exactly at the last warm half-hour.
     at = _AT[-1]
@@ -79,7 +81,7 @@ def test_cold_snap_days_caps_at_ten(bundle: Bundle, days_back: float, expected: 
 
 
 def test_trailing_weather_with_a_missing_history_day_is_finite_except_the_daily_extremes(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     rng = np.random.default_rng(1)
     temperature = 5.0 + 3.0 * rng.standard_normal(_WINDOW)
@@ -106,7 +108,7 @@ def test_trailing_weather_with_a_missing_history_day_is_finite_except_the_daily_
 
 @pytest.mark.parametrize("missing_day", [0, 3, 6, 9, 11])
 def test_cold_snap_days_with_a_missing_day_matches_a_plain_loop(
-    bundle: Bundle, missing_day: int
+    bundle: PrimarySubstationBundle, missing_day: int
 ) -> None:
     hours = np.arange(_WINDOW) / 2.0
     temperature = 4.0 + 3.0 * np.sin(2 * np.pi * hours / 24.0) + np.sin(2 * np.pi * hours / 170.0)
@@ -121,7 +123,7 @@ def test_cold_snap_days_with_a_missing_day_matches_a_plain_loop(
 
 
 def test_lag_indices_step_back_whole_days_and_weeks_beyond_the_newest_reading(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     origin = 100_000
     target = origin + np.array([40, 60])  # 20 hours and 30 hours ahead
@@ -130,7 +132,9 @@ def test_lag_indices_step_back_whole_days_and_weeks_beyond_the_newest_reading(
     assert (target - week).tolist() == [336, 336]
 
 
-def test_a_missing_lag_reads_value_zero_flag_one_and_the_largest_age(bundle: Bundle) -> None:
+def test_a_missing_lag_reads_value_zero_flag_one_and_the_largest_age(
+    bundle: PrimarySubstationBundle,
+) -> None:
     target = np.array([1000, 1000, 1000])
     lag_index = np.array([904, 904, -5])
     power = np.array([0.75, np.nan, 0.5])
@@ -148,7 +152,7 @@ def _local_hour(columns: np.ndarray) -> np.ndarray:
     return np.round(np.mod(np.arctan2(sin, cos) * 24.0 / (2 * np.pi), 24.0), 6)
 
 
-def test_calendar_local_hour_follows_the_clock_changes(bundle: Bundle) -> None:
+def test_calendar_local_hour_follows_the_clock_changes(bundle: PrimarySubstationBundle) -> None:
     spring = datetime(2026, 3, 29, tzinfo=UTC)  # clocks go forward at 01:00 UTC
     autumn = datetime(2026, 10, 25, tzinfo=UTC)  # clocks go back at 01:00 UTC
     stamps = _microseconds(
@@ -171,7 +175,7 @@ def test_calendar_local_hour_follows_the_clock_changes(bundle: Bundle) -> None:
     ],
 )
 def test_christmas_window_includes_the_days_exactly_14_days_away(
-    bundle: Bundle, local_day: datetime, inside: float, days: float
+    bundle: PrimarySubstationBundle, local_day: datetime, inside: float, days: float
 ) -> None:
     # Midday UTC is midday in Europe/London in December and January.
     stamps = _microseconds((local_day + timedelta(hours=12)).replace(tzinfo=UTC))
@@ -180,7 +184,9 @@ def test_christmas_window_includes_the_days_exactly_14_days_away(
     assert columns[0, CALENDAR_COLUMNS.index("christmas_days")] == days
 
 
-def test_calendar_marks_good_friday_by_the_local_date_of_the_stamp(bundle: Bundle) -> None:
+def test_calendar_marks_good_friday_by_the_local_date_of_the_stamp(
+    bundle: PrimarySubstationBundle,
+) -> None:
     # 23:00 UTC on 2 April is midnight BST on Good Friday, 3 April 2026.
     stamps = _microseconds(
         datetime(2026, 4, 2, 22, 30, tzinfo=UTC),
@@ -213,7 +219,7 @@ def test_sun_columns_use_pvlib_spa_at_the_half_hour_midpoint() -> None:
 _DAY = datetime(2026, 4, 17, tzinfo=UTC)
 
 
-def _summary(bundle: Bundle, *, run_days_back: list[int]) -> pl.DataFrame:
+def _summary(bundle: PrimarySubstationBundle, *, run_days_back: list[int]) -> pl.DataFrame:
     """A summary whose mean temperature is the number of days the run is before `_DAY`."""
     runs = pl.DataFrame({"back": run_days_back}).with_columns(
         nwp_init_time=pl.lit(_DAY) - pl.duration(days=pl.col("back")),
@@ -243,7 +249,9 @@ def _row_at(rows: ExpectedRows, *, primary: int, stamp: datetime) -> int:
     return int(np.flatnonzero((rows.primary_index == primary) & (rows.half_hour_index == index))[0])
 
 
-def test_expected_rows_come_from_the_freshest_run_strictly_before(bundle: Bundle) -> None:
+def test_expected_rows_come_from_the_freshest_run_strictly_before(
+    bundle: PrimarySubstationBundle,
+) -> None:
     rows = build_expected_rows(
         bundle=bundle, summary=_summary(bundle, run_days_back=list(range(14))), nwp_init_time=_DAY
     )
@@ -260,7 +268,9 @@ def test_expected_rows_come_from_the_freshest_run_strictly_before(bundle: Bundle
         )
 
 
-def test_expected_rows_fall_back_to_an_older_run_then_to_zero(bundle: Bundle) -> None:
+def test_expected_rows_fall_back_to_an_older_run_then_to_zero(
+    bundle: PrimarySubstationBundle,
+) -> None:
     summary = _summary(bundle, run_days_back=[3, 4]).filter(
         ~((pl.col("time_series_id") == 101) & (pl.col("nwp_init_time") == _DAY - timedelta(days=3)))
     )
@@ -277,7 +287,9 @@ def test_expected_rows_fall_back_to_an_older_run_then_to_zero(bundle: Bundle) ->
     )
 
 
-def test_a_null_weather_value_leaves_the_rest_of_a_covered_row(bundle: Bundle) -> None:
+def test_a_null_weather_value_leaves_the_rest_of_a_covered_row(
+    bundle: PrimarySubstationBundle,
+) -> None:
     summary = _summary(bundle, run_days_back=list(range(14))).with_columns(
         mean_shortwave=pl.lit(None, dtype=pl.Float32)
     )
@@ -290,7 +302,7 @@ def test_a_null_weather_value_leaves_the_rest_of_a_covered_row(bundle: Bundle) -
     assert not np.isnat(rows.run_init_time[row])
 
 
-def test_a_negative_mean_precipitation_is_clipped_to_zero(bundle: Bundle) -> None:
+def test_a_negative_mean_precipitation_is_clipped_to_zero(bundle: PrimarySubstationBundle) -> None:
     summary = _summary(bundle, run_days_back=list(range(14))).with_columns(
         mean_precipitation=pl.lit(-0.3, dtype=pl.Float32)
     )
@@ -304,7 +316,9 @@ _EMPTY_POWER: Final[pl.DataFrame] = pl.DataFrame(
 )
 
 
-def test_a_primary_with_no_readings_keeps_its_lag_half_hour_indices(bundle: Bundle) -> None:
+def test_a_primary_with_no_readings_keeps_its_lag_half_hour_indices(
+    bundle: PrimarySubstationBundle,
+) -> None:
     matrix = build_input_matrix(
         bundle=bundle,
         summary=_summary(bundle, run_days_back=list(range(14))),
@@ -354,7 +368,9 @@ _RESEARCH_CHRISTMAS_GAPS: Final[tuple[tuple[datetime, int, float], ...]] = (
 )
 
 
-def test_christmas_and_holiday_columns_match_research_over_christmas_2026(bundle: Bundle) -> None:
+def test_christmas_and_holiday_columns_match_research_over_christmas_2026(
+    bundle: PrimarySubstationBundle,
+) -> None:
     # Midday UTC is midday in Europe/London in December and January.
     stamps = _microseconds(
         *((day + timedelta(hours=12)).replace(tzinfo=UTC) for day, _, _ in _RESEARCH_CHRISTMAS_GAPS)
@@ -412,7 +428,9 @@ def test_the_analysis_proxy_leaves_a_missing_runs_window_empty() -> None:
 # --- the weather run ------------------------------------------------------------------------
 
 
-def _matrix(bundle: Bundle, *, summary: pl.DataFrame, weather_days_back: int | None) -> InputMatrix:
+def _matrix(
+    bundle: PrimarySubstationBundle, *, summary: pl.DataFrame, weather_days_back: int | None
+) -> InputMatrix:
     weather_init_time = (
         None if weather_days_back is None else _DAY - timedelta(days=weather_days_back)
     )
@@ -434,7 +452,7 @@ def _valid_times(matrix: InputMatrix) -> np.ndarray:
 
 
 def test_an_older_weather_run_fills_the_weather_columns_up_to_its_last_valid_time(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     matrix = _matrix(
         bundle, summary=_summary(bundle, run_days_back=list(range(1, 14))), weather_days_back=1
@@ -451,7 +469,7 @@ def test_an_older_weather_run_fills_the_weather_columns_up_to_its_last_valid_tim
 
 
 def test_an_older_weather_run_fills_the_trailing_weather_series_from_its_own_native_origin(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     # The run 2 days back is 10 C up to the day's native origin and 2 C after it.
     summary = _summary(bundle, run_days_back=[2]).with_columns(
@@ -468,7 +486,7 @@ def test_an_older_weather_run_fills_the_trailing_weather_series_from_its_own_nat
 
 
 def test_trailing_weather_columns_take_the_training_mean_past_the_weather_runs_last_valid_time(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     matrix = _matrix(bundle, summary=_summary(bundle, run_days_back=[2]), weather_days_back=2)
     # The run 2 days back ends 360 hours after its initialisation: 00:00 UTC 13 days after the day.
@@ -497,7 +515,7 @@ _TRAILING_WEATHER_SHORTWAVE: Final[list[int]] = [
 
 
 def test_a_primary_missing_from_the_weather_run_gets_the_training_mean_in_trailing_weather_columns(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     summary = _summary(bundle, run_days_back=[2]).filter(pl.col("time_series_id") != 101)
     matrix = _matrix(bundle, summary=summary, weather_days_back=2)
@@ -533,7 +551,7 @@ _TRAILING_WEATHER_CAMS: Final[list[int]] = [
     ids=["temperature", "shortwave"],
 )
 def test_a_null_tail_masks_only_that_primarys_columns_from_that_variable_and_cams(
-    bundle: Bundle, variable: str, masked: list[int], kept: list[int]
+    bundle: PrimarySubstationBundle, variable: str, masked: list[int], kept: list[int]
 ) -> None:
     end = _DAY + timedelta(days=5)
     summary = _summary(bundle, run_days_back=[2]).with_columns(
@@ -569,7 +587,10 @@ def test_a_null_tail_masks_only_that_primarys_columns_from_that_variable_and_cam
     ids=["weather_run_first_value", "history_last_value"],
 )
 def test_the_trailing_weather_series_joins_the_history_and_the_weather_run_at_its_native_origin(
-    bundle: Bundle, warm_run_days_back: int, warm_lead: timedelta, half_hours_since_warm: int
+    bundle: PrimarySubstationBundle,
+    warm_run_days_back: int,
+    warm_lead: timedelta,
+    half_hours_since_warm: int,
 ) -> None:
     # Every run is -10 C but one warm half-hour, which resets the cold-snap count. The count on the
     # first input row then dates the warm half-hour, which is lost if the join is one step off.
@@ -583,20 +604,20 @@ def test_the_trailing_weather_series_joins_the_history_and_the_weather_run_at_it
     assert matrix.raw[0, _column("t_cold_snap_days")] == pytest.approx(half_hours_since_warm / 48)
 
 
-def test_a_weather_run_absent_from_the_summary_raises(bundle: Bundle) -> None:
+def test_a_weather_run_absent_from_the_summary_raises(bundle: PrimarySubstationBundle) -> None:
     with pytest.raises(ValueError, match="not a run in the summary"):
         _matrix(bundle, summary=_summary(bundle, run_days_back=[3]), weather_days_back=2)
 
 
 def test_a_weather_run_14_days_old_fills_the_trailing_weather_series_from_the_window_start(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     matrix = _matrix(bundle, summary=_summary(bundle, run_days_back=[14]), weather_days_back=14)
     assert matrix.raw[0, _column("t_mean_3h")] == 14.0
 
 
 def test_no_weather_run_gives_the_training_mean_in_every_weather_and_trailing_weather_column(
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> None:
     matrix = _matrix(
         bundle, summary=_summary(bundle, run_days_back=list(range(1, 14))), weather_days_back=None

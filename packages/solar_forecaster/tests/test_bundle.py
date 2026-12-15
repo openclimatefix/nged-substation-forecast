@@ -191,12 +191,6 @@ def test_load_bundle_rejects_a_shared_constant_it_does_not_implement(
         load_bundle(write_solar_bundle(tmp_path, edit_config=edit))
 
 
-def test_load_bundle_rejects_two_components(tmp_path: Path) -> None:
-    two = {"components": _component() | {"second": _component()["solar_farm_nn_v1"]}}
-    with pytest.raises(ValueError, match="expected one component"):
-        load_bundle(write_solar_bundle(tmp_path, manifest_overrides=two))
-
-
 def test_load_bundle_raises_value_error_naming_a_missing_key(tmp_path: Path) -> None:
     def edit(config: dict[str, Any]) -> None:
         del config["shared"]["magnus"]

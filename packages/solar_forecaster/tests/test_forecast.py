@@ -13,7 +13,7 @@ import torch.nn.functional as F  # noqa: N812
 from _solar_farm_nn_v1_bundle_test_data import climatology_value, native_frame, run_records
 from contracts.common import DELIVERY_QUANTILES
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
-from solar_forecaster.bundle import MEDIAN_INDEX, SolarBundle
+from solar_forecaster.bundle import MEDIAN_INDEX, SolarFarmBundle
 from solar_forecaster.forecast import (
     StageQuantiles,
     assemble,
@@ -30,7 +30,7 @@ _ORIGIN = _DAY + timedelta(hours=12)
 _LEVELS = len(DELIVERY_QUANTILES)
 
 
-def _matrix(bundle: SolarBundle, *, weather_days_back: int = 0) -> InputMatrix:
+def _matrix(bundle: SolarFarmBundle, *, weather_days_back: int = 0) -> InputMatrix:
     init_time = _DAY - timedelta(days=weather_days_back)
     return build_inputs(
         native=native_frame(run_records(init_time)),
@@ -40,13 +40,13 @@ def _matrix(bundle: SolarBundle, *, weather_days_back: int = 0) -> InputMatrix:
     )
 
 
-def _forecast(bundle: SolarBundle, matrix: InputMatrix) -> tuple[StageQuantiles, pl.DataFrame]:
+def _forecast(bundle: SolarFarmBundle, matrix: InputMatrix) -> tuple[StageQuantiles, pl.DataFrame]:
     weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
     calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=weather_to_power.mean)
     return weather_to_power, assemble(bundle=bundle, matrix=matrix, quantiles=calibrated.mean)
 
 
-def _weather_to_power_with_bias(bundle: SolarBundle, *, bias: list[float]) -> SolarBundle:
+def _weather_to_power_with_bias(bundle: SolarFarmBundle, *, bias: list[float]) -> SolarFarmBundle:
     """Return the bundle with one `weather_to_power` seed whose output is `bias` on every row."""
     weights = {
         name: torch.zeros_like(tensor)
@@ -60,7 +60,7 @@ def _megawatts(assembled: pl.DataFrame) -> np.ndarray:
     return assembled.select(POWER_FCST_QUANTILE_COLUMNS).to_numpy()
 
 
-def test_night_rows_are_zero_whatever_the_inputs(bundle: SolarBundle) -> None:
+def test_night_rows_are_zero_whatever_the_inputs(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle)
     night = ~matrix.rows["daylight"].to_numpy()
     # The constant test weather is finite and covered at night too.
@@ -78,7 +78,7 @@ def test_night_rows_are_zero_whatever_the_inputs(bundle: SolarBundle) -> None:
     np.testing.assert_array_equal(assembled["from_climatology"].to_numpy(), ~night)
 
 
-def test_leads_beyond_trained_take_climatology(bundle: SolarBundle) -> None:
+def test_leads_beyond_trained_take_climatology(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle, weather_days_back=2)
     weather_to_power, assembled = _forecast(bundle, matrix)
     assert assembled.group_by("time_series_id").len()["len"].to_list() == [FORECAST_HALF_HOURS] * 2
@@ -103,7 +103,7 @@ def test_leads_beyond_trained_take_climatology(bundle: SolarBundle) -> None:
     np.testing.assert_allclose(_megawatts(assembled)[index[0]], expected)
 
 
-def test_climatology_quantiles_are_clipped_to_zero_and_the_cap(bundle: SolarBundle) -> None:
+def test_climatology_quantiles_are_clipped_to_zero_and_the_cap(bundle: SolarFarmBundle) -> None:
     no_run = build_inputs(
         native=native_frame(run_records(_DAY)), bundle=bundle, weather_init_time=None,
         power_fcst_init_time=_ORIGIN,
@@ -120,7 +120,7 @@ def test_climatology_quantiles_are_clipped_to_zero_and_the_cap(bundle: SolarBund
     assert (np.diff(megawatts, axis=1) >= 0).all()
 
 
-def test_quantiles_clamped_to_cap_and_sorted(bundle: SolarBundle) -> None:
+def test_quantiles_clamped_to_cap_and_sorted(bundle: SolarFarmBundle) -> None:
     # Equal logits, then means of 5 and of -5 standard units, each with a tiny spread: the mixture's
     # quantiles sit at the bisection's bounds of -2 and +2 around the physics-lite power.
     pushed = _weather_to_power_with_bias(bundle, bias=[0, 0, 0, 5, 5, -5, -6, -6, -6])
@@ -133,7 +133,7 @@ def test_quantiles_clamped_to_cap_and_sorted(bundle: SolarBundle) -> None:
     assert (np.diff(quantiles.mean[run], axis=1) >= 0).all()
 
 
-def test_mixture_centred_on_raw_pl_mean(bundle: SolarBundle) -> None:
+def test_mixture_centred_on_raw_pl_mean(bundle: SolarFarmBundle) -> None:
     centred = _weather_to_power_with_bias(bundle, bias=[0, 0, 0, 0.1, 0.1, 0.1, -6, -6, -6])
     matrix = _matrix(centred)
     run = matrix.runs_the_model & (matrix.rows["pl_mean"].to_numpy() < 0.8)
@@ -150,14 +150,14 @@ def _base(matrix: InputMatrix) -> np.ndarray:
     return base
 
 
-def _calibrator_with_head(bundle: SolarBundle, *, bias: list[float]) -> SolarBundle:
+def _calibrator_with_head(bundle: SolarFarmBundle, *, bias: list[float]) -> SolarFarmBundle:
     weights = dict(bundle.calibrator.weights[0])
     weights["head.weight"] = torch.zeros_like(weights["head.weight"])
     weights["head.bias"] = torch.tensor(bias, dtype=torch.float32)
     return replace(bundle, calibrator=replace(bundle.calibrator, weights=(weights,)))
 
 
-def test_calibrator_keeps_weather_to_power_median(bundle: SolarBundle) -> None:
+def test_calibrator_keeps_weather_to_power_median(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle)
     base = _base(matrix)
     run = matrix.runs_the_model
@@ -170,7 +170,7 @@ def test_calibrator_keeps_weather_to_power_median(bundle: SolarBundle) -> None:
     assert not np.allclose(calibrated.mean[run], base[run])
 
 
-def test_calibrator_zero_head_is_identity(bundle: SolarBundle) -> None:
+def test_calibrator_zero_head_is_identity(bundle: SolarFarmBundle) -> None:
     identity = _calibrator_with_head(bundle, bias=[0.0] * (_LEVELS - 1))
     matrix = _matrix(identity)
     base = _base(matrix)
@@ -178,7 +178,7 @@ def test_calibrator_zero_head_is_identity(bundle: SolarBundle) -> None:
     np.testing.assert_allclose(calibrated.mean, base, rtol=0, atol=1e-15)
 
 
-def test_calibrator_scale_factor_formula(bundle: SolarBundle) -> None:
+def test_calibrator_scale_factor_formula(bundle: SolarFarmBundle) -> None:
     z = 0.1
     scaled = _calibrator_with_head(bundle, bias=[z] + [0.0] * (_LEVELS - 2))
     matrix = _matrix(scaled)
@@ -192,7 +192,7 @@ def test_calibrator_scale_factor_formula(bundle: SolarBundle) -> None:
     np.testing.assert_allclose(calibrated.mean[run][:, 1:], base[run][:, 1:], rtol=0, atol=1e-15)
 
 
-def test_calibrated_quantiles_clamped_to_cap(bundle: SolarBundle) -> None:
+def test_calibrated_quantiles_clamped_to_cap(bundle: SolarFarmBundle) -> None:
     # The largest factor, 8, takes the upper levels far above the cap.
     widened = _calibrator_with_head(bundle, bias=[0.0] * 6 + [10.0] * 6)
     matrix = _matrix(widened)
@@ -201,7 +201,7 @@ def test_calibrated_quantiles_clamped_to_cap(bundle: SolarBundle) -> None:
     assert (calibrated.mean[run][:, -1] == widened.quantile_cap).all()
 
 
-def test_calibrator_runs_on_every_covered_daylight_row(bundle: SolarBundle) -> None:
+def test_calibrator_runs_on_every_covered_daylight_row(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle)
     base = _base(matrix)
     calibrated = calibrate(bundle=bundle, matrix=matrix, weather_to_power=base)
@@ -213,7 +213,7 @@ def test_calibrator_runs_on_every_covered_daylight_row(bundle: SolarBundle) -> N
     assert not np.allclose(calibrated.mean[low], base[low])
 
 
-def test_calibrator_inputs_order_and_definitions(bundle: SolarBundle) -> None:
+def test_calibrator_inputs_order_and_definitions(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle, weather_days_back=1)
     base = _base(matrix)
     raw = calibrator_inputs(bundle=bundle, matrix=matrix, weather_to_power=base)
@@ -233,7 +233,7 @@ def test_calibrator_inputs_order_and_definitions(bundle: SolarBundle) -> None:
     assert list(row)[:2] == ["q50_frac", "off_q01"]
 
 
-def test_each_stage_averages_its_seeds(bundle: SolarBundle) -> None:
+def test_each_stage_averages_its_seeds(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle)
     run = matrix.runs_the_model
     weather_to_power = weather_to_power_quantiles(bundle=bundle, matrix=matrix)
@@ -245,7 +245,7 @@ def test_each_stage_averages_its_seeds(bundle: SolarBundle) -> None:
         )
 
 
-def test_model_rows_are_the_quantiles_times_the_farms_power_scale(bundle: SolarBundle) -> None:
+def test_model_rows_are_the_quantiles_times_the_farms_power_scale(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle)
     run = matrix.runs_the_model
     quantiles = _base(matrix)

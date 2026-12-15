@@ -23,7 +23,7 @@ from solar_forecaster.bundle import (
     CLIMATOLOGY_COLUMNS,
     MEDIAN_INDEX,
     QUANTILE_INPUT_COLUMNS,
-    SolarBundle,
+    SolarFarmBundle,
     Stage,
 )
 from solar_forecaster.inputs import InputMatrix
@@ -89,7 +89,7 @@ def _standardise(*, stage: Stage, raw: np.ndarray) -> torch.Tensor:
     return torch.from_numpy(np.ascontiguousarray((raw - stage.mean) / stage.std, np.float32))
 
 
-def weather_to_power_quantiles(*, bundle: SolarBundle, matrix: InputMatrix) -> StageQuantiles:
+def weather_to_power_quantiles(*, bundle: SolarFarmBundle, matrix: InputMatrix) -> StageQuantiles:
     """Return `weather_to_power`'s quantiles on the daylight rows a weather run covers.
 
     Each seed's mixture is read at the 13 delivery levels and added to the row's raw `pl_mean`,
@@ -126,7 +126,7 @@ def weather_to_power_quantiles(*, bundle: SolarBundle, matrix: InputMatrix) -> S
 
 
 def calibrator_inputs(
-    *, bundle: SolarBundle, matrix: InputMatrix, weather_to_power: np.ndarray
+    *, bundle: SolarFarmBundle, matrix: InputMatrix, weather_to_power: np.ndarray
 ) -> np.ndarray:
     """Return the calibrator's raw inputs, in its `columns.json` order.
 
@@ -157,7 +157,7 @@ def calibrator_inputs(
 
 
 def calibrate(
-    *, bundle: SolarBundle, matrix: InputMatrix, weather_to_power: np.ndarray
+    *, bundle: SolarFarmBundle, matrix: InputMatrix, weather_to_power: np.ndarray
 ) -> StageQuantiles:
     """Return the calibrated quantiles on the daylight rows a weather run covers.
 
@@ -194,7 +194,9 @@ def calibrate(
     return _seed_mean(per_seed=per_seed, run=run, n_rows=matrix.rows.height)
 
 
-def assemble(*, bundle: SolarBundle, matrix: InputMatrix, quantiles: np.ndarray) -> pl.DataFrame:
+def assemble(
+    *, bundle: SolarFarmBundle, matrix: InputMatrix, quantiles: np.ndarray
+) -> pl.DataFrame:
     """Return every half-hour's quantiles in megawatts.
 
     - A daylight half-hour a weather run covers takes the calibrated quantiles times the farm's

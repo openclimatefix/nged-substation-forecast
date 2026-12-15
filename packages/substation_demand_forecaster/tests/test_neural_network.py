@@ -14,7 +14,7 @@ from forecaster_common.mixture_quantiles import mixture_quantiles
 from substation_demand_forecaster.bundle import (
     PUBLICATION_DELAY,
     SUMMARY_HORIZON,
-    Bundle,
+    PrimarySubstationBundle,
     load_bundle,
     require_servable_bundle,
 )
@@ -25,7 +25,9 @@ from substation_demand_forecaster.neural_network import forecast, forward
 _LEVELS = (0.01, 0.1, 0.5, 0.9, 0.99)
 
 
-def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle: Bundle) -> None:
+def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(
+    bundle: PrimarySubstationBundle,
+) -> None:
     rows = 50
     rng = np.random.default_rng(2)
     matrix = rng.standard_normal((rows, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS))).astype(np.float32)
@@ -66,7 +68,7 @@ def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(bundle:
     assert (np.diff(out.mean, axis=-1) >= 0).all()
 
 
-def test_forecast_raises_when_a_lag_has_no_expected_row(bundle: Bundle) -> None:
+def test_forecast_raises_when_a_lag_has_no_expected_row(bundle: PrimarySubstationBundle) -> None:
     matrix = np.zeros((1, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS)), dtype=np.float32)
     matrix[0, 43] = 7
     empty = ExpectedRows(
@@ -89,10 +91,9 @@ def test_forecast_raises_when_a_lag_has_no_expected_row(bundle: Bundle) -> None:
 @pytest.mark.parametrize(
     ("overrides", "match"),
     [
-        ({"bundle_format_version": "1"}, "bundle_format_version"),
         (
-            {"components": {"primary_substation_nn_v1": {"kind": "another_recipe"}}},
-            "not implemented",
+            {"components": {"primary_substation_nn_v1": {"kind": "another_kind"}}},
+            "component kind",
         ),
     ],
 )
@@ -176,7 +177,9 @@ def test_primaries_out_of_primary_index_order_are_refused(tmp_path: Path, path: 
         load_bundle(root)
 
 
-def test_ens_summary_has_no_null_input_over_the_full_ens_lead_schedule(bundle: Bundle) -> None:
+def test_ens_summary_has_no_null_input_over_the_full_ens_lead_schedule(
+    bundle: PrimarySubstationBundle,
+) -> None:
     """Every served half-hour has every summary column, radiation included, on the real schedule.
 
     The ENS summary upsamples radiation non-strictly, so a native step off
@@ -223,7 +226,9 @@ def test_a_bundle_with_old_key_names_is_refused_with_a_value_error(tmp_path: Pat
         load_bundle(root)
 
 
-def test_ens_summary_takes_wind_speed_per_member_before_averaging(bundle: Bundle) -> None:
+def test_ens_summary_takes_wind_speed_per_member_before_averaging(
+    bundle: PrimarySubstationBundle,
+) -> None:
     init = datetime(2026, 4, 17, tzinfo=UTC)
     valid = [init + timedelta(hours=h) for h in range(25)]
     frames = []

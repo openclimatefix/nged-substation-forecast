@@ -9,7 +9,7 @@ from weather_utils import NWP_ANALYSIS_MEMBER, select_analysis_proxy
 from substation_demand_forecaster.bundle import (
     CALENDAR_TIMEZONE,
     TRAILING_WEATHER_WINDOW_STEPS,
-    Bundle,
+    PrimarySubstationBundle,
 )
 from substation_demand_forecaster.features._common import (
     _TRAILING_WEATHER_FROM_SHORTWAVE,
@@ -45,7 +45,7 @@ def trailing_mean(*, a: np.ndarray, n: int, at: np.ndarray) -> np.ndarray:
 
 def trailing_weather_columns(
     *, temperature: np.ndarray, shortwave: np.ndarray, clear_sky: np.ndarray,
-    local_date_codes: np.ndarray, at: np.ndarray, bundle: Bundle,
+    local_date_codes: np.ndarray, at: np.ndarray, bundle: PrimarySubstationBundle,
 ) -> np.ndarray:  # fmt: skip
     """Return the 14 `TRAILING_WEATHER_COLUMNS` at positions `at` of one Primary's window.
 
@@ -130,7 +130,12 @@ def analysis_proxy(summary: pl.LazyFrame) -> pl.LazyFrame:
 
 
 def _values_on_half_hour_window(
-    *, frame: pl.DataFrame, columns: tuple[str, ...], bundle: Bundle, first: int, length: int
+    *,
+    frame: pl.DataFrame,
+    columns: tuple[str, ...],
+    bundle: PrimarySubstationBundle,
+    first: int,
+    length: int,
 ) -> np.ndarray:
     """Return `columns` of a (`time_series_id`, `valid_time`) frame on a half-hour window.
 
@@ -174,7 +179,7 @@ def _run_trailing_weather(
     summary: pl.DataFrame,
     weather_init_time: datetime | None,
     origin_index: int,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> np.ndarray:
     """Return the trailing-weather columns of every Primary at the day's 702 summary valid times.
 

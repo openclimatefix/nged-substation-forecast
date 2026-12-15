@@ -5,6 +5,10 @@ forecasters being built for the live service.** Each forecaster package, such as
 `substation_demand_forecaster`, owns its own code path from inputs to forecast. `forecaster_common`
 only contains code that is used by two or more forecasters.
 
+- `bundle`: the header every research bundle shares. `read_bundle_header` checks the format
+  version, the single component, and its kind, and returns a `BundleHeader` holding the bundle's
+  `BundleRelease`. `check` and `check_quantile_levels` raise `ValueError` for a constant the code
+  does not implement.
 - `nwp_ens_processing`: each ECMWF ensemble (ENS) member upsampled to half-hours at each site
   (`upsample_members`), and the member mean and population standard deviation of each run
   (`summarise_members`).

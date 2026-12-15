@@ -50,7 +50,7 @@ from contracts.settings import get_settings
 from solar_forecaster.bundle import (
     MEDIAN_INDEX,
     QUANTILE_INPUT_COLUMNS,
-    SolarBundle,
+    SolarFarmBundle,
     Stage,
     load_bundle,
 )
@@ -92,7 +92,7 @@ pytestmark = pytest.mark.skipif(
 @dataclass(frozen=True)
 class Run:
     fixture: Path
-    bundle: SolarBundle
+    bundle: SolarFarmBundle
     matrix: InputMatrix
     weather_to_power: StageQuantiles
     calibrator_raw: np.ndarray
@@ -101,11 +101,11 @@ class Run:
 
 
 @pytest.fixture(scope="module")
-def bundle() -> SolarBundle:
+def bundle() -> SolarFarmBundle:
     return load_bundle(BUNDLE_PATH)
 
 
-def _build(*, fixture: Path, bundle: SolarBundle) -> Run:
+def _build(*, fixture: Path, bundle: SolarFarmBundle) -> Run:
     day = datetime.fromisoformat(fixture.name.removeprefix("origin=")).replace(tzinfo=UTC)
     # The `nwp` table gains every past day's run, so a fixture made from an older run would see a
     # fresher one. Reading only up to the fixture's own run reproduces the stale case.
@@ -146,7 +146,7 @@ _RUNS: dict[Path, Run] = {}
 
 
 @pytest.fixture(params=_fixture_dirs(), ids=lambda path: path.name)
-def run(request: pytest.FixtureRequest, bundle: SolarBundle) -> Run:
+def run(request: pytest.FixtureRequest, bundle: SolarFarmBundle) -> Run:
     fixture = request.param
     if fixture not in _RUNS:
         _RUNS[fixture] = _build(fixture=fixture, bundle=bundle)

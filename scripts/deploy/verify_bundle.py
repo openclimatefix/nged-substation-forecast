@@ -27,15 +27,13 @@ from pathlib import Path
 from typing import Final
 
 import holidays
-from solar_forecaster.bundle import SOLAR_FARM_NN_V1_KIND
+from solar_forecaster.bundle import KIND as SOLAR_FARM_NN_V1_KIND
 from solar_forecaster.bundle import load_bundle as load_solar_bundle
+from substation_demand_forecaster.bundle import KIND as PRIMARY_SUBSTATION_NN_V1_KIND
 from substation_demand_forecaster.bundle import load_bundle, require_servable_bundle
 
 NOT_SHIPPED_PREFIX: Final[str] = "fixtures/"
 NOT_SHIPPED_SUFFIX: Final[str] = ".pt"
-
-PRIMARY_SUBSTATION_NN_V1_KIND: Final[str] = "primary_substation_nn_v1"
-"""The component kind of a Primary substation neural net v1 bundle."""
 
 PINNED_LIBRARIES: Final[tuple[str, ...]] = ("holidays", "pvlib")
 """Libraries whose version can change the input columns, so the image's versions are checked.
@@ -218,14 +216,16 @@ def main(bundle_dir: Path, expected_kind: str) -> int:
             f" weather_to_power seeds, {len(solar.calibrator.seeds)} calibrator seeds,"
             " every SHA-256 matches."
         )
-        print(f"  model_release {solar.model_release}, refit month {solar.refit_month}")
-        print(f"  research commit {solar.research_commit}")
+        release = solar.release
+        print(f"  model_release {release.model_release}, refit month {release.refit_month}")
+        print(f"  research commit {release.research_commit}")
         return 0
     bundle = load_bundle(bundle_dir)
     require_servable_bundle(bundle)
     print(f"  {len(bundle.primaries)} Primaries, {len(bundle.seeds)} seeds, every SHA-256 matches.")
-    print(f"  model_release {bundle.model_release}, refit month {bundle.refit_month}")
-    print(f"  research commit {bundle.research_commit}")
+    release = bundle.release
+    print(f"  model_release {release.model_release}, refit month {release.refit_month}")
+    print(f"  research commit {release.research_commit}")
     return 0
 
 

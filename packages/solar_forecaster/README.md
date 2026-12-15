@@ -16,8 +16,8 @@ that trained the release.
 
 **The modules run in the order of the forecast:**
 
-- `bundle`: reads a bundle into a frozen `SolarBundle`, and raises `ValueError` on a format version,
-  a component kind, a column, or a constant that the code does not implement.
+- `bundle`: reads a bundle into a frozen `SolarFarmBundle`, and raises `ValueError` on a format
+  version, a component kind, a column, or a constant that the code does not implement.
 - `inputs`: the input columns of one forecast, per farm and half-hour, and whether a weather run
   covers each half-hour.
 - `forecast`: each stage's forward pass and seed average, and the assembly of the quantiles in

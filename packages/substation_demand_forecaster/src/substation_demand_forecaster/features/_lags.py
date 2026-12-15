@@ -3,7 +3,7 @@
 import numpy as np
 import polars as pl
 
-from substation_demand_forecaster.bundle import Bundle, LagConfig
+from substation_demand_forecaster.bundle import LagConfig, PrimarySubstationBundle
 from substation_demand_forecaster.features._common import STEPS_PER_DAY
 from substation_demand_forecaster.features._time import half_hour_index
 
@@ -25,7 +25,7 @@ def lag_indices(
 
 def lag_columns(
     *, power: np.ndarray, lag_index: np.ndarray, target_index: np.ndarray, which: int,
-    bundle: Bundle,
+    bundle: PrimarySubstationBundle,
 ) -> np.ndarray:  # fmt: skip
     """Return one lag's standardised value, missing flag, and age code, float32 (rows, 3).
 
@@ -57,7 +57,7 @@ def lag_columns(
 
 
 def _power_on_half_hour_window(
-    *, cleaned_power: pl.DataFrame, bundle: Bundle, first: int, length: int
+    *, cleaned_power: pl.DataFrame, bundle: PrimarySubstationBundle, first: int, length: int
 ) -> np.ndarray:
     """Return each Primary's cleaned power over effective capacity on a half-hour window.
 

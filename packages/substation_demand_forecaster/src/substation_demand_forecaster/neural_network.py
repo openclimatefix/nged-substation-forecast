@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as F  # noqa: N812
 from forecaster_common.mixture_quantiles import mixture_quantiles
 
-from substation_demand_forecaster.bundle import Bundle, NeuralNetConfig
+from substation_demand_forecaster.bundle import NeuralNetConfig, PrimarySubstationBundle
 from substation_demand_forecaster.features import ExpectedRows
 
 _LAG_NAMES: Final[tuple[str, str]] = ("day", "week")
@@ -201,7 +201,7 @@ def _expected_for_lags(
 
 
 def forecast(
-    *, bundle: Bundle, matrix: np.ndarray, primary_index: np.ndarray,
+    *, bundle: PrimarySubstationBundle, matrix: np.ndarray, primary_index: np.ndarray,
     expected_rows: ExpectedRows, levels: tuple[float, ...],
 ) -> QuantileForecast:  # fmt: skip
     """Return the quantiles of every seed and of the seed average, as fractions of capacity.

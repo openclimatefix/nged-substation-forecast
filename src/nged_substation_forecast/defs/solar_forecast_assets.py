@@ -17,7 +17,7 @@ from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS, PowerForecast
 from contracts.settings import Settings
 from dagster import AssetExecutionContext, MaterializeResult, asset
 from solar_forecaster import MODEL_NAME
-from solar_forecaster.bundle import SolarBundle, load_bundle
+from solar_forecaster.bundle import SolarFarmBundle, load_bundle
 from solar_forecaster.forecast import assemble, calibrate, weather_to_power_quantiles
 from solar_forecaster.inputs import WEATHER_COLUMNS, InputMatrix, build_inputs
 
@@ -59,7 +59,7 @@ The research code treats the 00Z run as available from 09:00 UTC."""
 
 
 def _read_native_nwp(
-    *, settings: Settings, bundle: SolarBundle, nwp_init_time: datetime
+    *, settings: Settings, bundle: SolarFarmBundle, nwp_init_time: datetime
 ) -> pl.DataFrame:
     """Return the native ENS rows of the day's run and the 13 runs before it, in the farm cells."""
     return read_native_nwp(
@@ -87,7 +87,7 @@ def choose_weather_run(native: pl.DataFrame) -> datetime | None:
 def contract_rows(
     *,
     assembled: pl.DataFrame,
-    bundle: SolarBundle,
+    bundle: SolarFarmBundle,
     nwp_init_time: datetime,
     weather_init_time: datetime | None,
 ) -> pt.DataFrame[PowerForecast]:
@@ -113,7 +113,7 @@ def contract_rows(
         nwp_init_time=pl.lit(weather_init_time, dtype=pl.Datetime("us", "UTC")),
         power_fcst_model_name=pl.lit(MODEL_NAME),
         experiment_name=pl.lit(EXPERIMENT_NAME),
-        power_fcst_model_version=pl.lit(bundle.model_release, dtype=pl.Int16),
+        power_fcst_model_version=pl.lit(bundle.release.model_release, dtype=pl.Int16),
         power_fcst_init_time=pl.lit(init, dtype=pl.Datetime("us", "UTC")),
         fold_id=pl.lit("live"),
     )
@@ -170,7 +170,7 @@ def _report_incomplete_run(
     *,
     context: AssetExecutionContext,
     settings: Settings,
-    bundle: SolarBundle,
+    bundle: SolarFarmBundle,
     native: pl.DataFrame,
     weather_init_time: datetime | None,
 ) -> None:
@@ -198,7 +198,7 @@ def _report_incomplete_run(
 
 
 def climatology_rows_within_the_trained_lead(
-    *, matrix: InputMatrix, assembled: pl.DataFrame, bundle: SolarBundle
+    *, matrix: InputMatrix, assembled: pl.DataFrame, bundle: SolarFarmBundle
 ) -> pl.DataFrame:
     """Return the climatology rows that the run's age does not explain.
 
@@ -319,8 +319,8 @@ def live_solar_forecasts(context: AssetExecutionContext) -> MaterializeResult:
     bundle = load_bundle(Path(settings.solar_bundle_path))
     refuse_a_forecast_before_the_refit_time(
         asset_name=ASSET_NAME,
-        refit_month=bundle.refit_month,
-        refit_time_utc=bundle.refit_time_utc,
+        refit_month=bundle.release.refit_month,
+        refit_time_utc=bundle.release.refit_time_utc,
         partition_key=context.partition_key,
     )
     native = retry_transient_io(
@@ -375,9 +375,9 @@ def live_solar_forecasts(context: AssetExecutionContext) -> MaterializeResult:
             "power_fcst_init_time": str(rows["power_fcst_init_time"][0]),
             "n_rows": rows.height,
             "n_time_series": rows["time_series_id"].n_unique(),
-            "model_release": bundle.model_release,
-            "research_commit": bundle.research_commit,
-            "refit_month": bundle.refit_month,
+            "model_release": bundle.release.model_release,
+            "research_commit": bundle.release.research_commit,
+            "refit_month": bundle.release.refit_month,
             "n_climatology_rows": n_climatology_rows,
             "n_daylight_rows": int(matrix.rows["daylight"].sum()),
         }
@@ -388,7 +388,7 @@ def _guarded_reports(
     *,
     context: AssetExecutionContext,
     settings: Settings,
-    bundle: SolarBundle,
+    bundle: SolarFarmBundle,
     native: pl.DataFrame,
     matrix: InputMatrix,
     assembled: pl.DataFrame,
@@ -431,7 +431,7 @@ def _guarded_reports(
         what="check the bundle's age",
         report=lambda: report_stale_bundle(
             asset_name=ASSET_NAME,
-            refit_month=bundle.refit_month,
+            refit_month=bundle.release.refit_month,
             nwp_init_time=nwp_init_time,
             consequence="The forecast used the old bundle",
             report=lambda message: _report_degradation(
