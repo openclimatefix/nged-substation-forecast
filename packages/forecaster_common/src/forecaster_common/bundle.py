@@ -30,6 +30,20 @@ class BundleRelease:
     before it, so the bundle's forecasts are honest only for origins at or after it."""
 
 
+@dataclass(frozen=True)
+class BundleHeader:
+    """The parts of a bundle every forecaster package reads before its own files."""
+
+    component_name: str
+    component: dict[str, Any]
+    """The component's entry in `manifest.json`: its kind, seeds, and file names."""
+    shared_files: dict[str, str]
+    """Paths, relative to the bundle directory, of the files every component reads."""
+    config: dict[str, Any]
+    """The parsed `config.json`."""
+    release: BundleRelease
+
+
 def read_json(path: Path) -> Any:
     """Parse the JSON file at `path`."""
     return json.loads(path.read_text())
@@ -51,9 +65,7 @@ def check_quantile_levels(*, levels: list[float], name: str) -> None:
     )
 
 
-def read_bundle_header(
-    path: Path, kind: str
-) -> tuple[str, dict[str, Any], dict[str, Any], BundleRelease]:
+def read_bundle_header(*, path: Path, kind: str) -> BundleHeader:
     """Read the manifest and `config.json` of the bundle in directory `path`.
 
     Args:
@@ -61,8 +73,7 @@ def read_bundle_header(
         kind: The component `kind` the calling package implements.
 
     Returns:
-        The component's name, the component's entry in the manifest, the parsed `config.json`, and
-        the bundle's release.
+        The bundle's component, shared file paths, parsed `config.json`, and release.
 
     Raises:
         ValueError: If the format version is not `BUNDLE_FORMAT_VERSION`, the manifest does not
@@ -88,4 +99,10 @@ def read_bundle_header(
         refit_month=str(manifest["refit_month"]),
         refit_time_utc=datetime.fromisoformat(manifest["refit_time_utc"]),
     )
-    return component_name, component, config, release
+    return BundleHeader(
+        component_name=component_name,
+        component=component,
+        shared_files=manifest["shared_files"],
+        config=config,
+        release=release,
+    )

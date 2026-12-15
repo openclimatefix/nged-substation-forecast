@@ -35,12 +35,13 @@ def _write_bundle(root: Path, *, manifest_changes: dict[str, Any] | None = None)
 def test_read_bundle_header_returns_the_component_the_config_and_the_release(
     tmp_path: Path,
 ) -> None:
-    name, component, config, release = read_bundle_header(_write_bundle(tmp_path / "b"), _KIND)
+    header = read_bundle_header(path=_write_bundle(tmp_path / "b"), kind=_KIND)
 
-    assert name == "example"
-    assert component == {"kind": _KIND, "seeds": [1]}
-    assert config == {"shared": {"answer": 42}}
-    assert release == BundleRelease(
+    assert header.component_name == "example"
+    assert header.component == {"kind": _KIND, "seeds": [1]}
+    assert header.shared_files == {"config": "config.json"}
+    assert header.config == {"shared": {"answer": 42}}
+    assert header.release == BundleRelease(
         model_release=3,
         research_commit="abc123",
         refit_month="2026-04",
@@ -64,7 +65,7 @@ def test_read_bundle_header_rejects_a_bundle_the_package_cannot_serve(
     tmp_path: Path, changes: dict[str, Any], match: str
 ) -> None:
     with pytest.raises(ValueError, match=match):
-        read_bundle_header(_write_bundle(tmp_path / "b", manifest_changes=changes), _KIND)
+        read_bundle_header(path=_write_bundle(tmp_path / "b", manifest_changes=changes), kind=_KIND)
 
 
 def test_read_bundle_header_raises_key_error_for_a_missing_key(tmp_path: Path) -> None:
@@ -74,7 +75,7 @@ def test_read_bundle_header_raises_key_error_for_a_missing_key(tmp_path: Path) -
     (root / "manifest.json").write_text(json.dumps(manifest))
 
     with pytest.raises(KeyError, match="refit_month"):
-        read_bundle_header(root, _KIND)
+        read_bundle_header(path=root, kind=_KIND)
 
 
 def test_read_bundle_header_raises_file_not_found_for_a_missing_config(tmp_path: Path) -> None:
@@ -82,7 +83,7 @@ def test_read_bundle_header_raises_file_not_found_for_a_missing_config(tmp_path:
     (root / "config.json").unlink()
 
     with pytest.raises(FileNotFoundError):
-        read_bundle_header(root, _KIND)
+        read_bundle_header(path=root, kind=_KIND)
 
 
 def test_check_names_the_value_found_and_the_value_implemented() -> None:

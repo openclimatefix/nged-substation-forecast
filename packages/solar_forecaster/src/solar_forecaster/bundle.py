@@ -358,8 +358,8 @@ def load_bundle(path: Path) -> SolarFarmBundle:
 
 
 def _read_bundle(path: Path) -> SolarFarmBundle:
-    component_name, component, config, release = read_bundle_header(path, KIND)
-    manifest = read_json(path / "manifest.json")
+    header = read_bundle_header(path=path, kind=KIND)
+    component_name, component, config = header.component_name, header.component, header.config
     check(name="stages", found=sorted(component["stages"]), expected=sorted(STAGE_NAMES))
     shared, stages = config["shared"], config["components"][component_name]
     _check_shared_constants(shared=shared)
@@ -377,7 +377,7 @@ def _read_bundle(path: Path) -> SolarFarmBundle:
         found=float(calibrator_config["quantile_cap"]),
         expected=quantile_cap,
     )
-    farms = _farms(entries=read_json(path / manifest["shared_files"]["farms"])["farms"])
+    farms = _farms(entries=read_json(path / header.shared_files["farms"])["farms"])
     component_dir = f"components/{component_name}"
     weather_to_power = _stage(
         root=path,
@@ -427,7 +427,7 @@ def _read_bundle(path: Path) -> SolarFarmBundle:
             n_outputs=len(DELIVERY_QUANTILES) - 1,
         )
     return SolarFarmBundle(
-        release=release,
+        release=header.release,
         farms=farms,
         weather_to_power=weather_to_power,
         calibrator=calibrator,

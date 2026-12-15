@@ -382,16 +382,14 @@ def load_bundle(path: Path) -> PrimarySubstationBundle:
 
 
 def _read_bundle(path: Path) -> PrimarySubstationBundle:
-    component_name, component, config, release = read_bundle_header(path, KIND)
-    manifest = read_json(path / "manifest.json")
+    header = read_bundle_header(path=path, kind=KIND)
+    component_name, component, config = header.component_name, header.component, header.config
     shared, component_config = config["shared"], config["components"][component_name]
     _check_shared_constants(shared=shared)
     files = component["files"]
     columns = read_json(path / files["columns"])
     knots = read_json(path / files["offset_knots"])
-    primaries = _primaries(
-        entries=read_json(path / manifest["shared_files"]["primaries"])["primaries"]
-    )
+    primaries = _primaries(entries=read_json(path / header.shared_files["primaries"])["primaries"])
     # The forecast's quantile columns are `DELIVERY_QUANTILES`, so the neural network must have
     # been trained to read those levels out.
     check_quantile_levels(levels=component_config["quantile_levels"], name="quantile_levels")
@@ -402,7 +400,7 @@ def _read_bundle(path: Path) -> PrimarySubstationBundle:
         )
         raise ValueError(msg)
     return PrimarySubstationBundle(
-        release=release,
+        release=header.release,
         primaries=primaries,
         column_names=tuple(column["name"] for column in columns),
         neural_net=_neural_net_config(

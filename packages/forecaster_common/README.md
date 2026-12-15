@@ -7,6 +7,7 @@ only contains code that is used by two or more forecasters.
 
 - `bundle`: the header every research bundle shares. `read_bundle_header` reads `manifest.json` and
   `config.json`, checks the format version, the single component, and its kind, and returns a
+  `BundleHeader`: the component's manifest entry, the shared file paths, the parsed config, and a
   `BundleRelease` (release number, research commit, refit month, and refit time). `check` and
   `check_quantile_levels` raise `ValueError` for a constant the code does not implement.
 - `nwp_ens_processing`: each ECMWF ensemble (ENS) member upsampled to half-hours at each site
