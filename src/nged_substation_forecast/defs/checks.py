@@ -117,9 +117,10 @@ catching a genuine multi-slot stall the same day. Fuller reasoning:
 <https://openclimatefix.github.io/nged-substation-forecast/architecture/production-deployment/#warn-on-stale-power-data-with-a-dagster-asset-check>
 """
 
-_SILENCED_TIME_SERIES_IDS: Final[tuple[int, ...]] = (33,)
+_SILENCED_TIME_SERIES_IDS: Final[tuple[int, ...]] = (32, 33)
 """Series ``power_data_is_fresh`` stops warning about, because we know they are out of service.
 
+32: no readings since 2024-09-26; NGED's fault note reads "Analogues not working".
 33: no readings since 2026-01-26; NGED reported the meter out of service.
 
 Delete an entry to start warning about that series again. How to edit the list, and what each
