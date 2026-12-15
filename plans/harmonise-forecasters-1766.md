@@ -206,7 +206,7 @@ steps are the same for every forecaster.
 ### Walk through
 
 **The happy path.** This paragraph describes the state after PR a and PR b; the section above gives
-the asset's six steps. At 12:00 UTC the schedule that `defs/schedules.py` builds for the registry
+the asset's seven steps. At 12:00 UTC the schedule that `defs/schedules.py` builds for the registry
 entry `primary_substation` requests today's partition of `live_primary_substation_forecasts`, which
 `live_forecast_asset` built from that entry. The asset reads `Settings().bundles_path`, joins the
 entry's `name` (`"primary_substation"`), and calls `substation_demand_forecaster.load_bundle`. That
