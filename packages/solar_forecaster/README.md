@@ -24,11 +24,11 @@ that trained the release.
   megawatts, with the climatology fallback and the night zeros.
 
 **The golden tests compare every stage with a bundle's fixtures, and run only when the bundle
-directory that `Settings().solar_bundle_path` names holds fixtures.** `SOLAR_BUNDLE_PATH` sets that
-path, which otherwise defaults to `solar_bundle` under the local artifacts folder:
+directory `Settings().bundles_path / "solar_farm"` names holds fixtures.** `BUNDLES_PATH` sets the
+bundles directory, which otherwise defaults to `bundles` under the local artifacts folder:
 
 ```bash
-SOLAR_BUNDLE_PATH=/path/to/bundle uv run pytest tests/test_solar_forecaster_golden.py
+BUNDLES_PATH=/path/to/bundles uv run pytest tests/test_solar_forecaster_golden.py
 ```
 
 **Run the golden tests locally before merging any change to `inputs` or `forecast`.** The golden
