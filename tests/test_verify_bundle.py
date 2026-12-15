@@ -91,7 +91,10 @@ def test_a_solar_bundle_that_lists_holidays_as_not_applicable_loads_with_the_sol
     del versions["holidays"]
     _seal(root, library_versions=versions, libraries_not_applicable=["holidays"])
     assert verify_bundle.main(root, "solar_farm") == 0
-    assert "2 sites, every SHA-256 matches" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "2 sites, every SHA-256 matches" in out
+    assert "model_release " in out
+    assert "research commit " in out
 
 
 @pytest.mark.parametrize(

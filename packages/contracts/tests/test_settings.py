@@ -109,8 +109,10 @@ def test_explicit_path_overrides_derivation():
         data_path_internal="s3://bucket/data",
         data_path_delivery="s3://bucket/data",
         nwp_data_path="/mnt/fast/NWP",
+        bundles_path="/x",
     )
     assert settings.nwp_data_path == "/mnt/fast/NWP"
+    assert settings.bundles_path == "/x"
     # Siblings still derive normally.
     assert settings.power_forecasts_data_path == "s3://bucket/data/power_forecasts"
 
