@@ -12,6 +12,7 @@ def mixture_quantiles(
     log_std_clamp: tuple[float, float],
     bisection_range: float,
     bisection_steps: int,
+    std_scale: float = 1.0,
 ) -> torch.Tensor:
     """Return the standardised quantiles of each row's mixture, by bisection on its CDF in float64.
 
@@ -24,6 +25,8 @@ def mixture_quantiles(
         bisection_range: The bisection starts from the bracket
             [-`bisection_range`, `bisection_range`].
         bisection_steps: How many times the bisection halves the bracket.
+        std_scale: The positive factor that multiplies each component's standard deviation after
+            the clamp.
 
     Returns:
         Float64 (rows, levels), in the target's standardised units.
@@ -35,7 +38,7 @@ def mixture_quantiles(
     log_w = torch.log_softmax(out[:, :k], dim=-1)
     mean = out[:, k : 2 * k]
     lo_s, hi_s = log_std_clamp
-    std = torch.exp(out[:, 2 * k :].clamp(lo_s, hi_s))
+    std = torch.exp(out[:, 2 * k :].clamp(lo_s, hi_s)) * std_scale
     level_tensor = torch.tensor(levels, dtype=torch.float64)
     w = log_w.exp()
     # Bisection: `lo` and `hi` bracket each quantile, and `mid` halves the bracket each step,

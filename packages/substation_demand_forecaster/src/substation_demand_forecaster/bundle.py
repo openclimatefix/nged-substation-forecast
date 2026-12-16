@@ -366,9 +366,10 @@ def load_bundle(path: Path) -> PrimarySubstationBundle:
     Raises:
         ValueError: If the format version, the number of components, the component kind, the
             quantile levels, or another constant is one this package does not implement; if the
-            manifest lists a different number of seeds than weights files; or if `primaries.json`
-            or the target statistics in `standardisers.json` are not in `primary_index` order; or
-            if a key this package reads is missing, as in a bundle exported with older key names.
+            manifest's `refit_time_utc` is not a UTC time with its offset; if the manifest lists a
+            different number of seeds than weights files; or if `primaries.json` or the target
+            statistics in `standardisers.json` are not in `primary_index` order; or if a key this
+            package reads is missing, as in a bundle exported with older key names.
     """
     try:
         return _read_bundle(path)

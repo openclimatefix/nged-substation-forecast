@@ -589,10 +589,12 @@ partition with the new image.
 
 **This table maps each `model_release` of the Primary substation neural net v1 to the refit that
 produced the bundle.** The forecast rows carry the release number as `power_fcst_model_version`.
-The refit time is the `refit_time_utc` field of the bundle's `manifest.json`. The bundle trained on
-readings up to the manifest's `training_cutoff_utc`, which is 3.5 hours before the refit time. The
-asset refuses a partition whose 12:00 UTC origin is before the refit time. The experiment numbers
-are those of the [nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository.
+The refit time is the `refit_time_utc` field of the bundle's `manifest.json`, an ISO 8601 time
+that must end in `+00:00` or `Z`. The image build rejects a bundle whose refit time has no offset or
+a non-zero offset. The bundle trained on readings up to the manifest's `training_cutoff_utc`, which
+is 3.5 hours before the refit time. The asset refuses a partition whose 12:00 UTC origin is before
+the refit time. The experiment numbers are those of the
+[nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository.
 The research commit is the first 8 characters of the manifest's `research_git.commit` field.
 
 | `model_release` | Refit month | Refit time (UTC) | Research experiment | Research commit |

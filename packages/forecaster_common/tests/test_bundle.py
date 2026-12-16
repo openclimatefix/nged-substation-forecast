@@ -58,14 +58,40 @@ def test_read_bundle_header_returns_the_component_the_config_and_the_release(
             r"expected one component, found \['a', 'b'\]",
         ),
         ({"components": {"a": {"kind": "other_kind"}}}, "component kind is 'other_kind'"),
+        (
+            {"refit_time_utc": "2026-04-01T00:00:00"},
+            "bundle refit_time_utc is '2026-04-01T00:00:00'; it must be a UTC time",
+        ),
+        (
+            {"refit_time_utc": "2026-04-01T01:00:00+01:00"},
+            r"bundle refit_time_utc is '2026-04-01T01:00:00\+01:00'",
+        ),
+        ({"refit_time_utc": "December"}, "bundle refit_time_utc is 'December'"),
+        ({"refit_time_utc": 20260401}, "bundle refit_time_utc is 20260401"),
     ],
-    ids=["format version", "two components", "wrong kind"],
+    ids=[
+        "format version",
+        "two components",
+        "wrong kind",
+        "naive refit time",
+        "BST refit time",
+        "not a time",
+        "not a string",
+    ],
 )
 def test_read_bundle_header_rejects_a_bundle_the_package_cannot_serve(
     tmp_path: Path, changes: dict[str, Any], match: str
 ) -> None:
     with pytest.raises(ValueError, match=match):
         read_bundle_header(path=_write_bundle(tmp_path / "b", manifest_changes=changes), kind=_KIND)
+
+
+def test_read_bundle_header_reads_a_refit_time_ending_in_z(tmp_path: Path) -> None:
+    root = _write_bundle(tmp_path / "b", manifest_changes={"refit_time_utc": "2026-04-01T00:00Z"})
+
+    header = read_bundle_header(path=root, kind=_KIND)
+
+    assert header.release.refit_time_utc == datetime(2026, 4, 1, tzinfo=UTC)
 
 
 def test_read_bundle_header_raises_key_error_for_a_missing_key(tmp_path: Path) -> None:
