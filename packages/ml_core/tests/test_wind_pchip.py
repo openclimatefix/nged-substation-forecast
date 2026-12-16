@@ -129,3 +129,18 @@ def test_random_null_patterns_match_the_oracle_and_never_raise() -> None:
         )
         np.testing.assert_allclose(_wind(part), expected, rtol=0, atol=1e-9)
     assert result["temperature_2m"].null_count() == 0
+
+
+def test_the_wind_components_are_linear_by_default() -> None:
+    values = _member_values(seed=3)
+    result = (
+        _upsample_nwp_to_half_hourly(_native(hours=_ENS_HOURS, values=values).lazy())
+        .collect()
+        .sort(*_KEYS)
+    )
+    targets = _grid_hours(result)
+    expected = np.stack(
+        [np.interp(targets, _ENS_HOURS, values[:, i]) for i in range(4)],
+        axis=1,
+    )
+    np.testing.assert_allclose(_wind(result), expected, rtol=0, atol=1e-9)

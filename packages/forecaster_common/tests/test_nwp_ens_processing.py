@@ -145,3 +145,22 @@ def test_upsample_members_passes_pchip_wind_components_through() -> None:
         rtol=0,
         atol=1e-9,
     )
+
+
+def test_upsample_members_interpolates_the_wind_components_linearly_by_default() -> None:
+    upsampled = (
+        upsample_members(
+            nwp=pt.LazyFrame.from_existing(_wind_run()).set_model(Nwp),
+            sites=_SITES,
+            source_columns={"u100": "wind_u_100m"},
+        )
+        .collect()
+        .sort("valid_time")["u100"]
+        .to_numpy()
+    )
+    np.testing.assert_allclose(
+        upsampled,
+        np.interp(np.arange(0.0, 9.5, 0.5), [0.0, 3.0, 6.0, 9.0], [0.0, 4.0, 5.0, 1.0]),
+        rtol=0,
+        atol=1e-9,
+    )
