@@ -323,9 +323,9 @@ class Settings(BaseSettings):
         default="",
         description=(
             "Directory holding one subdirectory per live forecaster, named after the forecaster's"
-            " registry entry (primary_substation, solar_farm), each an exported bundle that the"
-            " forecaster's asset loads. The production image copies the directory here at build"
-            " time, from the bundles build context."
+            " registry entry (primary_substation, solar_farm, wind_farm), each an exported bundle"
+            " that the forecaster's asset loads. The production image copies the directory here"
+            " at build time, from the bundles build context."
         ),
     )
 
@@ -360,10 +360,11 @@ class Settings(BaseSettings):
     sentry_monitor_forecasts: bool = Field(
         default=False,
         description=(
-            "Send the live_primary_substation_forecasts and live_solar_forecasts success"
-            " check-ins to Sentry's cron monitors (the missed-check-in alarms). True only on the"
-            " always-on production deployment; left False on laptops so an intermittently-run"
-            " laptop never registers a monitor environment that Sentry would then mark as missed."
+            "Send the live_primary_substation_forecasts, live_solar_forecasts, and"
+            " live_wind_forecasts success check-ins to Sentry's cron monitors (the missed-check-in"
+            " alarms). True only on the always-on production deployment; left False on laptops so"
+            " an intermittently-run laptop never registers a monitor environment that Sentry would"
+            " then mark as missed."
         ),
     )
 

@@ -56,7 +56,7 @@ COPY uv.lock ./
 COPY conf/ conf/
 
 # The bundles that the live forecast assets serve, one subdirectory per registry entry
-# (primary_substation, solar_farm), from the named build context `bundles`. Their fixtures (golden
+# (primary_substation, solar_farm, wind_farm), from the named build context `bundles`. Their fixtures (golden
 # test data, in <entry>/fixtures) and .pt weights (read only by research's reference_check.py) are
 # left out. The path is set explicitly, so an override of LOCAL_ARTIFACTS_PATH on the deployment
 # cannot move the setting away from the copy.

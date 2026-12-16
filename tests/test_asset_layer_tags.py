@@ -36,6 +36,7 @@ def test_every_asset_carries_exactly_one_layer() -> None:
         AssetKey("ecmwf_ens"),
         AssetKey("live_primary_substation_forecasts"),
         AssetKey("live_solar_forecasts"),
+        AssetKey("live_wind_forecasts"),
     }
     assert research == asset_graph.executable_asset_keys - production
     assert not production & research

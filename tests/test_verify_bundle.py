@@ -5,6 +5,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from importlib import metadata
 from pathlib import Path
 from types import ModuleType
@@ -13,6 +14,7 @@ from typing import Final
 import pytest
 from _primary_substation_nn_v1_bundle_test_data import write_bundle
 from _solar_farm_nn_v1_bundle_test_data import write_solar_bundle
+from _wind_farm_nn_v2_bundle_test_data import write_wind_bundle
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "deploy" / "verify_bundle.py"
 
@@ -97,25 +99,47 @@ def test_a_solar_bundle_that_lists_holidays_as_not_applicable_loads_with_the_sol
     assert "research commit " in out
 
 
+def test_a_wind_bundle_that_lists_holidays_and_pvlib_as_not_applicable_loads_with_the_wind_loader(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_wind_bundle(tmp_path / "wind_bundle")
+    versions = {"torch": _installed_versions()["torch"]}
+    _seal(root, library_versions=versions, libraries_not_applicable=["holidays", "pvlib"])
+    assert verify_bundle.main(root, "wind_farm") == 0
+    assert "3 sites, every SHA-256 matches" in capsys.readouterr().out
+
+
+_WRITERS: Final[dict[str, Callable[[Path], Path]]] = {
+    "demand": write_bundle,
+    "solar": write_solar_bundle,
+    "wind": write_wind_bundle,
+}
+
+
 @pytest.mark.parametrize(
-    ("bundle", "entry_name"), [("demand", "solar_farm"), ("solar", "primary_substation")]
+    ("bundle", "entry_name"),
+    [
+        ("demand", "solar_farm"),
+        ("solar", "primary_substation"),
+        ("solar", "wind_farm"),
+        ("wind", "solar_farm"),
+    ],
 )
 def test_a_bundle_checked_against_the_other_entry_fails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], bundle: str, entry_name: str
 ) -> None:
-    root = (
-        write_bundle(tmp_path / "bundle")
-        if bundle == "demand"
-        else write_solar_bundle(tmp_path / "bundle")
-    )
-    _seal(root)
+    root = _WRITERS[bundle](tmp_path / "bundle")
+    if bundle == "wind":
+        _seal(root, library_versions={"torch": _installed_versions()["torch"]})
+    else:
+        _seal(root)
     assert verify_bundle.main(root, entry_name) == 1
     assert f"the loader for {entry_name!r} rejects the bundle" in capsys.readouterr().err
 
 
 def test_an_unknown_entry_name_fails(bundle_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert verify_bundle.main(bundle_dir, "wind_farm") == 1
-    assert "no registry entry is named 'wind_farm'" in capsys.readouterr().err
+    assert verify_bundle.main(bundle_dir, "tidal_farm") == 1
+    assert "no registry entry is named 'tidal_farm'" in capsys.readouterr().err
 
 
 def test_each_kind_of_fault_is_reported(bundle_dir: Path) -> None:

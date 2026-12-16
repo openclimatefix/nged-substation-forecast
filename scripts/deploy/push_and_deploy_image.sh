@@ -15,8 +15,8 @@
 #
 # One argument, the same bundles directory given to build_and_verify_image.sh, and everything else
 # derived, so nothing can be mistyped or drift:
-#   - The image tag is "<git commit>-d<demand model_release>-s<solar model_release>", from
-#     _image_tag.sh, which build_and_verify_image.sh sources too. So this script can only ever push
+#   - The image tag is "<git commit>-d<demand model_release>-s<solar model_release>-w<wind
+#     model_release>", from _image_tag.sh, which build_and_verify_image.sh sources too. So this script can only ever push
 #     the image that script built and verified, from the commit that is checked out now and the
 #     bundles given.
 #   - The AWS account id comes from `aws sts get-caller-identity` — never typed by hand.
@@ -71,8 +71,8 @@ LOCAL_IMAGE="${REPO}:${IMAGE_TAG}"
 if ! docker image inspect "$LOCAL_IMAGE" >/dev/null 2>&1; then
   echo "error: local image ${LOCAL_IMAGE} not found — run" >&2
   echo "       scripts/deploy/build_and_verify_image.sh $1 first (aws.md Step 4), so only a" >&2
-  echo "       built-and-verified image can be pushed. The tag includes the git commit and both" >&2
-  echo "       bundles' releases, so rebuild if any of them has changed." >&2
+  echo "       built-and-verified image can be pushed. The tag includes the git commit and every" >&2
+  echo "       bundle's release, so rebuild if any of them has changed." >&2
   exit 2
 fi
 
