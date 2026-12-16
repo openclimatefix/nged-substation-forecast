@@ -111,6 +111,29 @@ def test_load_bundle_rejects_a_widening_factor_that_is_not_above_zero(tmp_path: 
         load_bundle(write_wind_bundle(tmp_path, edit_config=edit))
 
 
+@pytest.mark.parametrize("cap", [0.0, float("nan"), float("inf")], ids=["zero", "NaN", "inf"])
+def test_load_bundle_rejects_a_quantile_cap_that_is_not_finite_and_above_zero(
+    tmp_path: Path, cap: float
+) -> None:
+    def edit(config: dict[str, Any]) -> None:
+        config["components"]["wind_s"]["quantile_cap"] = cap
+
+    with pytest.raises(ValueError, match="quantile_cap"):
+        load_bundle(write_wind_bundle(tmp_path, edit_config=edit))
+
+
+@pytest.mark.parametrize("scale", [-1.0, float("nan")], ids=["negative", "NaN"])
+def test_load_bundle_rejects_a_farm_capacity_that_is_not_finite_and_above_zero(
+    tmp_path: Path, scale: float
+) -> None:
+    path = write_wind_bundle(tmp_path)
+    farms = json.loads((path / "farms.json").read_text())
+    farms["farms"][1]["capacity_scale_mw"] = scale
+    (path / "farms.json").write_text(json.dumps(farms))
+    with pytest.raises(ValueError, match="capacity_scale_mw of time series 31"):
+        load_bundle(path)
+
+
 def test_load_bundle_rejects_a_column_it_cannot_build(tmp_path: Path) -> None:
     path = write_wind_bundle(tmp_path)
     columns_path = path / "components" / "wind_s" / "columns.json"

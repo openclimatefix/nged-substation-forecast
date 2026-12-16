@@ -134,7 +134,13 @@ def _farms(*, entries: list[dict[str, Any]]) -> pl.DataFrame:
             "latitude": [entry["latitude"] for entry in entries],
             "longitude": [entry["longitude"] for entry in entries],
             "input_column": [entry["input_column"] for entry in entries],
-            "capacity_scale_mw": [entry["capacity_scale_mw"] for entry in entries],
+            "capacity_scale_mw": [
+                _positive(
+                    name=f"capacity_scale_mw of time series {entry['time_series_id']}",
+                    value=entry["capacity_scale_mw"],
+                )
+                for entry in entries
+            ],
         },
         schema={
             "time_series_id": pl.Int32,
@@ -314,5 +320,5 @@ def _read_bundle(path: Path) -> WindFarmBundle:
         std_scale_masked=_positive(
             name="widening_constant_k_masked", value=component["widening_constant_k_masked"]
         ),
-        quantile_cap=float(component["quantile_cap"]),
+        quantile_cap=_positive(name="quantile_cap", value=component["quantile_cap"]),
     )

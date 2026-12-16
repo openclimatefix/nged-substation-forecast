@@ -184,11 +184,11 @@ origin in the farms' H3 cells. One neural network, trained with some weather mas
 half-hour of every farm. A half-hour whose weather the run does not supply in full is a masked
 row: its 10 weather inputs take the bundle's fill values, its ``masked`` input is 1.0, and its
 quantiles are read out with the wider ``widening_constant_k_masked`` spread. A half-hour is masked
-when no run is usable, when it falls more than 347.5 hours after the run used, or when it falls at
-or after the run's first missing step: a member, a grid cell, or a step absent, or a null, NaN,
-or infinite value, in any farm's cell, up to the 354-hour step. A masked half-hour more than 347.5
-hours after the run used, or of a forecast with no usable run, measures its lead from the day's
-00Z run.
+when no run is usable, when it falls more than 347.5 hours after the run used, or when it ends
+after the last native step before the run's first missing step. The first missing step is the
+earliest step, up to the 354-hour step, at which any farm's cell has a member, a grid cell, or a
+step absent, or a null, NaN, or infinite value. A masked half-hour more than 347.5 hours after the
+run used, or of a forecast with no usable run, measures its lead from the day's 00Z run.
 
 **When it runs.** ``live_wind_forecasts_schedule`` fires the asset at 12:00 UTC, after
 ``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The asset never waits for
@@ -210,8 +210,9 @@ monitor ``live-wind-forecasts``, which alarms if no check-in arrives by 17:00 UT
   forecast is written, and today's partition checks in.
 - ``day_run_incomplete``: the run used has fewer than 51 members at a lead, a missing lead, a short
   run, a missing cell, or a null, NaN, or infinite weather value, judged cell by cell. Every
-  half-hour of every farm from the run's first missing step onwards is a masked row, and the report
-  names the faults. A fault at the 360-hour step alone masks no half-hour.
+  half-hour of every farm that ends after the last native step before the run's first missing step
+  is a masked row, and the report names the faults. A fault at the 360-hour step alone masks no
+  half-hour.
 
 ``n_masked_rows`` in the output metadata counts the masked rows across every farm.
 

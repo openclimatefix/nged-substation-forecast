@@ -35,9 +35,9 @@ DAY_RUN_MISSING_SENTENCE: Final[str] = (
 """The sentence that ends the shared `day_run_missing` messages."""
 
 DAY_RUN_INCOMPLETE_SENTENCE: Final[str] = (
-    "Every half-hour of every farm from the run's first missing step onwards is a masked row: the"
-    " wind neural network forecast it from training-mean weather inputs, with a wider spread. A"
-    " fault at the 360-hour step alone masks no half-hour."
+    "Every half-hour of every farm that ends after the last native step before the run's first"
+    " missing step is a masked row: the wind neural network forecast it from training-mean weather"
+    " inputs, with a wider spread. A fault at the 360-hour step alone masks no half-hour."
 )
 """The sentence that ends the shared `day_run_incomplete` message."""
 

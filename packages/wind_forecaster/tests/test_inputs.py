@@ -132,9 +132,13 @@ def test_a_fault_at_the_354_hour_step_cuts_the_run_there(bundle: WindFarmBundle)
     native = _native()
     whole = _build(bundle, native).rows
     cut = _build(bundle, _set(native, value=float("nan"), where=_at(hours=354))).rows
+    truncated = _build(bundle, native.filter(pl.col("valid_time") < _DAY + timedelta(hours=354)))
     # No row of the day's run reaches past the 348-hour step kept, so none is masked, but the last
     # interval's PCHIP end slope now comes from one side, so the latest rows' wind inputs move.
+    # Every member's rows equal those of the run truncated before 354 hours, which a cut that
+    # judged only up to 348 hours would not give: member 5 would then bridge 348 to 360 hours.
     assert (cut["masked"] == 0.0).all()
+    assert_frame_equal(cut, truncated.rows)
     late = pl.col("valid_time") > _DAY + timedelta(hours=342)
     assert not cut.filter(late)["speed10_mean"].equals(whole.filter(late)["speed10_mean"])
     early = pl.col("valid_time") <= _DAY + timedelta(hours=336)
