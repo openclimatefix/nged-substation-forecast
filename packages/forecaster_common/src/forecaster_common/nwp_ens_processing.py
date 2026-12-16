@@ -18,7 +18,11 @@ from ml_core.features._nwp import _upsample_nwp_to_half_hourly
 
 
 def upsample_members(
-    nwp: pt.LazyFrame[Nwp], sites: pt.DataFrame[NwpSite], *, source_columns: Mapping[str, str]
+    nwp: pt.LazyFrame[Nwp],
+    sites: pt.DataFrame[NwpSite],
+    *,
+    source_columns: Mapping[str, str],
+    pchip_wind_components: bool = False,
 ) -> pl.LazyFrame:
     """Return each ENS member's weather at each site, interpolated to half-hours.
 
@@ -29,6 +33,11 @@ def upsample_members(
         sites: Each site takes the weather of the H3 cell its row names.
         source_columns: Variable name to the `nwp` column it is read from, in the order the columns
             are read. A column kept under its own name maps to itself.
+        pchip_wind_components: Interpolate the four wind components (`wind_u_10m`, `wind_v_10m`,
+            `wind_u_100m`, and `wind_v_100m`) with a piecewise cubic Hermite interpolating
+            polynomial (PCHIP) through each member's non-null native values, rather than
+            linearly. A half-hour outside a member's first and last non-null value is null. Every
+            other column is interpolated as it is without the flag.
 
     Returns:
         One row per (`nwp_init_time`, `time_series_id`, `ensemble_member`, `valid_time`):
@@ -52,6 +61,7 @@ def upsample_members(
         solar_coordinates=plain_sites.select("time_series_id", "latitude", "longitude"),
         # One run with an unusual radiation lead leaves its radiation null rather than failing.
         strict_radiation_schedule=False,
+        pchip_wind_components=pchip_wind_components,
     )
     return half_hourly.rename({source: name for name, source in source_columns.items()})
 

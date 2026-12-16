@@ -131,6 +131,13 @@ time_series_id)` group. **Radiation follows a dedicated interval-aware path.** O
 fields use point interpolation and the categorical field uses forward fill. Those generic paths
 can fill interior source nulls; radiation preserves its source-missing windows.
 
+**A caller can interpolate the four wind components with PCHIP instead of linearly.** With
+`pchip_wind_components=True`, `_upsample_nwp_to_half_hourly` and `upsample_members` fit a piecewise
+cubic Hermite interpolating polynomial (PCHIP), with SciPy's slopes, through each member's non-null
+native u and v values. A half-hour before the member's first non-null value or after its last is
+null rather than extrapolated. The feature pipeline leaves the flag off, so its wind components are
+interpolated linearly like the other numeric fields.
+
 `Nwp.continuous_var_names()` remains the numeric-variable set used by storage rounding and dashboard
 plots. Resampling dispatch excludes both radiation columns locally, without changing that shared
 classification.
