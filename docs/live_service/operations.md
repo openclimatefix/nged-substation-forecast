@@ -732,8 +732,12 @@ partition replaces that `power_fcst_init_time`'s rows of this asset only.
 **One neural network serves every half-hour, whether or not the weather is there.** The neural
 network was trained with some of its weather masked. A half-hour whose weather the run used does not
 supply in full is a masked row: its 10 weather inputs take the bundle's fill values, its `masked`
-input is 1.0, and its quantiles are read out with the wider `widening_constant_k_masked` spread in
-place of `widening_constant_k_full_weather`. A half-hour is masked in three cases:
+input is 1.0, and its quantiles are read out with `widening_constant_k_masked` in place of
+`widening_constant_k_full_weather`. Release 0's `widening_constant_k_masked` (1.175) is a little
+below its `widening_constant_k_full_weather` (1.2). The neural network itself gives a masked row
+a wider mixture: on the bundle's windiest fixture run, masking every row widens the
+mean band from the 10th to the 90th percentile by about a third. A half-hour is masked in three
+cases:
 
 - no run in the 14 runs read is usable;
 - the half-hour is more than 347.5 hours after the run used, which happens only when the run used
@@ -803,7 +807,13 @@ commit is the first 8 characters of the manifest's `research_git.commit` field.
 
 | `model_release` | Refit month | Refit time (UTC) | Research experiments | Research commit |
 |---|---|---|---|---|
-| 0 | 2026-12 | 2026-12-01 00:00 | 814 (arm A, trained with missing weather), 818 (refit and export) | not yet exported |
+| 0 | 2026-12 | 2026-12-01 00:00 | 814 (arm A, trained with missing weather), 818 (refit and export) | `25e9c475` |
+
+**To find the training code behind a forecast row, look up the row's `power_fcst_model_version` in
+this table, then open the listed experiments in the research repository.** The materialization
+metadata of `live_wind_forecasts` also carries the full research commit as `research_commit`. The
+research commit of release 0 is on the branch of research's pull request 568, which was open when
+the bundle was exported.
 
 **No experiment has scored the masked rows of a run older than the day's run beyond 347.5 hours.**
 The neural network was trained with masked weather at every lead, but the masked rows of a stale
