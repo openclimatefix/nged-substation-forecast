@@ -98,3 +98,29 @@ implementation. Each subclass of `BaseForecaster` is responsible for defining:
   integer, `0` by default, stamped as `power_fcst_model_version`) travel in the config
   instead. All of them are stamped onto every `PowerForecast` row at predict time, so each row is
   self-describing.
+
+## How the live forecasts are served
+
+**One generic asset factory builds every live forecast asset from a registry.** The registry is
+`LIVE_FORECASTERS` in `src/nged_substation_forecast/defs/forecasters.py`. The registry holds one
+`LiveForecaster` entry per deployment, and each deployment is one bundle, one Dagster asset, and one
+Sentry cron monitor. The factory in `defs/live_forecast_assets.py` builds the asset from each entry,
+and `defs/schedules.py` builds the entry's job and schedule and, for an entry that reads
+`ecmwf_ens`, its rerun sensor. The asset owns the steps the live forecasters share: reading the
+weather and the cleaned power for a forecaster that needs them, choosing the weather run, running
+the degradation checks, turning quantiles into delivery rows, and writing to `power_forecasts`.
+[Forecast the solar farms from the same weather
+run](production-deployment.md#forecast-the-solar-farms-from-the-same-weather-run) gives the
+deployment decisions behind the shared asset.
+
+**Each forecaster package satisfies one interface, `forecaster_common.served.ServedForecaster`.**
+The package owns its bundle, its input columns, and its neural network. The entry's `load_served`
+reads the bundle and returns the package's `ServedForecaster`, which the asset drives. Several
+entries may share one package, each entry with its own bundle.
+
+**Each entry's bundle is read from `<Settings.bundles_path>/<entry name>`.** The environment
+variable `BUNDLES_PATH` sets `Settings.bundles_path`. The production image carries the bundles in
+`/app/bundles` and sets `BUNDLES_PATH` to that directory, so the `primary_substation` entry reads
+its bundle from `/app/bundles/primary_substation`. [Installing a new monthly
+bundle](../live_service/operations.md#installing-a-new-monthly-bundle) gives the steps that put a
+new bundle into the image.
