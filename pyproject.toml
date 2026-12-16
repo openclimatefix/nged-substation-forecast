@@ -67,6 +67,9 @@ dev = [
     # for the forecast's sun columns.
     "pvlib>=0.11.0",
     "pytest-xdist>=3.6.1",
+    # SciPy's `PchipInterpolator` is the independent reference the PCHIP tests in
+    # `packages/ml_core/tests` compare against. No runtime code imports SciPy.
+    "scipy>=1.14",
     # Pinned below 1.2.3: that release and later pull in `properdocs` as a transitive dependency,
     # which prints an unsolicited warning urging a switch away from MkDocs on every build.
     "mkdocs-redirects>=1.1.0,<1.2.3",

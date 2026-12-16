@@ -3457,6 +3457,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "scipy" },
     { name = "ty" },
     { name = "unittest-xml-reporting" },
 ]
@@ -3504,6 +3505,7 @@ dev = [
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-xdist", specifier = ">=3.6.1" },
     { name = "ruff", specifier = ">=0.14.13" },
+    { name = "scipy", specifier = ">=1.14" },
     { name = "ty", specifier = ">=0.0.16" },
     { name = "unittest-xml-reporting", specifier = ">=4.0.0" },
 ]
