@@ -47,7 +47,7 @@ from forecaster_common.delivery import delivery_rows
 from forecaster_common.weather_run import choose_weather_run
 from wind_forecaster import MODEL_NAME
 from wind_forecaster.bundle import WEATHER_INPUT_COLUMNS, WindFarmBundle, load_bundle
-from wind_forecaster.forecast import SeedQuantiles, network_quantiles
+from wind_forecaster.forecast import SeedQuantiles, network_quantiles, standardise
 from wind_forecaster.inputs import WEATHER_COLUMNS, InputMatrix, build_inputs
 from wind_forecaster.serving import ServedWindFarms, run_forecast
 
@@ -210,12 +210,19 @@ def test_the_lead_and_farm_inputs(run: Run) -> None:
 def test_the_weather_inputs_on_unmasked_rows_and_the_fill_values_on_masked_rows(run: Run) -> None:
     stored = _stored(run, "input_matrix.parquet")
     masked = run.matrix.masked
+    standardised = standardise(bundle=run.bundle, matrix=run.matrix).numpy()
     for index, column in enumerate(WEATHER_INPUT_COLUMNS):
         want = stored[f"raw__{column}"].to_numpy()
         got = run.matrix.rows[column].to_numpy()
         gap = np.abs(got[~masked] - want[~masked]) / np.maximum(np.abs(want[~masked]), 1.0)
         assert gap.max(initial=0.0) <= SUMMARY_TOLERANCE, column
-        assert (want[masked] == run.bundle.fill_values[index]).all(), column
+        fill = run.bundle.fill_values[index]
+        assert (want[masked] == fill).all(), column
+        position = run.bundle.columns.index(column)
+        standardised_fill = np.float32(
+            (fill - run.bundle.mean[position]) / run.bundle.std[position]
+        )
+        assert (standardised[masked, position] == standardised_fill).all(), column
 
 
 def test_the_standardisers_reproduce_the_fixtures_standardised_inputs(run: Run) -> None:

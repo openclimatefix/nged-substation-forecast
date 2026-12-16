@@ -3,8 +3,10 @@
 `ServedWindFarms` wraps a `WindFarmBundle` and satisfies
 `forecaster_common.served.ServedForecaster`. `prepare_forecast` builds the input columns, and the
 closure it returns runs the neural network on every row. The package adds no check of its own: the
-shared weather checks name every fault that masks a row, and the `n_masked_rows` metadata counts
-the masked rows.
+shared weather checks name the missing or incomplete run behind most masked rows, and the
+`n_masked_rows` metadata counts every masked row. A row masked only because the weather summary is
+not finite although every weather value the checks read is finite, such as a wind speed of 1e30 that
+overflows `Float32`, reaches no check and shows only in `n_masked_rows`.
 """
 
 from dataclasses import dataclass
@@ -32,15 +34,15 @@ DAY_RUN_MISSING_SENTENCE: Final[str] = (
     "Every half-hour past the last step of the run used or more than 347.5 hours after that run,"
     " and every half-hour when no run is usable, is a masked row. The wind neural network"
     " forecast each masked row from the bundle's fill values in place of the weather inputs, with"
-    " a wider spread."
+    " a spread that is wider on average."
 )
 """The sentence that ends the shared `day_run_missing` messages."""
 
 DAY_RUN_INCOMPLETE_SENTENCE: Final[str] = (
     "The asset masked every half-hour of every farm that ends after the last native step before"
     " the run's first missing step. The wind neural network forecast each masked row from the"
-    " bundle's fill values in place of the weather inputs, with a wider spread. A fault at the"
-    " 360-hour step alone masks no half-hour."
+    " bundle's fill values in place of the weather inputs, with a spread that is wider on average."
+    " A fault at the 360-hour step alone masks no half-hour."
 )
 """The sentence that ends the shared `day_run_incomplete` message."""
 
