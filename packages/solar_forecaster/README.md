@@ -22,6 +22,11 @@ that trained the release.
   covers each half-hour.
 - `forecast`: each stage's forward pass and seed average, and the assembly of the quantiles in
   megawatts, with the climatology fallback and the night zeros.
+- `degradation`: the message of the `climatology_rows` check, which reports the daylight
+  half-hours that took the climatology table although a weather run covered them.
+- `serving`: `ServedSolarFarms`, the adapter that lets the live forecast asset serve the bundle
+  through `forecaster_common.served.ServedForecaster`: what the forecast reads, how it prepares the
+  input columns, and the run of both stages.
 
 **The golden tests compare every stage with a bundle's fixtures, and run only when the bundle
 directory `<bundles_path>/solar_farm` holds fixtures.** `BUNDLES_PATH` sets the bundles directory,
