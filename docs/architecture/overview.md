@@ -105,10 +105,13 @@ implementation. Each subclass of `BaseForecaster` is responsible for defining:
 `LIVE_FORECASTERS` in `src/nged_substation_forecast/defs/forecasters.py`. The registry holds one
 `LiveForecaster` entry per deployment, and each deployment is one bundle, one Dagster asset, and one
 Sentry cron monitor. The factory in `defs/live_forecast_assets.py` builds the asset from each entry,
-and `defs/schedules.py` builds the entry's job, schedule, and rerun sensor. The asset owns the
-steps every live forecaster shares: reading the weather and the cleaned power, choosing the weather
-run, running the degradation checks, turning quantiles into delivery rows, and writing to
-`power_forecasts`.
+and `defs/schedules.py` builds the entry's job and schedule and, for an entry that reads
+`ecmwf_ens`, its rerun sensor. The asset owns the steps the live forecasters share: reading the
+weather and the cleaned power for a forecaster that needs them, choosing the weather run, running
+the degradation checks, turning quantiles into delivery rows, and writing to `power_forecasts`.
+[Forecast the solar farms from the same weather
+run](production-deployment.md#forecast-the-solar-farms-from-the-same-weather-run) gives the
+deployment decisions behind the shared asset.
 
 **Each forecaster package satisfies one interface, `forecaster_common.served.ServedForecaster`.**
 The package owns its bundle, its input columns, and its neural network. The entry's `load_served`
