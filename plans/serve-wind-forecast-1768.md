@@ -6,7 +6,7 @@
 
 **Order of work.** [PR #1779 (Add std_scale to mixture_quantiles and wind-only PCHIP to the ENS upsampler)](https://github.com/openclimatefix/nged-substation-forecast/pull/1779) holds the two shared-code changes the package needs (a plain-number `std_scale` after the log-standard-deviation clamp, and the `pchip_wind_components` parameter) and is already open. The package, the registry entry, and the deploy lists follow in this PR once the maintainer approves this plan and research exports a provisional arm A bundle.
 
-This plan follows [`.claude/skills/port-research-model/SKILL.md`](https://github.com/openclimatefix/nged-substation-forecast/blob/port-research-model-skill/.claude/skills/port-research-model/SKILL.md) (PR 1773, not yet merged), section by section, and follows the design that issue 1766's harmonisation put on `main`. Solar's `packages/solar_forecaster` is the nearest model.
+This plan follows [`.claude/skills/port-research-model/SKILL.md`](https://github.com/openclimatefix/nged-substation-forecast/blob/main/.claude/skills/port-research-model/SKILL.md) (PR 1773, merged), section by section, and follows the design that issue 1766's harmonisation put on `main`. Solar's `packages/solar_forecaster` is the nearest model.
 
 ## Verdict, size, and departures
 
