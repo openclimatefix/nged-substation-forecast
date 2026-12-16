@@ -414,7 +414,7 @@ def test_with_no_usable_run_the_forecast_is_made_from_average_weather(
     assert metadata["nwp_init_time"] == "none"
     (message,) = _day_run_missing(degradations)
     assert message.endswith(
-        "from no ENS run: no usable run in the runs read, from 2026-04-03 to 2026-04-17. Where"
+        "without an ENS run: no usable run in the runs read, from 2026-04-03 to 2026-04-17. Where"
         " weather is missing, the forecast used training-mean weather."
     )
     assert "expected_weather_uncovered" in [call["fingerprint"][1] for call in degradations]

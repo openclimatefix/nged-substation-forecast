@@ -127,8 +127,8 @@ def _day_run_missing(
     if weather_init_time is None:
         oldest = (nwp_init_time - timedelta(days=needs.oldest_run_days)).date().isoformat()
         return (
-            f"forecast the {day} partition from no ENS run: no usable run in the runs read, from"
-            f" {oldest} to {day}. {needs.day_run_missing_sentence}"
+            f"forecast the {day} partition without an ENS run: no usable run in the runs read,"
+            f" from {oldest} to {day}. {needs.day_run_missing_sentence}"
         )
     missed = (nwp_init_time - weather_init_time).days
     return (
@@ -174,7 +174,8 @@ def weather_checks(
         weather_init_time: The run the asset chose with `choose_weather_run`, or `None` when no run
             was usable. The incomplete-run check judges this run, whatever its age. The forecast may
             use a different run when the package's ENS summary does not hold the chosen run.
-        needs: What the forecaster reads, whose two sentences end the messages.
+        needs: What the forecaster reads, and the two sentences, `day_run_missing_sentence` and
+            `day_run_incomplete_sentence`, that end the messages.
 
     Returns:
         The two checks, keyed by their kind.

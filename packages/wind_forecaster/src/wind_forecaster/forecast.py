@@ -4,8 +4,8 @@ The neural network reads every row, masked or not, and emits a mixture of three 
 farm's power as a fraction of its `capacity_scale_mw`. The forward pass runs in float32 on the CPU,
 and the read-out in float64. A masked row's mixture is widened by the bundle's
 `widening_constant_k_masked`, and every other row's by `widening_constant_k_full_weather`. Each
-seed's quantiles are clamped to 0 to the bundle's `quantile_cap` and sorted, and the seeds are
-averaged level by level, then clamped and sorted again.
+seed's quantiles are clamped to the range from 0 to the bundle's `quantile_cap` and sorted, and the
+seeds are averaged level by level, then clamped and sorted again.
 """
 
 from dataclasses import dataclass
@@ -35,7 +35,8 @@ class SeedQuantiles:
 def forward(*, w: dict[str, torch.Tensor], x: torch.Tensor) -> torch.Tensor:
     """Return the neural network's raw mixture outputs: 3 logits, 3 means, 3 log std devs.
 
-    Two hidden layers with an exact (erf) GELU after each, then the 9-wide head.
+    The neural network has two hidden layers, each followed by the exact Gaussian error linear
+    unit (GELU), computed with the error function, then the 9-wide last layer.
 
     Args:
         w: One seed's float32 layers, keyed `w0`, `b0`, `w1`, `b1`, `w2`, and `b2`.
@@ -73,7 +74,8 @@ def network_quantiles(*, bundle: WindFarmBundle, matrix: InputMatrix) -> SeedQua
 
     For each seed, the mixture is read at the 13 delivery levels once on the unmasked rows, widened
     by `std_scale_full_weather`, and once on the masked rows, widened by `std_scale_masked`. Either
-    set of rows may be empty. The offsets are added to the bundle's `centre` in float64. A row
+    set of rows may be empty. The read-out gives each quantile as an offset from the bundle's
+    `centre`, and the offsets are added to `centre` in float64. A row
     whose forward pass gives a non-finite output has NaN quantiles.
 
     Args:

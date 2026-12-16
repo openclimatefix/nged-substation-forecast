@@ -183,12 +183,16 @@ day's run, where a run is usable when it has at least one row after its own 09:0
 origin in the farms' H3 cells. One neural network, trained with some weather masked, serves every
 half-hour of every farm. A half-hour whose weather the run does not supply in full is a masked
 row: its 10 weather inputs take the bundle's fill values, its ``masked`` input is 1.0, and its
-quantiles are read out with the wider ``widening_constant_k_masked`` spread. A half-hour is masked
-when no run is usable, when it falls more than 347.5 hours after the run used, or when it ends
-after the last native step before the run's first missing step. The first missing step is the
-earliest step, up to the 354-hour step, at which any farm's cell has a member, a grid cell, or a
-step absent, or a null, NaN, or infinite value. A masked half-hour more than 347.5 hours after the
-run used, or of a forecast with no usable run, measures its lead from the day's 00Z run.
+quantiles are read out with the bundle's ``widening_constant_k_masked`` in place of
+``widening_constant_k_full_weather``.
+
+**Which half-hours are masked.** A half-hour is masked when no run is usable, when it falls more
+than 347.5 hours after the run used, or when it ends after the last native step before the run's
+first missing step. The first missing step is the earliest native step, up to the 354-hour step,
+at which a farm's H3 cell lacks a row for any of the 51 members, or holds a null, NaN, or infinite
+weather value. A farm's H3 cell absent from the run altogether makes the run's first step its first
+missing step. A masked half-hour more than 347.5 hours after the run used, or of a forecast with
+no usable run, measures its lead from the day's 00Z run.
 
 **When it runs.** ``live_wind_forecasts_schedule`` fires the asset at 12:00 UTC, after
 ``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The asset never waits for
@@ -209,9 +213,9 @@ monitor ``live-wind-forecasts``, which alarms if no check-in arrives by 17:00 UT
   read, every half-hour is a masked row, and the rows' ``nwp_init_time`` is null. Either way the
   forecast is written, and today's partition checks in.
 - ``day_run_incomplete``: the run used has fewer than 51 members at a lead, a missing lead, a short
-  run, a missing cell, or a null, NaN, or infinite weather value, judged cell by cell. Every
-  half-hour of every farm that ends after the last native step before the run's first missing step
-  is a masked row, and the report names the faults. A fault at the 360-hour step alone masks no
+  run, a missing cell, or a null, NaN, or infinite weather value, judged cell by cell. The asset
+  masks every half-hour of every farm that ends after the last native step before the run's first
+  missing step, and the report names the faults. A fault at the 360-hour step alone masks no
   half-hour.
 
 ``n_masked_rows`` in the output metadata counts the masked rows across every farm.
@@ -221,11 +225,11 @@ A passing storage fault in the ``nwp`` read or in the write is retried every 30 
 partition whose 00Z run is more than 36 hours old does not retry, and sends no check-in.
 
 A bundle that is missing or has an unknown format version, component kind, quantile level, input
-column, or recipe constant raises, because that is a deployment fault of ours. So does a partition
-whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the bundle was trained on
-the readings that forecast would cover. A backfill reads the ENS runs initialised up to its own
-day, so it sees the weather the live forecast saw, unless a run that was missing on the day has
-landed since.
+column, or recipe constant raises, because a bad bundle is a deployment fault of ours. So does a
+partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the bundle was
+trained on the readings that forecast would cover. A backfill reads the ENS runs initialised up to
+its own day, so it sees the weather the live forecast saw, unless a run that was missing on the day
+has landed since.
 """
 
 

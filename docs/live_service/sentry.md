@@ -223,8 +223,8 @@ solar and wind forecasts.** Each successful run of today's `live_solar_forecasts
 one `OK` check-in to `live-solar-forecasts`, and the sensor
 `rerun_live_solar_forecasts_on_the_day_run` can send a second. `live_wind_forecasts` and the sensor
 `rerun_live_wind_forecasts_on_the_day_run` check in to `live-wind-forecasts` the same way. The three
-monitors share one configuration, because the three assets run at 12:00 UTC with the same retries,
-so everything below applies to every monitor.
+monitors share one configuration, because the three assets run at 12:00 UTC with the same retries.
+Everything below therefore applies to every monitor.
 
 **Each monitor's slug is its asset's name with every underscore replaced by a hyphen.** The slug
 comes from `LiveForecaster.monitor_slug` in `src/nged_substation_forecast/defs/forecasters.py`, so

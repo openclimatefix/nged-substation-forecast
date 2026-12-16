@@ -43,10 +43,11 @@ input columns and production's shows up.
 **The three served packages are worked examples, not templates.** `packages/solar_forecaster/`
 serves Solar farm neural net v1, which reads weather only and falls back on a climatology table.
 `packages/wind_forecaster/` serves Wind farm neural net v2, which reads weather only and was trained
-with missing weather, so it masks the rows whose weather is missing instead of falling back.
-`packages/substation_demand_forecaster/` serves Primary substation neural net v1, which reads
-weather and cleaned power. Read the solar or wind package first, because each is smaller than the
-demand package and has no power input. Where copying a design from either package would break a
+with missing weather, so the wind package masks the rows whose weather is missing instead of
+falling back on a climatology table. `packages/substation_demand_forecaster/` serves Primary
+substation neural net v1, which reads weather and cleaned power. Read the solar or wind package
+first, because each is smaller than the demand package and has no power input. Where copying a
+design from any of the three packages would break a
 [design principle](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/design-principles/),
 raise the design with the maintainer in the plan instead of copying it.
 
@@ -163,10 +164,10 @@ bundle. Work in this order:
     - the fallback for weather that no run covers: the solar bundle carries a climatology table,
       the Primary substation forecast takes the training mean, and the wind neural network was
       trained with missing weather, so its bundle carries a fill value per weather input and a
-      wider spread for masked rows.
+      widening constant of its own for masked rows.
       [Issue 1776 (Train the weather-to-power neural networks to forecast with missing weather
       input)](https://github.com/openclimatefix/nged-substation-forecast/issues/1776) may replace
-      the other two fallbacks the same way.
+      the climatology table and the training mean the same way.
 
 2. **Research exports the bundle**, with its `README.md`, its `reference_check.py`, and golden
    fixtures at several origins: at least one origin with a missing input, and a weekend or a
@@ -294,7 +295,7 @@ on the forecast rows forever.** The names of the three existing deployments show
 which is stored as `power_fcst_model_name`, equals the package name. The wind kind ends in `v2`,
 not `v1`, because an earlier wind bundle that production never served already took
 `wind_farm_nn_v1` with a different list of inputs.
-Neither loader accepts an older name for a manifest key or a `config.json` key, or an older kind
+No loader accepts an older name for a manifest key or a `config.json` key, or an older kind
 string: a bundle exported with one fails to load with a `ValueError`. Settle every name before the
 release export.
 
@@ -399,7 +400,7 @@ the tests, and the docs.** In order:
     - `docs/design-philosophy/inherent-stability.md`, which names the cron monitors' slugs;
     - `docs/architecture/why-dagster-not-airflow.md`, which names every rerun sensor;
     - the description of `Settings.sentry_monitor_forecasts` in
-      `packages/contracts/src/contracts/settings.py`, which names every asset;
+      `packages/contracts/src/contracts/settings.py`, which names every live forecast asset;
     - the assets list and the packages table in `CLAUDE.md`;
     - `docs/roadmap/live-service.md`, if the page names the forecast type's status.
 

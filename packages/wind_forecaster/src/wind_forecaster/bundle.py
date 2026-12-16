@@ -61,15 +61,15 @@ LEAD_INPUT_COLUMNS: Final[tuple[str, ...]] = (
     "lead_cos_24h",
     "lead_hours_over_100",
 )
-"""The three inputs built from the network lead h: sin(2 pi h / 24), cos(2 pi h / 24), and
-h / 100."""
+"""The three inputs built from the neural network's lead h, measured from the run's 09:00 UTC
+stamp: sin(2 pi h / 24), cos(2 pi h / 24), and h / 100."""
 
 MASKED_COLUMN: Final[str] = "masked"
 """The input that is 1.0 on a row whose weather inputs take `fill_values`, and 0.0 otherwise."""
 
 RUN_TO_STAMP: Final[timedelta] = timedelta(hours=9)
-"""The network lead is measured from the run's 09:00 UTC stamp, this long after its 00 UTC start, so
-the network lead is the contract lead minus 9 hours."""
+"""The neural network's lead is measured from the run's 09:00 UTC stamp, 9 hours after the run's
+00 UTC start, so the neural network's lead is the contract lead minus 9 hours."""
 
 LAST_LEAD: Final[timedelta] = timedelta(hours=347.5)
 """The longest contract lead, from a run's 00 UTC start, at which a row takes that run's weather.
@@ -77,8 +77,8 @@ LAST_LEAD: Final[timedelta] = timedelta(hours=347.5)
 A row further from the run used is a masked row, with its lead measured from the day's run."""
 
 MIXTURE_COMPONENTS: Final[int] = 3
-"""The Gaussian mixture's components; the head emits a weight logit, a mean, and a log standard
-deviation for each, 9 outputs in all."""
+"""The Gaussian mixture's components; the neural network's last layer emits a weight logit, a
+mean, and a log standard deviation for each, 9 outputs in all."""
 
 HEAD_OUTPUTS: Final[int] = 3 * MIXTURE_COMPONENTS
 """The width of the neural network's last layer."""
@@ -86,7 +86,7 @@ HEAD_OUTPUTS: Final[int] = 3 * MIXTURE_COMPONENTS
 
 @dataclass(frozen=True)
 class MixtureConfig:
-    """The constants that read the neural network's mixture with `mixture_quantiles`."""
+    """The constants `mixture_quantiles` uses to read quantiles out of the mixture."""
 
     log_std_clamp: tuple[float, float]
     bisection_range: float
@@ -240,8 +240,11 @@ def load_bundle(path: Path) -> WindFarmBundle:
             time with its offset; if the input columns are not exactly the ones this package
             builds, or `standardisers.json` names different columns; if the seeds of
             `weights_index.json` differ from the manifest's, or a seed's first or last layer does
-            not match the columns or the 9 outputs; if a widening factor is not above zero; if a
-            key this package reads is missing; or if a file this package reads is missing.
+            not match the columns or the 9 outputs; if `fill_values` are not 10 finite numbers; if
+            `standardisers.json` does not hold one mean and one standard deviation per column; if
+            a widening factor, `quantile_cap`, or a farm's `capacity_scale_mw` is not a finite
+            number above zero; if a key this package reads is missing; or if a file this package
+            reads is missing.
     """
     try:
         return _read_bundle(path)
@@ -258,8 +261,8 @@ def _read_bundle(path: Path) -> WindFarmBundle:
     config = header.config
     _check_shared_constants(shared=config["shared"])
     component = config["components"][header.component_name]
-    # The forecast's quantile columns are `DELIVERY_QUANTILES`, so the network must have been read
-    # at those levels in training.
+    # The forecast's quantile columns are `DELIVERY_QUANTILES`, so the neural network's mixture must
+    # have been read at those levels in training.
     check_quantile_levels(levels=component["quantile_levels"], name="quantile_levels")
     check(
         name="config weather_columns",

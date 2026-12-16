@@ -198,7 +198,7 @@ def test_no_usable_run_names_the_runs_read_and_ends_with_the_missing_run_sentenc
     messages = _messages(_run(_DAY).clear(), None)
     assert messages == {
         "day_run_missing": (
-            "forecast the 2026-04-17 partition from no ENS run: no usable run in the runs read,"
+            "forecast the 2026-04-17 partition without an ENS run: no usable run in the runs read,"
             " from 2026-04-04 to 2026-04-17. The missing-run sentence."
         ),
         "day_run_incomplete": None,

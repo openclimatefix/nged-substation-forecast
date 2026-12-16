@@ -538,7 +538,7 @@ so no schedule or sensor fires and no Sentry event is sent until that line is re
 `BUNDLES_PATH`. The only alarm is the missed Sentry cron check-ins. An exported environment variable
 with one of those names raises nothing and is ignored, so a command that sets it reads the bundles
 from `<LOCAL_ARTIFACTS_PATH>/bundles`. A refit replaces the contents of one subdirectory and leaves
-the others alone.
+the other subdirectories alone.
 
 **On a workstation that runs `dg dev`, switch the `.env` file in the same minute as the code.**
 The code before and after the single bundles setting each reject the other's `.env` keys, so pull
@@ -692,7 +692,7 @@ bundle](#installing-a-new-monthly-bundle), with three differences:**
 **This table maps each `model_release` of Solar farm neural net v1 to the refit that produced the
 bundle.** The forecast rows carry the release number as `power_fcst_model_version`. The refit time
 is the `refit_time_utc` field of the bundle's `manifest.json`, and the asset refuses a partition
-whose 12:00 UTC origin is before it. The experiment numbers are those of the
+whose 12:00 UTC origin is before the refit time. The experiment numbers are those of the
 [nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository. The research
 commit is the first 8 characters of the manifest's `research_git.commit` field.
 
@@ -730,30 +730,36 @@ partition replaces that `power_fcst_init_time`'s rows of this asset only.
   directory, which the production image carries at `/app/bundles/wind_farm`.
 
 **One neural network serves every half-hour, whether or not the weather is there.** The neural
-network was trained with some of its weather masked. A half-hour whose weather the run used does not
-supply in full is a masked row: its 10 weather inputs take the bundle's fill values, its `masked`
-input is 1.0, and its quantiles are read out with `widening_constant_k_masked` in place of
-`widening_constant_k_full_weather`. Release 0's `widening_constant_k_masked` (1.175) is a little
-below its `widening_constant_k_full_weather` (1.2). The neural network itself gives a masked row
-a wider mixture: on the bundle's windiest fixture run, masking every row widens the
-mean band from the 10th to the 90th percentile by about a third. A half-hour is masked in three
-cases:
+network was trained with some of its weather masked. A masked row is a half-hour for which the run
+used does not supply all the weather. A masked row's 10 weather inputs take the bundle's fill
+values, and its `masked` input is 1.0. A half-hour is masked in three cases:
 
 - no run in the 14 runs read is usable;
 - the half-hour is more than 347.5 hours after the run used, which happens only when the run used
-  is older than the day's run. Such a half-hour measures its lead from the day's 00Z run, so every
-  lead the neural network reads stays inside the range it was trained on;
+  is older than the day's run. A half-hour more than 347.5 hours after the run used measures its
+  lead from the day's 00Z run, so every lead the neural network reads stays inside the range the
+  neural network was trained on;
 - the half-hour ends after the last native step before the run's first missing step. The first
-  missing step is the earliest step, up to 354 hours, at which any farm's H3 cell has a member, a
-  grid cell, or a step absent, or a null, NaN, or infinite value. The masking starts one native
-  interval before the first missing step: a NaN at the 96-hour step masks every half-hour of every farm
-  from the one ending at 93.5 hours onwards.
+  missing step is the earliest native step, up to the 354-hour step, at which any farm's H3 cell
+  has no row for some member, or a null, NaN, or infinite value in a weather column the forecast
+  reads. The masking starts one native interval before the first missing step: a NaN at the
+  96-hour step masks every half-hour of every farm from the half-hour ending 93.5 hours after the
+  run onwards.
+
+**On release 0, a masked row's band is wider than a full-weather row's because of the neural
+network, not because of the widening constant.** The read-out widens each mixture component's
+standard deviation by a constant from the bundle: `widening_constant_k_masked` on a masked row, and
+`widening_constant_k_full_weather` on any other row. Release 0's `widening_constant_k_masked`
+(1.175) is a little below its `widening_constant_k_full_weather` (1.2). The neural network itself
+gives a masked row a wider mixture: on the bundle's windiest fixture run, masking every row widens
+the mean width of the band from the 10th to the 90th percentile by about a third.
 
 **Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the ENS run the
 forecast's weather came from, as for the Primary substation forecast. `none` means no run in the 14
 runs read was usable, and every half-hour is a masked row. The metadata also gives `n_rows`,
-`n_time_series`, the bundle's `model_release`, `research_commit`, and `refit_month`, and
-`n_masked_rows`, the masked rows across all the farms. On a normal day `n_masked_rows` is 0.
+`n_time_series`, the bundle's `model_release`, `research_commit`, `refit_month`, and
+`n_masked_rows`, which counts the masked rows across all the farms. On a normal day
+`n_masked_rows` is 0.
 
 **The sensor `rerun_live_wind_forecasts_on_the_day_run` reruns today's forecast once the day's ENS
 run lands late**, under the same rule as the [Primary substation forecast's
@@ -771,13 +777,14 @@ events by kind. None of the three kinds stops the forecast:
 | Kind | What happened | What the asset did | What to do |
 |---|---|---|---|
 | `day_run_missing` | The day's 00Z run was not in the `nwp` table when the forecast ran, or had no rows after its 09:00 UTC native origin in the farms' H3 cells | Forecast at once from the freshest usable run from the 13 days before the day's run, whose date and age in missed runs the message names. A run k days old supplies no weather for the last k days of the forecast, so those 48 × k half-hours per farm are masked rows, with their lead measured from the day's 00Z run. With no usable run, every half-hour is a masked row, and the rows' `nwp_init_time` is null. Either way the forecast was written, and today's partition checked in | Recover the `ecmwf_ens` partition. For today, the rerun sensor then reruns the forecast; for a past day, materialise that day's `live_wind_forecasts` partition |
-| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | Every half-hour of every farm that ends after the last native step before the run's first missing step is a masked row, and `n_masked_rows` counts those rows. A fault at the 360-hour step alone masks no half-hour | Chase Dynamical.org, then re-materialise the `ecmwf_ens` partition and then the `live_wind_forecasts` partition once the complete run is republished |
+| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | The asset masked every half-hour of every farm that ends after the last native step before the run's first missing step, and `n_masked_rows` counts those rows. A fault at the 360-hour step alone masks no half-hour | Chase Dynamical.org, then re-materialise the `ecmwf_ens` partition and then the `live_wind_forecasts` partition once the complete run is republished |
 | `bundle_stale` | The day's run falls 2 or more months after the wind bundle's refit month, or 1 month after it and after the 7th of the month | Forecast with the old bundle | [Install a current wind bundle](#installing-a-new-wind-bundle) |
 
 **Storage faults, report failures, and our own faults are handled as for the Primary substation
 forecast.** The asset raises on a bundle that is missing or has an unknown format version, component
-kind, quantile level, input column, or recipe constant, on output that fails the `PowerForecast`
-contract, and on a partition whose 12:00 UTC origin is before the bundle's refit time.
+kind, quantile level, input column, or recipe constant. The asset also raises on output that fails
+the `PowerForecast` contract, and on a partition whose 12:00 UTC origin is before the bundle's refit
+time.
 
 ### Installing a new wind bundle
 
@@ -786,8 +793,8 @@ bundle](#installing-a-new-monthly-bundle), with three differences:**
 
 - steps 1 and 5 use the [released wind bundles](#released-wind-bundles) table in place of the
   [released bundles](#released-bundles) table;
-- step 2 runs the wind golden tests, which read their weather from the bundle's fixtures, so they
-  need no `DATA_PATH_INTERNAL`, and skip when the bundle holds no fixtures:
+- step 2 runs the wind golden tests, which skip when the bundle holds no fixtures and need no
+  `DATA_PATH_INTERNAL`, because they read their weather from the bundle's fixtures:
 
     ```bash
     BUNDLES_PATH=<bundles-dir> uv run pytest tests/test_wind_forecaster_golden.py
@@ -801,7 +808,7 @@ bundle](#installing-a-new-monthly-bundle), with three differences:**
 **This table maps each `model_release` of Wind farm neural net v2 to the refit that produced the
 bundle.** The forecast rows carry the release number as `power_fcst_model_version`. The refit time
 is the `refit_time_utc` field of the bundle's `manifest.json`, and the asset refuses a partition
-whose 12:00 UTC origin is before it. The experiment numbers are those of the
+whose 12:00 UTC origin is before the refit time. The experiment numbers are those of the
 [nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository. The research
 commit is the first 8 characters of the manifest's `research_git.commit` field.
 
@@ -815,10 +822,10 @@ metadata of `live_wind_forecasts` also carries the full research commit as `rese
 research commit of release 0 is on the branch of research's pull request 568, which was open when
 the bundle was exported.
 
-**No experiment has scored the masked rows of a run older than the day's run beyond 347.5 hours.**
-The neural network was trained with masked weather at every lead, but the masked rows of a stale
-run measure their lead from the day's run, and research has not measured how well calibrated those
-rows are.
+**No experiment in the research repository has scored the masked rows that fall more than 347.5
+hours after the run used, when that run is older than the day's run.** The neural network was
+trained with masked weather at every lead, but the masked rows of a stale run measure their lead
+from the day's run. Research has not measured how well calibrated those rows are.
 
 ## Inspecting forecasts
 
@@ -866,8 +873,8 @@ the forecast recover differently:
   Select by name a partition whose earlier forecast was made from an older ENS run or from the
   climatology table alone (see [The daily solar forecast](#the-daily-solar-forecast)).
 - **`live_wind_forecasts`** has the same daily partitions too, and is backfilled the same way.
-  Select by name a partition whose earlier forecast was made from an older ENS run or from masked
-  rows alone (see [The daily wind forecast](#the-daily-wind-forecast)).
+  Select by name a partition whose earlier forecast was made from an older ENS run or had every
+  row masked (see [The daily wind forecast](#the-daily-wind-forecast)).
 
 The rest of this section applies to every forecast asset, each with its own bundle.
 

@@ -161,7 +161,7 @@ def test_with_no_usable_run_every_row_is_masked(
     assert metadata["nwp_init_time"] == "none"
     assert metadata["n_masked_rows"] == 3 * FORECAST_HALF_HOURS
     assert _message(degradations, "day_run_missing").endswith(
-        "from no ENS run: no usable run in the runs read, from 2026-04-04 to 2026-04-17. "
+        "without an ENS run: no usable run in the runs read, from 2026-04-04 to 2026-04-17. "
         + DAY_RUN_MISSING_SENTENCE
     )
     assert "day_run_incomplete" not in _kinds(degradations)

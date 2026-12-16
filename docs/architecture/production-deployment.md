@@ -155,9 +155,10 @@ operator-facing health state has one home rather than two.
 ## Forecast the Primary substations once a day, after the NWP download
 
 **`live_primary_substation_forecasts` is one of the three production assets that write a
-forecast.** The others are `live_solar_forecasts` and `live_wind_forecasts`, which the [next
-section](#forecast-the-solar-farms-from-the-same-weather-run) and the section after it cover. The
-other four production assets, `power_time_series_and_metadata`,
+forecast.** The others are `live_solar_forecasts` and `live_wind_forecasts`, which the [solar
+section](#forecast-the-solar-farms-from-the-same-weather-run) and the [wind
+section](#forecast-the-wind-farms-with-one-neural-network-trained-with-missing-weather) below
+cover. The other four production assets, `power_time_series_and_metadata`,
 `clean_nged_power_data`, `h3_grid_weights`, and `ecmwf_ens`, ingest or prepare the forecasts'
 inputs. Once a day
 `live_primary_substation_forecasts` forecasts the demand of 16 Primary substations for 14 days with
@@ -229,14 +230,15 @@ took 6.3 s and peaked at 3.5 GB.
 ## Forecast the solar farms from the same weather run
 
 **`live_solar_forecasts` forecasts, for 14 days, the metered solar farms that the bundle names, with
-the Solar farm neural net v1.** One generic asset, in `defs/live_forecast_assets.py`, builds every
-live forecast asset from the registry `defs/forecasters.py`, which has one entry for each. The
-forecasts therefore share their daily partitions, 12:00 UTC schedule and origin, choice of the
-freshest usable 00Z ENS run, rerun sensor, retry, refit-time guard, and stale-bundle report. The
-registry also supplies each Sentry monitor slug, and `defs/schedules.py` builds each job, schedule,
-and rerun sensor from the registry entries. The asset writes 13 quantiles in megawatts per half-hour
-to `power_forecasts` under `experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and
-checks in to its own Sentry cron monitor, `live-solar-forecasts`.
+the Solar farm neural net v1.** One generic asset factory, `live_forecast_asset` in
+`defs/live_forecast_assets.py`, builds every live forecast asset from the registry
+`defs/forecasters.py`, which has one entry for each. The forecasts therefore share their daily
+partitions, 12:00 UTC schedule and origin, choice of the freshest usable 00Z ENS run, rerun sensor,
+retry, refit-time guard, and stale-bundle report. The registry also supplies each Sentry monitor
+slug, and `defs/schedules.py` builds each job, schedule, and rerun sensor from the registry entries.
+The asset writes 13 quantiles in megawatts per half-hour to `power_forecasts` under
+`experiment_name="solar_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry
+cron monitor, `live-solar-forecasts`.
 
 **The solar forecast reads weather only.** The neural network has no power input, so the asset reads
 no telemetry. A weather run k days old therefore gives a forecast as good as that run's longer
@@ -253,20 +255,24 @@ each Primary's own power, which still carry information without the weather.
 ## Forecast the wind farms with one neural network trained with missing weather
 
 **`live_wind_forecasts` forecasts, for 14 days, the metered wind farms that the bundle names, with
-the Wind farm neural net v2.** The registry entry `wind_farm` builds the asset the same way. The
-asset writes 13 quantiles in megawatts per half-hour to `power_forecasts` under
-`experiment_name="wind_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry cron
-monitor, `live-wind-forecasts`. Like the solar forecast, the wind forecast reads weather only.
+the Wind farm neural net v2.** The generic asset factory builds the wind asset from the registry
+entry `wind_farm`, as it builds the solar asset. The asset writes 13 quantiles in megawatts per
+half-hour to `power_forecasts` under `experiment_name="wind_farm_forecaster"` and `fold_id="live"`,
+and checks in to its own Sentry cron monitor, `live-wind-forecasts`. Like the solar forecast, the
+wind forecast reads weather only.
 
 **Where the weather is missing, the same neural network forecasts from fill values, so the wind
 forecast has no climatology table.** The neural network was trained with some weather masked: on a
-masked row its 10 weather inputs take fixed fill values and a `masked` input is 1.0. The service
-masks every half-hour that no usable run supplies in full, and reads the quantiles of a masked row
-with a wider spread. One neural network therefore serves every half-hour, and a missing input
-never switches the forecast to a second model. A gap inside a run masks every half-hour of every
-farm from the gap's first step onwards, which is research's conservative rule: the neural network
-reads each half-hour on its own, and how well calibrated it is across a gap inside a run is
-untested.
+masked row, the neural network's 10 weather inputs take fixed fill values and its `masked` input is
+1.0. The service masks every half-hour that no usable run supplies in full, and reads the quantiles
+of a masked row with the bundle's `widening_constant_k_masked`. One neural network therefore serves
+every half-hour, and a missing input never switches the forecast to a second neural network or to a
+climatology table.
+
+**A gap inside a run masks every half-hour of every farm from the gap's first step onwards, even
+where the run supplies weather after the gap.** The research repository set this conservative rule.
+The neural network reads each half-hour on its own, but how well the neural network is calibrated
+after a gap inside a run is untested.
 
 ## Send telemetry to Sentry
 

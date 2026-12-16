@@ -26,7 +26,7 @@ __all__ = [
 
 WIND_COMPONENTS_10M: Final[tuple[str, str]] = ("wind_u_10m", "wind_v_10m")
 """The eastward and northward wind components at 10 m, the pair a forecaster reads for its 10 m
-wind speed. `WIND_COMPONENT_COLUMNS` holds these two and the pair at 100 m."""
+wind speed. `WIND_COMPONENT_COLUMNS` holds the two 10 m components and the pair at 100 m."""
 
 
 def upsample_members(

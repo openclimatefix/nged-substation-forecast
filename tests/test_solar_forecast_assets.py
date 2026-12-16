@@ -185,7 +185,7 @@ def test_with_no_usable_run_the_forecast_is_written_from_climatology(
     assert metadata["nwp_init_time"] == "none"
     assert metadata["n_climatology_rows"] == metadata["n_daylight_rows"] > 0
     assert _message(degradations, "day_run_missing").endswith(
-        "from no ENS run: no usable run in the runs read, from 2026-04-04 to 2026-04-17."
+        "without an ENS run: no usable run in the runs read, from 2026-04-04 to 2026-04-17."
         " Where weather is missing, the forecast used the climatology table."
     )
     assert "day_run_incomplete" not in _kinds(degradations)

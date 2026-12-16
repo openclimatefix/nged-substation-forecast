@@ -7,9 +7,9 @@ Wind farm neural net v2 is trained in the research repository,
 [nged-ml-research](https://github.com/openclimatefix/nged-ml-research), which exports one bundle per
 refit: the weights of each seed, the standardisers, the column order, the fill values of a masked
 row, every constant of the recipe, and golden fixtures. The package imports nothing from the
-research repository. The package takes the interpolation and summary of the ECMWF ensemble (ENS)
-members and the mixture quantile read-out from `forecaster_common`, and the wind speed and bearing
-from `weather_utils`.
+research repository. The package takes from `forecaster_common` the interpolation and summary of
+the ECMWF ensemble (ENS) members and the read-out of quantiles from a Gaussian mixture, and takes
+the wind speed and bearing from `weather_utils`.
 
 The [released wind bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-wind-bundles)
 table in the operations guide maps each release to the research experiments and the research commit
@@ -18,7 +18,7 @@ that trained the release.
 **One neural network serves every half-hour, missing weather included.** The neural network was
 trained with some weather masked, so a half-hour whose weather the run in use does not supply is a
 masked row: its weather inputs take the bundle's fill values, its `masked` input is 1.0, and its
-quantiles are read with a wider spread.
+quantiles are read out with the bundle's `widening_constant_k_masked`.
 
 **The modules run in the order of the forecast:**
 
@@ -28,8 +28,8 @@ quantiles are read with a wider spread.
 - `forecast`: the forward pass of every seed, the read-out of the quantiles, the seed average, and
   the quantiles in megawatts.
 - `serving`: `ServedWindFarms`, the adapter that lets the live forecast asset serve the bundle
-  through `forecaster_common.served.ServedForecaster`: what the forecast reads, how it prepares the
-  input columns, and the run of the neural network.
+  through `forecaster_common.served.ServedForecaster`: what the forecast reads, how the adapter
+  prepares the input columns, and the run of the neural network.
 
 **The golden tests compare every stage with a bundle's fixtures, and run only when the bundle
 directory `<bundles_path>/wind_farm` holds fixtures.** `BUNDLES_PATH` sets the bundles directory,

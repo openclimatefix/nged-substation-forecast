@@ -3,13 +3,13 @@
 The weather inputs come from one ECMWF ensemble (ENS) run. Each member's four wind components are
 interpolated to half-hours on their own with a piecewise cubic Hermite interpolating polynomial
 (PCHIP), and its 2 m temperature linearly. The wind speeds and the 100 m bearing are derived per
-member before the member mean and spread are taken, because the research repository found that
-averaging the members first moves the wind speed by up to 4.24 m/s.
+member before the member mean and spread are taken, because experiments in the research repository
+found that averaging the members first moves the wind speed by up to 4.24 m/s.
 
-Every row is a row of the neural network. A row whose weather the run in use does not supply in
-full is a masked row: its 10 weather inputs take the bundle's `fill_values`, and its `masked`
-input is 1.0. The neural network was trained on masked rows, so one neural network serves every
-half-hour, whatever the weather.
+Every farm and half-hour of the forecast is an input row of the neural network, masked or not. A row
+whose weather the run in use does not supply in full is a masked row: its 10 weather inputs take the
+bundle's `fill_values`, and its `masked` input is 1.0. The neural network was trained on masked
+rows, so one neural network serves every half-hour, whatever the weather.
 
 The `nwp` table already holds wind in m/s and temperature in degrees C, the units the neural network
 was trained in, so no column is converted.
@@ -61,8 +61,8 @@ FORECAST_HALF_HOURS: Final[int] = 671
 """The half-hours of one farm's forecast: 12:30 UTC on the day to 11:30 UTC 14 days later."""
 
 _ORIGIN_OFFSET: Final[timedelta] = timedelta(hours=FORECAST_INIT_HOUR_UTC)
-"""The day's run's first forecast half-hour ends 12.5 hours after the run, so the summary starts
-after 12 hours."""
+"""The first forecast half-hour of the day's run ends 12.5 hours after that run, so the summary
+starts after 12 hours."""
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,8 @@ class InputMatrix:
     rows: pl.DataFrame
     """`time_series_id` (Int32) and `valid_time` (Datetime, UTC), sorted by both; every column of
     the bundle's `columns` (Float64, never null), among them `masked`; and `network_lead_hours`
-    (Float64, the network lead h that the three lead inputs are built from)."""
+    (Float64, the neural network's lead h, measured from the run's 09:00 UTC stamp, that the three
+    lead inputs are built from)."""
 
     @property
     def masked(self) -> np.ndarray:
@@ -186,7 +187,8 @@ def _run_summary(
     """Return one run's summary, cut at its first missing step, and the run's last step kept.
 
     Args:
-        native: The native ENS rows, with every run read.
+        native: The native ENS rows of every run the asset read; only the run at
+            `weather_init_time` is summarised.
         bundle: The bundle's farms.
         weather_init_time: The run to summarise.
 
@@ -195,7 +197,7 @@ def _run_summary(
         valid time of the last native step kept, or `None` where the cut keeps no row.
     """
     # A NaN knot survives PCHIP's null filter and turns the intervals beside it into NaN, so every
-    # non-finite value is made null, and the cut then treats it as missing.
+    # non-finite value is made null, and the cut then treats that null value as missing.
     run = native.filter(pl.col("init_time") == weather_init_time).with_columns(
         pl.when(pl.col(column).is_finite()).then(pl.col(column)).alias(column)
         for column in WEATHER_COLUMNS
@@ -222,15 +224,15 @@ def build_inputs(
     """Return the inputs of the forecast from one origin, using one run's weather.
 
     The rows are every farm times every half-hour of the forecast, whatever the weather: a stale
-    run, a truncated run, or no run at all still gives all the rows. A row is masked where no run
-    is usable, where its end label falls after the last native step the cut keeps, where its lead
-    from the run used exceeds `LAST_LEAD`, or where any of its weather inputs is null or
-    non-finite after the join. The cut drops every native row of every cell from the run's first
-    missing step onwards, so a gap inside a run masks every farm from that step on.
+    run, a truncated run, or no run at all still gives all the rows. The cut drops every native row
+    of every cell from the run's first missing step onwards, so a gap inside a run masks every farm
+    from that step on. A row is masked where no run is usable, where its end label falls after the
+    last native step the cut keeps, where its lead from the run used exceeds `LAST_LEAD`, or where
+    any of its weather inputs is null or non-finite after the join.
 
-    The network lead is the end label minus the run's 09:00 UTC stamp. A row more than `LAST_LEAD`
-    after the run used, and every row when no run is usable, measures its lead from the day's run
-    instead, so every lead the forecast serves lies within research's trained range.
+    The neural network's lead is the end label minus the run's 09:00 UTC stamp. A row more than
+    `LAST_LEAD` after the run used, and every row when no run is usable, measures its lead from the
+    day's run instead, so every lead the forecast serves lies within research's trained range.
 
     Args:
         native: Rows of the `nwp` table with `h3_index`, `init_time`, `ensemble_member`,

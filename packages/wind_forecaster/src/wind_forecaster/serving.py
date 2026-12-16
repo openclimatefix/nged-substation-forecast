@@ -25,19 +25,22 @@ OLDEST_WEATHER_RUN_DAYS: Final[int] = 13
 """How many days before the day's run the `nwp` read reaches.
 
 A row takes a run's weather up to 347.5 hours after the run, so a run 13 days old still supplies
-the first day of the forecast, and a run 14 days old supplies no half-hour of it."""
+every half-hour of the forecast's first day except the last, and a run 14 days old supplies no
+half-hour of the forecast."""
 
 DAY_RUN_MISSING_SENTENCE: Final[str] = (
     "Every half-hour past the last step of the run used or more than 347.5 hours after that run,"
-    " and every half-hour when no run is usable, is a masked row: the wind neural network"
-    " forecast it from training-mean weather inputs, with a wider spread."
+    " and every half-hour when no run is usable, is a masked row. The wind neural network"
+    " forecast each masked row from the bundle's fill values in place of the weather inputs, with"
+    " a wider spread."
 )
 """The sentence that ends the shared `day_run_missing` messages."""
 
 DAY_RUN_INCOMPLETE_SENTENCE: Final[str] = (
-    "Every half-hour of every farm that ends after the last native step before the run's first"
-    " missing step is a masked row: the wind neural network forecast it from training-mean weather"
-    " inputs, with a wider spread. A fault at the 360-hour step alone masks no half-hour."
+    "The asset masked every half-hour of every farm that ends after the last native step before"
+    " the run's first missing step. The wind neural network forecast each masked row from the"
+    " bundle's fill values in place of the weather inputs, with a wider spread. A fault at the"
+    " 360-hour step alone masks no half-hour."
 )
 """The sentence that ends the shared `day_run_incomplete` message."""
 
