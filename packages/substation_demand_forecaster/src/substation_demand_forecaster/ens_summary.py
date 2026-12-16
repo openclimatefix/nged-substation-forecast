@@ -11,7 +11,11 @@ from typing import Final
 import patito as pt
 import polars as pl
 from contracts.weather_schemas import Nwp, NwpSite
-from forecaster_common.nwp_ens_processing import summarise_members, upsample_members
+from forecaster_common.nwp_ens_processing import (
+    WIND_COMPONENTS_10M,
+    summarise_members,
+    upsample_members,
+)
 
 from substation_demand_forecaster.bundle import PUBLICATION_DELAY, SUMMARY_HORIZON
 
@@ -36,8 +40,6 @@ SOURCE_COLUMNS: Final[dict[str, str]] = {
 }
 """The `nwp` column behind each weather variable that the table serves directly."""
 
-WIND_COMPONENTS: Final[tuple[str, str]] = ("wind_u_10m", "wind_v_10m")
-
 SUMMARY_COLUMNS: Final[tuple[str, ...]] = tuple(
     f"{statistic}_{variable}" for statistic in ("mean", "std") for variable in WEATHER_VARIABLES
 )
@@ -51,7 +53,7 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
 
     Args:
         nwp: Rows of the `nwp` table with `h3_index`, `init_time`, `ensemble_member`,
-            `valid_time`, and the `SOURCE_COLUMNS` and `WIND_COMPONENTS` values, for one or more
+            `valid_time`, and the `SOURCE_COLUMNS` and `WIND_COMPONENTS_10M` values, for one or more
             runs of one weather model.
         primaries: `PrimarySubstationBundle.primaries`; each Primary takes the weather of its H3
             cell.
@@ -65,9 +67,9 @@ def summarise_runs(nwp: pl.LazyFrame, primaries: pl.DataFrame) -> pl.LazyFrame:
     half_hourly = upsample_members(
         nwp=pt.LazyFrame.from_existing(nwp).set_model(Nwp),
         sites=pt.DataFrame(primaries.select(NwpSite.columns)).set_model(NwpSite),
-        source_columns=SOURCE_COLUMNS | {component: component for component in WIND_COMPONENTS},
+        source_columns=SOURCE_COLUMNS | {component: component for component in WIND_COMPONENTS_10M},
     )
-    u, v = (pl.col(component) for component in WIND_COMPONENTS)
+    u, v = (pl.col(component) for component in WIND_COMPONENTS_10M)
     # `PUBLICATION_DELAY` makes nothing wait for a run: the asset passes the freshest usable run on
     # disk. Run init + 9 hours is the native origin O, 09:00 UTC, at which research trained the
     # neural net to treat the 00Z run as available. Lead times, lag ages, and the half-hour indices

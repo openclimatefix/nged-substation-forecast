@@ -20,7 +20,11 @@ import numpy as np
 import patito as pt
 import polars as pl
 from contracts.weather_schemas import Nwp, NwpSite
-from forecaster_common.nwp_ens_processing import summarise_members, upsample_members
+from forecaster_common.nwp_ens_processing import (
+    WIND_COMPONENTS_10M,
+    summarise_members,
+    upsample_members,
+)
 from forecaster_common.sun_position import solar_position
 
 from solar_forecaster.bundle import (
@@ -41,9 +45,7 @@ SOURCE_COLUMNS: Final[dict[str, str]] = {
 }
 """The `nwp` column behind each weather variable that the table serves directly."""
 
-WIND_COMPONENTS: Final[tuple[str, str]] = ("wind_u_10m", "wind_v_10m")
-
-WEATHER_COLUMNS: Final[tuple[str, ...]] = (*SOURCE_COLUMNS.values(), *WIND_COMPONENTS)
+WEATHER_COLUMNS: Final[tuple[str, ...]] = (*SOURCE_COLUMNS.values(), *WIND_COMPONENTS_10M)
 """Every `nwp` column the forecast reads."""
 
 SUMMARISED_VARIABLES: Final[tuple[str, ...]] = (
@@ -138,12 +140,12 @@ def _member_summary(
     half_hourly = upsample_members(
         nwp=pt.LazyFrame.from_existing(run.lazy()).set_model(Nwp),
         sites=sites,
-        source_columns=SOURCE_COLUMNS | {component: component for component in WIND_COMPONENTS},
+        source_columns=SOURCE_COLUMNS | {component: component for component in WIND_COMPONENTS_10M},
     )
     physics = bundle.physics
-    u, v = (pl.col(component) for component in WIND_COMPONENTS)
+    u, v = (pl.col(component) for component in WIND_COMPONENTS_10M)
     derived = (
-        half_hourly.cast(dict.fromkeys([*SOURCE_COLUMNS, *WIND_COMPONENTS], pl.Float64))
+        half_hourly.cast(dict.fromkeys([*SOURCE_COLUMNS, *WIND_COMPONENTS_10M], pl.Float64))
         .with_columns(wind=(u**2 + v**2).sqrt())
         .with_columns(
             cell=faiman_cell_temperature(

@@ -18,7 +18,11 @@ _CELLS: Final[tuple[int, int]] = (1001, 1002)
 _RADIATION: Final[str] = "downward_short_wave_radiation_flux_surface"
 _COLUMNS: Final[tuple[str, ...]] = ("temperature_2m", _RADIATION)
 _NEEDS: Final[WeatherNeeds] = WeatherNeeds(
-    columns=_COLUMNS, cells=frozenset(_CELLS), oldest_run_days=13, fallback="the fallback"
+    columns=_COLUMNS,
+    cells=frozenset(_CELLS),
+    oldest_run_days=13,
+    day_run_missing_sentence="The missing-run sentence.",
+    day_run_incomplete_sentence="The incomplete-run sentence.",
 )
 
 
@@ -172,13 +176,13 @@ def test_a_whole_day_run_reports_nothing() -> None:
     assert _messages(_run(_DAY), _DAY) == {"day_run_missing": None, "day_run_incomplete": None}
 
 
-def test_a_missing_day_run_names_the_run_used_and_the_fallback() -> None:
+def test_a_missing_day_run_names_the_run_used_and_ends_with_the_missing_run_sentence() -> None:
     older = _DAY - timedelta(days=2)
     messages = _messages(_run(older), older)
     assert messages["day_run_missing"] == (
         "forecast the 2026-04-17 partition from the 2026-04-15 00Z ENS run, 2 missed runs old,"
         " because the day's run has no rows after its 09:00 UTC native origin in the sites' H3"
-        " cells. Where that run lacks a weather input, the forecast used the fallback."
+        " cells. The missing-run sentence."
     )
     assert messages["day_run_incomplete"] is None
 
@@ -190,12 +194,12 @@ def test_one_missed_run_is_singular() -> None:
     assert "1 missed run old," in message
 
 
-def test_no_usable_run_names_the_runs_read_and_the_fallback() -> None:
+def test_no_usable_run_names_the_runs_read_and_ends_with_the_missing_run_sentence() -> None:
     messages = _messages(_run(_DAY).clear(), None)
     assert messages == {
         "day_run_missing": (
-            "forecast the 2026-04-17 partition from the fallback alone: no usable run in the runs"
-            " read, from 2026-04-04 to 2026-04-17."
+            "forecast the 2026-04-17 partition from no ENS run: no usable run in the runs read,"
+            " from 2026-04-04 to 2026-04-17. The missing-run sentence."
         ),
         "day_run_incomplete": None,
     }
@@ -207,7 +211,5 @@ def test_an_incomplete_run_is_judged_whatever_its_age() -> None:
     message = _messages(faulty, older)["day_run_incomplete"]
     assert message == (
         f"forecast from an incomplete 2026-04-14 00Z ENS run: no rows in H3 cell(s) [{_CELLS[1]}]."
-        " The forecast used what is present: the ensemble mean and spread are those of the"
-        " members with a finite value, and where an input is still missing the forecast used the"
-        " fallback."
+        " The incomplete-run sentence."
     )

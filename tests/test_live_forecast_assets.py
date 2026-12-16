@@ -37,7 +37,11 @@ _RELEASE = BundleRelease(
     refit_time_utc=datetime(2026, 2, 1, tzinfo=UTC),
 )
 _NEEDS = WeatherNeeds(
-    columns=("temperature_2m",), cells=frozenset({1}), oldest_run_days=3, fallback="the fallback"
+    columns=("temperature_2m",),
+    cells=frozenset({1}),
+    oldest_run_days=3,
+    day_run_missing_sentence="The missing-run sentence.",
+    day_run_incomplete_sentence="The incomplete-run sentence.",
 )
 
 

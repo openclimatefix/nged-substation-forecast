@@ -19,6 +19,7 @@ from contracts.common import DELIVERY_QUANTILES
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from contracts.weather_schemas import ECMWF_ENS_LEAD_TIME_HOURS
 from forecaster_common.bundle import BundleRelease
+from forecaster_common.nwp_ens_processing import WIND_COMPONENTS_10M
 from forecaster_common.served import (
     Checks,
     Metadata,
@@ -47,7 +48,7 @@ from substation_demand_forecaster.degradation import (
     primaries_without_readings_message,
     weather_run_not_summarised_message,
 )
-from substation_demand_forecaster.ens_summary import SOURCE_COLUMNS, WIND_COMPONENTS, summarise_runs
+from substation_demand_forecaster.ens_summary import SOURCE_COLUMNS, summarise_runs
 from substation_demand_forecaster.features import (
     ExpectedRows,
     InputMatrix,
@@ -74,8 +75,17 @@ POWER_HISTORY: Final[timedelta] = timedelta(days=9)
 """How far before the native origin the cleaned-power read reaches; the week lag reaches 8 days
 back at most."""
 
-WEATHER_COLUMNS: Final[tuple[str, ...]] = (*SOURCE_COLUMNS.values(), *WIND_COMPONENTS)
+WEATHER_COLUMNS: Final[tuple[str, ...]] = (*SOURCE_COLUMNS.values(), *WIND_COMPONENTS_10M)
 """Every `nwp` column the forecast reads."""
+
+DAY_RUN_MISSING_SENTENCE: Final[str] = f"Where weather is missing, the forecast used {FALLBACK}."
+"""The sentence that ends the shared `day_run_missing` messages."""
+
+DAY_RUN_INCOMPLETE_SENTENCE: Final[str] = (
+    "The forecast used what is present: the ensemble mean and spread are those of the members with"
+    f" a finite value, and where an input is still missing the forecast used {FALLBACK}."
+)
+"""The sentence that ends the shared `day_run_incomplete` message."""
 
 
 def weather_needs(bundle: PrimarySubstationBundle) -> WeatherNeeds:
@@ -84,7 +94,8 @@ def weather_needs(bundle: PrimarySubstationBundle) -> WeatherNeeds:
         columns=WEATHER_COLUMNS,
         cells=frozenset(bundle.primaries["h3_index"].to_list()),
         oldest_run_days=OLDEST_WEATHER_RUN_DAYS,
-        fallback=FALLBACK,
+        day_run_missing_sentence=DAY_RUN_MISSING_SENTENCE,
+        day_run_incomplete_sentence=DAY_RUN_INCOMPLETE_SENTENCE,
     )
 
 
