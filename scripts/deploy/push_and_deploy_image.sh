@@ -16,9 +16,9 @@
 # One argument, the same bundles directory given to build_and_verify_image.sh, and everything else
 # derived, so nothing can be mistyped or drift:
 #   - The image tag is "<git commit>-d<demand model_release>-s<solar model_release>-w<wind
-#     model_release>", from _image_tag.sh, which build_and_verify_image.sh sources too. So this script can only ever push
-#     the image that script built and verified, from the commit that is checked out now and the
-#     bundles given.
+#     model_release>", from _image_tag.sh, which build_and_verify_image.sh sources too. So this
+#     script can only ever push the image that script built and verified, from the commit that is
+#     checked out now and the bundles given.
 #   - The AWS account id comes from `aws sts get-caller-identity` — never typed by hand.
 #   - Region, repository, task-definition family, and container name are the fixed names the
 #     runbook establishes (eu-west-2 / nged-forecast everywhere). Region is passed explicitly on

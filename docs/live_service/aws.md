@@ -1273,10 +1273,9 @@ daemons with green heartbeats.
    `live_wind_forecasts_schedule`, and the sensors
    `rerun_live_primary_substation_forecasts_on_the_day_run`,
    `rerun_live_solar_forecasts_on_the_day_run`, and `rerun_live_wind_forecasts_on_the_day_run`, each
-   of which reruns today's forecast when the day's
-   ENS run lands after the forecast was written. Schedule and sensor state live in Postgres,
-   so switching them on is a one-time action — it survives restarts and reboots. From then on each
-   asset is kept fresh by its own schedule.
+   of which reruns today's forecast when the day's ENS run lands after the forecast was written.
+   Schedule and sensor state live in Postgres, so switching them on is a one-time action — it
+   survives restarts and reboots. From then on each asset is kept fresh by its own schedule.
 5. **Run the first forecast by hand.** Once the first hourly power ingest, which runs at 55 minutes
    past each hour, has landed, materialise the latest `live_primary_substation_forecasts`
    partition. The run's metadata should show `n_rows` 10736, which is 16 Primaries times 671
@@ -1296,9 +1295,10 @@ daemons with green heartbeats.
 7. **Reboot test**: `sudo reboot` on the box. Docker's systemd unit plus `restart: always` must
    bring all four services back unattended. The UI comes back over Tailscale with run history
    intact.
-8. **Leave it running for several days**: a power ingest lands every hour, a fresh NWP ingest
-   after each daily 00Z publication, and a Primary substation forecast, a solar forecast, and a wind
-   forecast soon after 12:00 UTC each day; check Cost Explorer against the [cost model](../architecture/aws-costs.md#v1-32-time-series).
+8. **Leave it running for several days**: a power ingest lands every hour, a fresh NWP ingest after
+   each daily 00Z publication, and a Primary substation forecast, a solar forecast, and a wind
+   forecast soon after 12:00 UTC each day; check Cost Explorer against the [cost
+   model](../architecture/aws-costs.md#v1-32-time-series).
 
 If a run gets missed (box down, failed run), backfill it from the same UI — [Operating the live
 service: Backfilling a missed partition](operations.md#backfilling-a-missed-partition).

@@ -6,8 +6,8 @@
 # The tag is "<git commit>-d<demand model_release>-s<solar model_release>-w<wind model_release>":
 # the short hash of the checked-out commit, then the `model_release` from the manifest.json of the
 # `primary_substation`, `solar_farm`, and `wind_farm` bundles in the bundles directory. Every refit
-# of a bundle raises that bundle's `model_release` by one, so a refit with no code change gets a new tag, and
-# the previous image stays available for rollback.
+# of a bundle raises that bundle's `model_release` by one, so a refit with no code change gets a new
+# tag, and the previous image stays available for rollback.
 
 # Print the `model_release` of the bundle directory $1, or exit 2 if the manifest lacks it.
 _model_release() {
