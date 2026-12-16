@@ -79,9 +79,12 @@ def _parse_refit_time_utc(value: str) -> datetime:
     Raises:
         ValueError: If `value` is not an ISO 8601 time, or carries no UTC offset or a non-zero one.
     """
-    refit_time = datetime.fromisoformat(value)
+    msg = f"bundle refit_time_utc is {value!r}; it must be a UTC time ending in +00:00 or Z"
+    try:
+        refit_time = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(msg) from error
     if refit_time.utcoffset() != timedelta(0):
-        msg = f"bundle refit_time_utc is {value!r}; it must be a UTC time ending in +00:00 or Z"
         raise ValueError(msg)
     return refit_time
 

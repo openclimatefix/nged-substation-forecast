@@ -66,8 +66,18 @@ def test_read_bundle_header_returns_the_component_the_config_and_the_release(
             {"refit_time_utc": "2026-04-01T01:00:00+01:00"},
             r"bundle refit_time_utc is '2026-04-01T01:00:00\+01:00'",
         ),
+        ({"refit_time_utc": "December"}, "bundle refit_time_utc is 'December'"),
+        ({"refit_time_utc": 20260401}, "bundle refit_time_utc is 20260401"),
     ],
-    ids=["format version", "two components", "wrong kind", "naive refit time", "BST refit time"],
+    ids=[
+        "format version",
+        "two components",
+        "wrong kind",
+        "naive refit time",
+        "BST refit time",
+        "not a time",
+        "not a string",
+    ],
 )
 def test_read_bundle_header_rejects_a_bundle_the_package_cannot_serve(
     tmp_path: Path, changes: dict[str, Any], match: str
