@@ -7,7 +7,7 @@ the rest of its own bundle's files on top of `read_bundle_header`.
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -28,7 +28,8 @@ class BundleRelease:
     refit_month: str
     refit_time_utc: datetime
     """The refit's look-ahead boundary, from the manifest: the training rows' origins are at or
-    before it, so the bundle's forecasts are honest only for origins at or after it."""
+    before it, so the bundle's forecasts are honest only for origins at or after it. Always
+    timezone-aware, in UTC."""
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,28 @@ def check_quantile_levels(*, levels: list[float], name: str) -> None:
     )
 
 
+def _parse_refit_time_utc(value: str) -> datetime:
+    """Parse the manifest's `refit_time_utc`, which must be an ISO 8601 time with offset +00:00.
+
+    Args:
+        value: The manifest's `refit_time_utc` string.
+
+    Returns:
+        The refit time, timezone-aware, in UTC.
+
+    Raises:
+        ValueError: If `value` is not an ISO 8601 time, or carries no UTC offset or a non-zero one.
+    """
+    msg = f"bundle refit_time_utc is {value!r}; it must be a UTC time ending in +00:00 or Z"
+    try:
+        refit_time = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(msg) from error
+    if refit_time.utcoffset() != timedelta(0):
+        raise ValueError(msg)
+    return refit_time
+
+
 def read_bundle_header(*, path: Path, kind: str) -> BundleHeader:
     """Read the manifest and `config.json` of the bundle in directory `path`.
 
@@ -78,7 +101,8 @@ def read_bundle_header(*, path: Path, kind: str) -> BundleHeader:
 
     Raises:
         ValueError: If the format version is not `BUNDLE_FORMAT_VERSION`, the manifest does not
-            hold exactly one component, or the component's kind is not `kind`.
+            hold exactly one component, the component's kind is not `kind`, or `refit_time_utc`
+            is not a UTC time with its offset.
         KeyError: If the manifest lacks a key this function reads.
         FileNotFoundError: If `manifest.json` or `config.json` is missing.
     """
@@ -98,7 +122,7 @@ def read_bundle_header(*, path: Path, kind: str) -> BundleHeader:
         model_release=int(manifest["model_release"]),
         research_commit=str(manifest["research_git"]["commit"]),
         refit_month=str(manifest["refit_month"]),
-        refit_time_utc=datetime.fromisoformat(manifest["refit_time_utc"]),
+        refit_time_utc=_parse_refit_time_utc(manifest["refit_time_utc"]),
     )
     return BundleHeader(
         component_name=component_name,
