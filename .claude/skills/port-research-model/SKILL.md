@@ -40,11 +40,13 @@ test against.** Production rebuilds every input column from its own `nwp` and
 `cleaned_power_time_series` tables, so the golden tests are where a difference between research's
 input columns and production's shows up.
 
-**The two served packages are worked examples, not templates.** `packages/solar_forecaster/` serves
-Solar farm neural net v1, which reads weather only and falls back on a climatology table.
+**The three served packages are worked examples, not templates.** `packages/solar_forecaster/`
+serves Solar farm neural net v1, which reads weather only and falls back on a climatology table.
+`packages/wind_forecaster/` serves Wind farm neural net v2, which reads weather only and was trained
+with missing weather, so it masks the rows whose weather is missing instead of falling back.
 `packages/substation_demand_forecaster/` serves Primary substation neural net v1, which reads
-weather and cleaned power. Read the solar package first, because it is the smaller of the two and
-has no power input. Where copying a design from either package would break a
+weather and cleaned power. Read the solar or wind package first, because each is smaller than the
+demand package and has no power input. Where copying a design from either package would break a
 [design principle](https://openclimatefix.github.io/nged-substation-forecast/design-philosophy/design-principles/),
 raise the design with the maintainer in the plan instead of copying it.
 
@@ -128,8 +130,10 @@ leaves a Sentry event naming the cause.
   `refit_time_utc`);
 - `weather`: `None` for a forecaster that reads no weather, or else a `WeatherNeeds` holding the
   `nwp` `columns`, the sites' H3 `cells`, `oldest_run_days` (how many days of older runs to read),
-  and `fallback`, the noun phrase the degradation messages use for what replaces missing weather
-  ("the climatology table" or "training-mean weather");
+  and two whole sentences that end the shared degradation messages:
+  `day_run_missing_sentence`, which says what replaces weather that the run used does not reach or
+  that no usable run supplies, and `day_run_incomplete_sentence`, which says what the forecaster
+  does with a run that has faults;
 - `sites`: a `ServedSites` frame with `time_series_id`, `capacity_mw`, `unit` (`MW` or `MVA`), and
   `max_fraction_of_capacity` (null for no upper bound);
 - `power_window(nwp_init_time)`: the window `(lo, hi]` of cleaned power to read, or `None`;
@@ -157,10 +161,12 @@ bundle. Work in this order:
     - the research environment's `torch`, `holidays`, and `pvlib` versions, which must match this
       repository's lockfile as [the library check](#bundle-and-manifest) compares them;
     - the fallback for weather that no run covers: the solar bundle carries a climatology table,
-      and the Primary substation forecast takes the training mean.
+      the Primary substation forecast takes the training mean, and the wind neural network was
+      trained with missing weather, so its bundle carries a fill value per weather input and a
+      wider spread for masked rows.
       [Issue 1776 (Train the weather-to-power neural networks to forecast with missing weather
       input)](https://github.com/openclimatefix/nged-substation-forecast/issues/1776) may replace
-      both fallbacks.
+      the other two fallbacks the same way.
 
 2. **Research exports the bundle**, with its `README.md`, its `reference_check.py`, and golden
    fixtures at several origins: at least one origin with a missing input, and a weekend or a
@@ -187,7 +193,7 @@ bundle. Work in this order:
 
 **A bundle is a format-2 directory whose `manifest.json` names exactly one component.**
 `forecaster_common.bundle.read_bundle_header` reads these fields, and raises `KeyError` for any
-one of them that is absent, which both packages' loaders turn into a `ValueError`:
+one of them that is absent, which every package's loader turns into a `ValueError`:
 
 - `bundle_format_version`: the string `"2"`;
 - `components`: one entry, whose `kind` is the package's `KIND` constant, for example
@@ -244,10 +250,10 @@ fixtures:**
   `raw__` columns. The script does not rebuild the `raw__` columns, so only production's golden
   test checks production's input columns.
 
-**Read the two existing loaders, not memory, before telling research what a bundle needs**, because
+**Read the existing loaders, not memory, before telling research what a bundle needs**, because
 the shape of the bundle's files is whatever each package's `bundle.py` reads.
 
-**Each package maps its own site file to `ServedSites`, because the two site files name the H3 cell
+**Each package maps its own site file to `ServedSites`, because the site files name the H3 cell
 and the capacity differently.** A shared site-file reader is worth writing only once research
 exports one site-file schema.
 
@@ -269,25 +275,25 @@ it checks the export against this repository's lockfile.
 ## The names a deployment carries, and the two that are stored
 
 **Every name a deployment carries comes from its registry entry, and two of those names are stored
-on the forecast rows forever.** The names of the two existing deployments show the pattern:
+on the forecast rows forever.** The names of the three existing deployments show the pattern:
 
-| Name | Where it is used | Primary substation | Solar farm |
-|---|---|---|---|
-| Prose name | docs, PRs, docstrings | Primary substation neural net v1 | Solar farm neural net v1 |
-| Bundle `kind` | `manifest.json`, the package's `KIND` | `primary_substation_nn_v1` | `solar_farm_nn_v1` |
-| `LiveForecaster.name` | bundles subdirectory, `verify_bundle.py` argument | `primary_substation` | `solar_farm` |
-| `asset_name` | asset, `<asset>_job`, `<asset>_schedule` | `live_primary_substation_forecasts` | `live_solar_forecasts` |
-| Rerun sensor (derived) | `rerun_<asset>_on_the_day_run` | `rerun_live_primary_substation_forecasts_on_the_day_run` | `rerun_live_solar_forecasts_on_the_day_run` |
-| Monitor slug (derived) | the Sentry cron monitor, the asset name in kebab case | `live-primary-substation-forecasts` | `live-solar-forecasts` |
-| Fingerprint root (derived) | `nged-<monitor slug>-degraded` | `nged-live-primary-substation-forecasts-degraded` | `nged-live-solar-forecasts-degraded` |
-| `experiment_name` (stored) | every row's `experiment_name` | `primary_substation_demand_forecaster` | `solar_farm_forecaster` |
-| `model_name` (stored) | every row's `power_fcst_model_name`, the package's `MODEL_NAME` | `substation_demand_forecaster` | `solar_forecaster` |
+| Name | Where it is used | Primary substation | Solar farm | Wind farm |
+|---|---|---|---|---|
+| Prose name | docs, PRs, docstrings | Primary substation neural net v1 | Solar farm neural net v1 | Wind farm neural net v2 |
+| Bundle `kind` | `manifest.json`, the package's `KIND` | `primary_substation_nn_v1` | `solar_farm_nn_v1` | `wind_farm_nn_v2` |
+| `LiveForecaster.name` | bundles subdirectory, `verify_bundle.py` argument | `primary_substation` | `solar_farm` | `wind_farm` |
+| `asset_name` | asset, `<asset>_job`, `<asset>_schedule` | `live_primary_substation_forecasts` | `live_solar_forecasts` | `live_wind_forecasts` |
+| Rerun sensor (derived) | `rerun_<asset>_on_the_day_run` | `rerun_live_primary_substation_forecasts_on_the_day_run` | `rerun_live_solar_forecasts_on_the_day_run` | `rerun_live_wind_forecasts_on_the_day_run` |
+| Monitor slug (derived) | the Sentry cron monitor, the asset name in kebab case | `live-primary-substation-forecasts` | `live-solar-forecasts` | `live-wind-forecasts` |
+| Fingerprint root (derived) | `nged-<monitor slug>-degraded` | `nged-live-primary-substation-forecasts-degraded` | `nged-live-solar-forecasts-degraded` | `nged-live-wind-forecasts-degraded` |
+| `experiment_name` (stored) | every row's `experiment_name` | `primary_substation_demand_forecaster` | `solar_farm_forecaster` | `wind_farm_forecaster` |
+| `model_name` (stored) | every row's `power_fcst_model_name`, the package's `MODEL_NAME` | `substation_demand_forecaster` | `solar_forecaster` | `wind_forecaster` |
 
 **Follow the solar column for a new port.** The Primary substation package name,
 `substation_demand_forecaster`, breaks the pattern, and stays because the package's `MODEL_NAME`,
-which is stored as `power_fcst_model_name`, equals the package name. By the solar pattern, a wind
-port takes the kind `wind_farm_nn_v1`, the package and model name `wind_forecaster`, the entry name
-`wind_farm`, the experiment name `wind_farm_forecaster`, and the asset `live_wind_forecasts`.
+which is stored as `power_fcst_model_name`, equals the package name. The wind kind ends in `v2`,
+not `v1`, because an earlier wind bundle that production never served already took
+`wind_farm_nn_v1` with a different list of inputs.
 Neither loader accepts an older name for a manifest key or a `config.json` key, or an older kind
 string: a bundle exported with one fails to load with a `ValueError`. Settle every name before the
 release export.
@@ -331,32 +337,35 @@ the tests, and the docs.** In order:
 
     **Look for an existing helper before writing a weather expression.** A weather input that two
     forecasters need lives in `forecaster_common`, as `sun_position`, `nwp_ens_processing`, and
-    `mixture_quantiles` already do. Both served packages define the 10 m wind-component names for
-    themselves, so a third forecaster that needs the names moves them to `forecaster_common`.
+    `mixture_quantiles` already do. `forecaster_common.nwp_ens_processing` holds the wind-component
+    names: `WIND_COMPONENTS_10M`, the 10 m pair the solar and demand forecasters read, and
+    `WIND_COMPONENT_COLUMNS`, the four 10 m and 100 m components the wind forecaster reads.
     `weather_utils.wind.wind_feature_expressions` derives wind speed and bearing at 10 m or 100 m,
     and casts both to Float32, which may not match research's last digits. Decide in the plan
     whether to reuse `wind_feature_expressions`.
 
-    **A forecaster with a climatology fallback follows the solar pattern:** `WeatherNeeds.fallback`
-    is `"the climatology table"`, and a check like `climatology_rows` reports the half-hours that
-    took the table although a weather run covered them. `solar_forecaster/serving.py` keys the
-    check, and `solar_forecaster/degradation.py` computes the half-hours and writes the message.
-    Whether to move a climatology reader and its check to `forecaster_common` when a second
-    forecaster needs them is a decision for the maintainer.
+    **A forecaster with a climatology fallback follows the solar pattern:** its
+    `day_run_missing_sentence` says that the forecast used the climatology table, and a check like
+    `climatology_rows` reports the half-hours that took the table although a weather run covered
+    them. `solar_forecaster/serving.py` keys the check, and `solar_forecaster/degradation.py`
+    computes the half-hours and writes the message. Whether to move a climatology reader and its
+    check to `forecaster_common` when a second forecaster needs them is a decision for the
+    maintainer.
 
 2. **The registry entry** in `defs/forecasters.py`, with a full `description`. The description is
    the operator's documentation in the Dagster UI: what the asset reads and writes, when it runs,
-   one bullet per degradation kind, and what raises, as the two existing descriptions do. `deps`
+   one bullet per degradation kind, and what raises, as the existing descriptions do. `deps`
    lists `ecmwf_ens` for a forecaster that reads weather, and `clean_nged_power_data` for a
    forecaster that reads power. Listing `ecmwf_ens` also gives the entry its rerun sensor.
 
 3. **The lists that enumerate bundles**, which nothing derives from the registry:
     - `ENTRIES` in `scripts/deploy/build_and_verify_image.sh`
-      (`test_the_script_and_the_tag_script_cover_exactly_the_registry_entries` fails if `ENTRIES`
-      differs from the registry, or if `_image_tag.sh` does not name every entry);
-    - `image_tag` in `scripts/deploy/_image_tag.sh`, whose tag `<commit>-d<release>-s<release>`
-      gains a letter and a release for the new bundle, and the description of that tag in the header
-      of `scripts/deploy/push_and_deploy_image.sh`;
+      (`test_the_script_covers_exactly_the_registry_entries` fails if `ENTRIES` differs from the
+      registry);
+    - `image_tag` in `scripts/deploy/_image_tag.sh`, whose tag
+      `<commit>-d<release>-s<release>-w<release>` gains a letter and a release for the new bundle
+      (`tests/test_image_tag.py` fails until the tag names every entry's release), and the
+      description of that tag in the header of `scripts/deploy/push_and_deploy_image.sh`;
     - the entry names listed in the `Dockerfile` comment, in the `bundles_path` description in
       `packages/contracts/src/contracts/settings.py`, in the docstring of `verify_bundle.py`, and in
       `scripts/README.md`. Grep the repository for `solar_farm` to find any other list.
@@ -370,17 +379,15 @@ the tests, and the docs.** In order:
     - the new asset in the production set of `tests/test_asset_layer_tags.py`, and the new monitor
       slug in `test_the_monitor_slugs_are_the_ones_sentry_already_watches` in
       `tests/test_forecasters.py`;
-    - a third stub bundle in `_run` in `tests/test_build_and_verify_image.py`, which builds stub
-      bundles for `primary_substation` and `solar_farm` only;
-    - the new bundle in `_bundles` in `tests/test_image_tag.py`, which writes bundles for
-      `primary_substation` and `solar_farm` only;
+    - no edit to `tests/test_build_and_verify_image.py` or `tests/test_image_tag.py`: both loop over
+      `LIVE_FORECASTERS`, so the registry entry adds the new bundle's cases;
     - a case in `tests/test_verify_bundle.py` for the new manifest's library fields;
     - a golden test, `tests/test_<package>_golden.py`, as in [Golden tests](#golden-tests).
 
-5. **The docs, and the descriptions in code that name both served forecasts.** Grep the whole
+5. **The docs, and the descriptions in code that name every served forecast.** Grep the whole
    repository, not only `docs/`, for the asset name (`live_solar_forecasts`), the monitor slug
    (`live-solar-forecasts`), and the entry name (`solar_farm`), because some files name only one of
-   the three. The files that name both served forecasts are:
+   the three. The files that name every served forecast are:
     - `docs/live_service/operations.md`: the new asset in "The schedules", and a section for the
       new daily forecast holding its degradation table, a subsection saying how installing the
       new bundle differs from the Primary substation steps, and a released-bundles table whose
@@ -390,21 +397,21 @@ the tests, and the docs.** In order:
     - `docs/architecture/production-deployment.md`: a section for the new forecast;
     - `docs/architecture/overview.md`, which lists the live assets;
     - `docs/design-philosophy/inherent-stability.md`, which names the cron monitors' slugs;
-    - `docs/architecture/why-dagster-not-airflow.md`, which names both rerun sensors;
+    - `docs/architecture/why-dagster-not-airflow.md`, which names every rerun sensor;
     - the description of `Settings.sentry_monitor_forecasts` in
-      `packages/contracts/src/contracts/settings.py`, which names both asset names;
-    - the error message in `scripts/deploy/push_and_deploy_image.sh` that says the tag holds "both
-      bundles' releases";
+      `packages/contracts/src/contracts/settings.py`, which names every asset;
     - the assets list and the packages table in `CLAUDE.md`;
     - `docs/roadmap/live-service.md`, if the page names the forecast type's status.
 
     **The package `README.md` maps the production neural network to its training code.** The README
     gives the prose name, says the research repository trains the neural network, and links the
     released-bundles table, which maps each `model_release` to its refit month, refit time, research
-    experiments, and research commit. The two tables are
+    experiments, and research commit. The three tables are
     [Released bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-bundles)
-    for the Primaries and
-    [Released solar bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-solar-bundles).
+    for the Primaries,
+    [Released solar bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-solar-bundles),
+    and
+    [Released wind bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-wind-bundles).
 
 6. **After the first production run:**
     - check the run's metadata in the Dagster UI: `n_rows`, `n_time_series`, `nwp_init_time`,

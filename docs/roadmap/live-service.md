@@ -81,8 +81,10 @@ health](engineering-health.md#scientific-rigor-tests-and-cleanup).*
 
 ## Live forecast assets
 
-**The design gives each time-series type a live Dagster asset of its own. One live forecast asset
-exists: `live_primary_substation_forecasts`, for the 16 Primary substations.** Each live asset owns
+**The design gives each time-series type a live Dagster asset of its own. Three live forecast
+assets exist: `live_primary_substation_forecasts` for the 16 Primary substations,
+`live_solar_forecasts` for the metered solar farms, and `live_wind_forecasts` for the metered wind
+farms.** Each live asset owns
 its partitions and its schedule, and writes `fold_id="live"` rows to `power_forecasts`. The helpers
 a live asset reuses sit in neutral modules: `write_power_forecasts` in the `delta_store` package,
 and the backfill-age rule `_is_too_old_to_retry` in `defs/assets.py`, beside `ecmwf_ens`.
@@ -309,8 +311,8 @@ provides one.
 > ([#63](https://github.com/openclimatefix/nged-substation-forecast/issues/63)). The failure hook
 > and the laptop/production environment split are built and documented in [Send telemetry to
 > Sentry](../architecture/production-deployment.md#send-telemetry-to-sentry).
-> The missed-check-in alarm is built too: `live_primary_substation_forecasts` checks in to a
-> Sentry cron monitor after each day's forecast. Sentry raises a missed check-in when no check-in
+> The missed-check-in alarm is built too: each live forecast asset checks in to a Sentry cron
+> monitor of its own after each day's forecast. Sentry raises a missed check-in when no check-in
 > has arrived by 17:00 UTC (see [Setting up Sentry
 > telemetry](../live_service/sentry.md#the-daily-forecast-check-in)). This
 > section keeps the *why* — the design rationale for alerting on absence from outside the

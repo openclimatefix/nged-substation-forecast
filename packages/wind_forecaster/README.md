@@ -11,6 +11,10 @@ research repository. The package takes the interpolation and summary of the ECMW
 members and the mixture quantile read-out from `forecaster_common`, and the wind speed and bearing
 from `weather_utils`.
 
+The [released wind bundles](https://openclimatefix.github.io/nged-substation-forecast/live_service/operations/#released-wind-bundles)
+table in the operations guide maps each release to the research experiments and the research commit
+that trained the release.
+
 **One neural network serves every half-hour, missing weather included.** The neural network was
 trained with some weather masked, so a half-hour whose weather the run in use does not supply is a
 masked row: its weather inputs take the bundle's fill values, its `masked` input is 1.0, and its

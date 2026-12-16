@@ -177,12 +177,13 @@ git rev-parse --short=8 HEAD
 ```
 
 An uncommitted change would be built into the image under the tag of a commit that does not contain
-the change. The build never contacts MLflow. The image carries two trained neural networks, each as
-a bundle: the Primary substation neural net v1 and the Solar farm neural net v1. The build copies
-each bundle from one bundles directory you name in [Step 4](#step-4-build-and-verify-the-image).
-Have the directory ready. It holds one subdirectory, or one symlink to a directory, for each
-forecaster: `primary_substation` and `solar_farm`. Each is the bundle the research repository
-exported for the month, the directory holding the bundle's `manifest.json`.
+the change. The build never contacts MLflow. The image carries three trained neural networks, each
+as a bundle: the Primary substation neural net v1, the Solar farm neural net v1, and the Wind farm
+neural net v2. The build copies each bundle from one bundles directory you name in [Step
+4](#step-4-build-and-verify-the-image). Have the directory ready. It holds one subdirectory, or one
+symlink to a directory, for each forecaster: `primary_substation`, `solar_farm`, and `wind_farm`.
+Each is the bundle the research repository exported for the month, the directory holding the
+bundle's `manifest.json`.
 
 ## Step 4 — Build and verify the image
 
@@ -193,9 +194,9 @@ scripts/deploy/build_and_verify_image.sh <bundles-dir>
 ```
 
 `<bundles-dir>` is the bundles directory from [Step 3](#step-3-check-out-the-commit-to-deploy),
-holding the `primary_substation` and `solar_farm` bundles. Everything else is derived. The script
-needs `jq`, which reads each bundle's `manifest.json` to derive the image tag, and `rsync`, which
-copies the bundles into a staging directory.
+holding the `primary_substation`, `solar_farm`, and `wind_farm` bundles. Everything else is derived.
+The script needs `jq`, which reads each bundle's `manifest.json` to derive the image tag, and
+`rsync`, which copies the bundles into a staging directory.
 
 The script always builds for **linux/arm64**, whatever the host is, because the deployment is ARM
 end-to-end: the Fargate task definition declares ARM64 ([Step
@@ -209,12 +210,12 @@ than native but correct.** The script checks the emulator is registered and prin
 the one-time fix (`docker run --privileged --rm tonistiigi/binfmt --install arm64`) if it isn't.
 
 The script builds the image tagged `nged-forecast:<tag>`, where `<tag>` is
-`<commit>-d<demand model_release>-s<solar model_release>`: the short git commit hash, then the
-`model_release` from the manifest of the demand bundle and of the solar bundle, as in
-`13932888-d1-s2`. Every refit raises its bundle's `model_release` by one, so a monthly refit with no
-code change gets a new tag. The script exits with status 2 if either manifest lacks
-`model_release`. The image holds the bundles at `/app/bundles/<entry>`, without their fixtures and
-PyTorch checkpoints, and sets `BUNDLES_PATH` to `/app/bundles`.
+`<commit>-d<demand model_release>-s<solar model_release>-w<wind model_release>`: the short git
+commit hash, then the `model_release` from the manifest of the demand bundle, the solar bundle, and
+the wind bundle, as in `13932888-d1-s2-w0`. Every refit raises its bundle's `model_release` by
+one, so a monthly refit with no code change gets a new tag. The script exits with status 2 if any
+manifest lacks `model_release`. The image holds the bundles at `/app/bundles/<entry>`, without
+their fixtures and PyTorch checkpoints, and sets `BUNDLES_PATH` to `/app/bundles`.
 
 The script then runs two checks inside the image, both with `--network=none`:
 
@@ -1268,9 +1269,11 @@ daemons with green heartbeats.
    Backfill those 13 partitions from the UI before turning the forecast schedules on, so the first
    scheduled forecast does not run on a partial history.
 4. **UI → Automation**: switch on `power_time_series_and_metadata_schedule`, `ecmwf_ens_schedule`,
-   `live_primary_substation_forecasts_schedule`, and `live_solar_forecasts_schedule`, and the
-   sensors `rerun_live_primary_substation_forecasts_on_the_day_run` and
-   `rerun_live_solar_forecasts_on_the_day_run`, each of which reruns today's forecast when the day's
+   `live_primary_substation_forecasts_schedule`, `live_solar_forecasts_schedule`, and
+   `live_wind_forecasts_schedule`, and the sensors
+   `rerun_live_primary_substation_forecasts_on_the_day_run`,
+   `rerun_live_solar_forecasts_on_the_day_run`, and `rerun_live_wind_forecasts_on_the_day_run`, each
+   of which reruns today's forecast when the day's
    ENS run lands after the forecast was written. Schedule and sensor state live in Postgres,
    so switching them on is a one-time action — it survives restarts and reboots. From then on each
    asset is kept fresh by its own schedule.
@@ -1281,7 +1284,9 @@ daemons with green heartbeats.
    `missing_history_runs`. The rows land in `s3://nged-forecast-delivery/data/power_forecasts`.
    Then materialise the latest `live_solar_forecasts` partition. The run's metadata should show
    `n_rows` equal to 671 times `n_time_series`, an `nwp_init_time` at 00:00 UTC on the partition's
-   day, and `n_climatology_rows` 0.
+   day, and `n_climatology_rows` 0. Then materialise the latest `live_wind_forecasts` partition.
+   The run's metadata should show `n_rows` equal to 671 times `n_time_series`, an `nwp_init_time`
+   at 00:00 UTC on the partition's day, and `n_masked_rows` 0.
 6. **Check the asset checks**: in the UI's Checks view, `power_data_is_fresh`,
    `cleaned_power_keeps_up_with_raw`, `power_sign_repair_matches_expected_readings` ([series 28's
    sign
@@ -1292,8 +1297,8 @@ daemons with green heartbeats.
    bring all four services back unattended. The UI comes back over Tailscale with run history
    intact.
 8. **Leave it running for several days**: a power ingest lands every hour, a fresh NWP ingest
-   after each daily 00Z publication, and a Primary substation forecast and a solar forecast soon
-   after 12:00 UTC each day; check Cost Explorer against the [cost model](../architecture/aws-costs.md#v1-32-time-series).
+   after each daily 00Z publication, and a Primary substation forecast, a solar forecast, and a wind
+   forecast soon after 12:00 UTC each day; check Cost Explorer against the [cost model](../architecture/aws-costs.md#v1-32-time-series).
 
 If a run gets missed (box down, failed run), backfill it from the same UI — [Operating the live
 service: Backfilling a missed partition](operations.md#backfilling-a-missed-partition).
