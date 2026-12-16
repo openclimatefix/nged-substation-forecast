@@ -87,6 +87,8 @@ The provisional bundle for the shape of the arithmetic is the copy of experiment
 
 PR 1779 (open) holds `forecaster_common/mixture_quantiles.py` (`std_scale`), `ml_core/features/_nwp.py` and `forecaster_common/nwp_ens_processing.py` (`pchip_wind_components`), the SciPy dev dependency, and `uv.lock`. This PR holds the rest.
 
+- **Shared move (risk 5):** `WIND_COMPONENTS` and the wind-component set-up of the `upsample_members` call move from `solar_forecaster/inputs.py` and `substation_demand_forecaster/ens_summary.py` into `forecaster_common`, and both packages import them. The solar and demand golden tests stay green, and this is the only edit to those two packages.
+
 - **`packages/wind_forecaster/`** (new, modelled on `packages/solar_forecaster/`): `pyproject.toml`, `README.md`, tests, and `src/wind_forecaster/`:
   - `__init__.py`: `MODEL_NAME = "wind_forecaster"`.
   - `bundle.py`: `KIND`, the recipe constants the code implements, `WindFarmBundle`, and `load_bundle`, which calls `read_bundle_header`, checks every constant with `check`, and reads every file once into a frozen dataclass. A missing key or file becomes `ValueError`.
