@@ -224,6 +224,13 @@ sensor `rerun_live_solar_forecasts_on_the_day_run` can send a second. Both monit
 configuration, because both assets run at 12:00 UTC with the same retries, so everything below
 applies to both monitors.
 
+**Each monitor's slug is its asset's name with every underscore replaced by a hyphen.** The slug
+comes from `LiveForecaster.monitor_slug` in `src/nged_substation_forecast/defs/forecasters.py`, so
+the asset `live_solar_forecasts` checks in to `live-solar-forecasts`, and each new entry in the
+registry `LIVE_FORECASTERS` checks in to a monitor of its own. The same slug names the root of the
+asset's degradation fingerprint, `nged-<monitor slug>-degraded`, which the end of this section
+describes.
+
 **The monitor's settings come from the code, and the first check-in creates the monitor.** Each
 check-in carries `FORECAST_MONITOR_CONFIG` from `nged_substation_forecast._sentry`. Sentry creates
 the monitor from that configuration, or updates the existing monitor to match:
@@ -246,9 +253,10 @@ definition. Set who is told about a missed check-in on each monitor's page, as s
 describes.
 
 **Each forecast asset's degradation events share one fingerprint root, `nged-<monitor slug>-degraded`.**
-For example, `live_solar_forecasts` uses `nged-live-solar-forecasts-degraded`. The event adds the
-kind of degradation and the Sentry environment to the root, so a fault that repeats every day stays
-one Sentry issue per kind and environment.
+`LiveForecaster.degraded_fingerprint` builds the root from the monitor slug described earlier in
+this section. For example, `live_solar_forecasts` uses `nged-live-solar-forecasts-degraded`. The
+event adds the kind of degradation and the Sentry environment to the root, so a fault that repeats
+every day stays one Sentry issue per kind and environment.
 
 **Only production sends check-ins.** A backfill of a past day sends none, because the check-in says
 that the service is alive today. `SENTRY_MONITOR_FORECASTS` defaults to `false`, so a laptop sends

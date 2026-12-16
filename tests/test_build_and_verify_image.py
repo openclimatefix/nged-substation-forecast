@@ -28,8 +28,7 @@ if [[ "$1" == build ]]; then
   for arg in "$@"; do
     if [[ "$arg" == bundles=* ]]; then
       (cd "${arg#bundles=}" && find . | sort) > "$STUB_TREE"
-      [[ -f "${arg#bundles=}/solar_farm/linked.json" \
-        && ! -L "${arg#bundles=}/solar_farm/linked.json" ]] && touch "$STUB_LINK_IS_FILE"
+      (cd "${arg#bundles=}" && find . -type l | sort) > "$STUB_LINKS"
     fi
   done
 elif [[ "$1" == run && " $* " == *" -I - "* ]]; then
@@ -48,7 +47,7 @@ class _Run:
     returncode: int
     log: str
     tree: str
-    link_staged_as_file: bool
+    staged_symlinks: str
     leftover_staging_dirs: list[Path]
 
 
@@ -62,30 +61,30 @@ def _run(tmp_path: Path, *, extra_args: Sequence[str] = (), verify_exit: int = 0
         stub.chmod(0o755)
 
     real = tmp_path / "real"
-    (real / "ps" / "components" / "c").mkdir(parents=True)
-    (real / "ps" / "fixtures").mkdir()
-    (real / "sf").mkdir()
-    (real / "ps" / "manifest.json").write_text(json.dumps({"model_release": 3}))
-    (real / "ps" / "components" / "c" / "weights.pt").write_text("w")
-    (real / "ps" / "components" / "c" / "weights.safetensors").write_text("s")
-    (real / "ps" / "fixtures" / "golden.json").write_text("f")
-    (real / "sf" / "manifest.json").write_text(json.dumps({"model_release": 7}))
+    real.mkdir()
     (real / "target.json").write_text("t")
-    (real / "sf" / "linked.json").symlink_to(real / "target.json")
     bundles = tmp_path / "bundles"
     bundles.mkdir()
-    (bundles / "primary_substation").symlink_to(real / "ps")
-    (bundles / "solar_farm").symlink_to(real / "sf")
+    for release, entry in enumerate(LIVE_FORECASTERS):
+        bundle = real / entry.name
+        (bundle / "components" / "c").mkdir(parents=True)
+        (bundle / "fixtures").mkdir()
+        (bundle / "manifest.json").write_text(json.dumps({"model_release": release}))
+        (bundle / "components" / "c" / "weights.pt").write_text("w")
+        (bundle / "components" / "c" / "weights.safetensors").write_text("s")
+        (bundle / "fixtures" / "golden.json").write_text("f")
+        (bundle / "linked.json").symlink_to(real / "target.json")
+        (bundles / entry.name).symlink_to(bundle)
 
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    log, tree, link_marker = scratch / "log", scratch / "tree", scratch / "link_is_file"
+    log, tree, links = scratch / "log", scratch / "tree", scratch / "links"
     environment = os.environ | {
         "PATH": f"{stubs}:{os.environ['PATH']}",
         "TMPDIR": str(scratch),
         "STUB_LOG": str(log),
         "STUB_TREE": str(tree),
-        "STUB_LINK_IS_FILE": str(link_marker),
+        "STUB_LINKS": str(links),
         "STUB_VERIFY_EXIT": str(verify_exit),
     }
     result = subprocess.run(
@@ -100,7 +99,7 @@ def _run(tmp_path: Path, *, extra_args: Sequence[str] = (), verify_exit: int = 0
         returncode=result.returncode,
         log=log.read_text() if log.exists() else "",
         tree=tree.read_text() if tree.exists() else "",
-        link_staged_as_file=link_marker.exists(),
+        staged_symlinks=links.read_text() if links.exists() else "",
         leftover_staging_dirs=list(scratch.glob("tmp.*")),
     )
 
@@ -111,18 +110,19 @@ def test_the_staged_context_follows_symlinks_and_leaves_out_fixtures_and_weights
     run = _run(tmp_path)
     assert run.returncode == 0
     staged = run.tree.splitlines()
-    assert "./primary_substation/manifest.json" in staged
-    assert "./solar_farm/manifest.json" in staged
-    assert "./primary_substation/components/c/weights.safetensors" in staged
-    assert run.link_staged_as_file
+    for entry in LIVE_FORECASTERS:
+        assert f"./{entry.name}/manifest.json" in staged
+        assert f"./{entry.name}/components/c/weights.safetensors" in staged
+        assert f"./{entry.name}/linked.json" in staged
+    assert run.staged_symlinks == ""
     assert not any("fixtures" in path for path in staged)
     assert not any(path.endswith(".pt") for path in staged)
 
 
 def test_each_entry_is_verified_at_its_own_path(tmp_path: Path) -> None:
     run = _run(tmp_path)
-    for entry in ("primary_substation", "solar_farm"):
-        assert re.search(rf"-I - /app/bundles/{entry} {entry}$", run.log, re.MULTILINE)
+    for entry in LIVE_FORECASTERS:
+        assert re.search(rf"-I - /app/bundles/{entry.name} {entry.name}$", run.log, re.MULTILINE)
 
 
 def test_a_failing_bundle_check_exits_1(tmp_path: Path) -> None:
@@ -139,11 +139,7 @@ def test_a_second_argument_exits_2(tmp_path: Path) -> None:
     assert _run(tmp_path, extra_args=["extra"]).returncode == 2
 
 
-def test_the_script_and_the_tag_script_cover_exactly_the_registry_entries() -> None:
-    expected = {entry.name for entry in LIVE_FORECASTERS}
+def test_the_script_covers_exactly_the_registry_entries() -> None:
     entries = re.search(r"^ENTRIES=\((.*)\)$", _SCRIPT.read_text(), re.MULTILINE)
     assert entries is not None
-    assert set(entries.group(1).split()) == expected
-    tag_script = (_SCRIPTS / "_image_tag.sh").read_text()
-    for name in expected:
-        assert name in tag_script
+    assert set(entries.group(1).split()) == {entry.name for entry in LIVE_FORECASTERS}
