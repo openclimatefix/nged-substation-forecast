@@ -14,11 +14,18 @@ import pytest
 from _nwp_test_data import nwp_records, write_test_nwp
 from _wind_farm_nn_v2_bundle_test_data import CELLS, wind_run_records, write_wind_bundle
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
-from dagster import DagsterInstance, materialize
+from dagster import (
+    AssetMaterialization,
+    DagsterInstance,
+    RunRequest,
+    build_sensor_context,
+    materialize,
+)
 from wind_forecaster.inputs import FORECAST_HALF_HOURS
 from wind_forecaster.serving import DAY_RUN_INCOMPLETE_SENTENCE, DAY_RUN_MISSING_SENTENCE
 
 from nged_substation_forecast.defs import _live_forecast as live
+from nged_substation_forecast.defs import schedules
 from nged_substation_forecast.defs.live_forecast_assets import LIVE_FORECAST_ASSETS
 
 pytestmark = pytest.mark.integration
@@ -167,18 +174,62 @@ def test_with_no_usable_run_every_row_is_masked(
     assert "day_run_incomplete" not in _kinds(degradations)
 
 
-def test_a_missing_member_masks_every_row_and_the_message_says_so(
+def test_a_missing_member_masks_every_row_and_stamps_no_run(
     env: dict[str, Path], dagster_instance: DagsterInstance, degradations: list[dict[str, Any]]
 ) -> None:
     write_test_nwp(str(env["nwp"]), wind_run_records(_DAY, members=tuple(range(50))))
     metadata = _materialize(dagster_instance)
 
     rows = pl.read_delta(str(env["forecasts"]))
-    assert (rows["nwp_init_time"] == _DAY).all()
+    assert rows["nwp_init_time"].is_null().all()
+    assert metadata["nwp_init_time"] == "none"
     assert metadata["n_masked_rows"] == 3 * FORECAST_HALF_HOURS
     assert _kinds(degradations) == ["day_run_incomplete"]
     message = _message(degradations, "day_run_incomplete")
     assert message.endswith(DAY_RUN_INCOMPLETE_SENTENCE)
+
+
+def _without_one_member_at_3_hours(records: list[dict]) -> list[dict]:
+    """Drop member 0's row at the run's 3-hour step in the first farm's cell."""
+    return [
+        record
+        for record in records
+        if not (
+            record["valid_time"] - record["init_time"] == timedelta(hours=3)
+            and record["h3_index"] == CELLS[0]
+            and record["ensemble_member"] == 0
+        )
+    ]
+
+
+def test_one_member_missing_at_the_3_hour_step_stamps_no_run_and_the_sensor_reruns(
+    env: dict[str, Path],
+    dagster_instance: DagsterInstance,
+    degradations: list[dict[str, Any]],
+    checkins: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(live, "datetime", _Noon)
+    monkeypatch.setattr(schedules, "datetime", _Noon)
+    write_test_nwp(str(env["nwp"]), _without_one_member_at_3_hours(wind_run_records(_DAY)))
+    metadata = _materialize(dagster_instance)
+
+    rows = pl.read_delta(str(env["forecasts"]))
+    assert rows.height == 3 * FORECAST_HALF_HOURS
+    assert rows["nwp_init_time"].is_null().all()
+    _assert_valid_quantiles(rows)
+    assert metadata["nwp_init_time"] == "none"
+    assert metadata["n_masked_rows"] == 3 * FORECAST_HALF_HOURS
+    assert _kinds(degradations) == ["day_run_incomplete"]
+
+    dagster_instance.report_runless_asset_event(
+        AssetMaterialization(asset_key="ecmwf_ens", partition=_PARTITION)
+    )
+    wiring = schedules.LIVE_FORECAST_WIRING[_ASSET_NAME]
+    assert wiring.rerun_sensor is not None
+    request = wiring.rerun_sensor(build_sensor_context(instance=dagster_instance))
+    assert isinstance(request, RunRequest)
+    assert request.partition_key == _PARTITION
 
 
 @pytest.mark.parametrize(("partition_key", "served"), [("2026-03-31", False), ("2026-04-01", True)])

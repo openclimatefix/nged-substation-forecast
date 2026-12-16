@@ -139,7 +139,11 @@ def prepare_forecast(
 
     Returns:
         The `PreparedForecast`, with no input checks and no metadata, because the asset has
-        already run the shared weather checks. Its `run` runs the neural network.
+        already run the shared weather checks. Its `weather_init_time` is the chosen run, or
+        `None` when every row is masked, as when one member is missing at the run's 3-hour
+        step: a forecast that takes no weather from the chosen run does not use it, and
+        the null run on every row lets the rerun sensor see that the day's run was not used. Its
+        `run` runs the neural network.
 
     Raises:
         ValueError: If `weather` is `None`, which is a bug of ours.
@@ -156,7 +160,7 @@ def prepare_forecast(
     return PreparedForecast(
         checks={},
         metadata={},
-        weather_init_time=weather_init_time,
+        weather_init_time=None if matrix.masked.all() else weather_init_time,
         run=lambda: run_forecast(bundle=bundle, matrix=matrix),
     )
 

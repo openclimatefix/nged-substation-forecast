@@ -274,6 +274,12 @@ where the run supplies weather after the gap.** The research repository set this
 The neural network reads each half-hour on its own, but how well the neural network is calibrated
 after a gap inside a run is untested.
 
+**A wind forecast that takes no weather from the chosen run stamps a null `nwp_init_time` on every
+row.** A gap early enough in the run, such as one member missing from one cell at the 3-hour step,
+masks every half-hour, so the forecast uses no weather from the run, exactly as when no run is
+usable. The null `nwp_init_time` tells NGED that the forecast used no run, and the `none` in the run
+metadata lets the rerun sensor rerun today's forecast once a repaired run lands.
+
 ## Send telemetry to Sentry
 
 Sentry carries both "we broke" and "the weather feed is late", and they need different responses, so

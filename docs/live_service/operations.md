@@ -755,8 +755,11 @@ gives a masked row a wider mixture: on the bundle's windiest fixture run, maskin
 the mean width of the band from the 10th to the 90th percentile by about a third.
 
 **Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the ENS run the
-forecast's weather came from, as for the Primary substation forecast. `none` means no run in the 14
-runs read was usable, and every half-hour is a masked row. The metadata also gives `n_rows`,
+forecast's weather came from, as for the Primary substation forecast. `none` means the forecast took
+no weather from any run, and every half-hour is a masked row: either no run in the 14 runs read was
+usable, or a fault in the chosen run masked every half-hour, as one member missing from one cell at
+the run's 3-hour step does. The rows' `nwp_init_time` column is null in both cases, so the rerun
+sensor below reruns today's forecast once a repaired run lands. The metadata also gives `n_rows`,
 `n_time_series`, the bundle's `model_release`, `research_commit`, `refit_month`, and
 `n_masked_rows`, which counts the masked rows across all the farms. On a normal day
 `n_masked_rows` is 0.
@@ -777,7 +780,7 @@ events by kind. None of the three kinds stops the forecast:
 | Kind | What happened | What the asset did | What to do |
 |---|---|---|---|
 | `day_run_missing` | The day's 00Z run was not in the `nwp` table when the forecast ran, or had no rows after its 09:00 UTC native origin in the farms' H3 cells | Forecast at once from the freshest usable run from the 13 days before the day's run, whose date and age in missed runs the message names. A run k days old supplies no weather for the last k days of the forecast, so those 48 × k half-hours per farm are masked rows, with their lead measured from the day's 00Z run. With no usable run, every half-hour is a masked row, and the rows' `nwp_init_time` is null. Either way the forecast was written, and today's partition checked in | Recover the `ecmwf_ens` partition. For today, the rerun sensor then reruns the forecast; for a past day, materialise that day's `live_wind_forecasts` partition |
-| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | The asset masked every half-hour of every farm that ends after the last native step before the run's first missing step, and `n_masked_rows` counts those rows. A fault at the 360-hour step alone masks no half-hour | Chase Dynamical.org, then re-materialise the `ecmwf_ens` partition and then the `live_wind_forecasts` partition once the complete run is republished |
+| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | The asset masked every half-hour of every farm that ends after the last native step before the run's first missing step, and `n_masked_rows` counts those rows. A fault at the 360-hour step alone masks no half-hour. Where the faults mask every half-hour, the rows' `nwp_init_time` is null and the `nwp_init_time` metadata reads `none` | Chase Dynamical.org, then re-materialise the `ecmwf_ens` partition and then the `live_wind_forecasts` partition once the complete run is republished |
 | `bundle_stale` | The day's run falls 2 or more months after the wind bundle's refit month, or 1 month after it and after the 7th of the month | Forecast with the old bundle | [Install a current wind bundle](#installing-a-new-wind-bundle) |
 
 **Storage faults, report failures, and our own faults are handled as for the Primary substation

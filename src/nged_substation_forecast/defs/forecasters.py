@@ -175,8 +175,10 @@ that day's 00Z ENS run and the 13 daily runs before it from the ``nwp`` Delta ta
 which names the farms, and reads no power data, because the neural network has no power input. It
 writes to ``power_forecasts``, under ``experiment_name`` ``wind_farm_forecaster`` and ``fold_id``
 ``"live"``, with ``power_fcst_init_time`` at 12:00 UTC on the partition's day: 671 half-hours per
-farm. Each row's ``nwp_init_time`` names the ENS run the weather came from, and is null when no
-run is usable. A re-run replaces that ``power_fcst_init_time``'s rows.
+farm. Each row's ``nwp_init_time`` names the ENS run the weather came from. ``nwp_init_time`` is
+null when the forecast takes no weather from any run: when no run is usable, and when a fault in
+the chosen run masks every half-hour, as one member missing from one cell at the run's 3-hour step
+does. A re-run replaces that ``power_fcst_init_time``'s rows.
 
 **How it forecasts.** The weather comes from the freshest usable run initialised at or before the
 day's run, where a run is usable when it has at least one row after its own 09:00 UTC native
@@ -216,7 +218,9 @@ monitor ``live-wind-forecasts``, which alarms if no check-in arrives by 17:00 UT
   run, a missing cell, or a null, NaN, or infinite weather value, judged cell by cell. The asset
   masks every half-hour of every farm that ends after the last native step before the run's first
   missing step, and the report names the faults. A fault at the 360-hour step alone masks no
-  half-hour.
+  half-hour. Where the faults mask every half-hour, the rows' ``nwp_init_time`` is null and the
+  ``nwp_init_time`` metadata reads ``none``, so the rerun sensor reruns today's partition once a
+  repaired run lands.
 
 ``n_masked_rows`` in the output metadata counts the masked rows across every farm.
 
