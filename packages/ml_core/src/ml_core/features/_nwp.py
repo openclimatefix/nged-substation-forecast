@@ -156,9 +156,7 @@ def _upsample_nwp_to_half_hourly(
     interpolating polynomial (PCHIP) interpolation through native means placed at interval
     midpoints, evaluated at half-hour midpoints.
     Source-missing radiation windows stay null. Other numeric fields use point interpolation and
-    categories use forward fill; both can fill interior source nulls. With
-    `pchip_wind_components`, the four wind components are interpolated with PCHIP instead, as
-    `_pchip_point_values` describes.
+    categories use forward fill; both can fill interior source nulls.
     Radiation policy and explanatory plots:
     <https://openclimatefix.github.io/nged-substation-forecast/architecture/nwp-variable-conventions/#radiation-resampling>.
 
@@ -168,8 +166,7 @@ def _upsample_nwp_to_half_hourly(
         strict_radiation_schedule: Raise on unsupported radiation source/lead times. Serving passes
             False to log the fault and retain null radiation over unsupported windows.
         pchip_wind_components: Interpolate the columns of `WIND_COMPONENT_COLUMNS` with PCHIP
-            through each group's non-null native values, rather than linearly. Every other
-            column is unaffected.
+            through each group's non-null native values, rather than linearly.
 
     Returns:
         A lazy half-hourly frame with the original columns and numeric dtypes.
@@ -253,14 +250,16 @@ def _upsample_nwp_to_half_hourly(
             .join(radiation, on=[*group_cols, "valid_time"], how="left")
             .select(schema_names)
         )
-    wind_cols = [col for col in WIND_COMPONENT_COLUMNS if col in schema_names]
-    if pchip_wind_components and wind_cols:
-        grid = time_grid.select(*group_cols, "valid_time")
-        for col in wind_cols:
-            pchip = _pchip_point_values(native=nwp_lf, grid=grid, group_cols=group_cols, column=col)
+    if pchip_wind_components:
+        for col in WIND_COMPONENT_COLUMNS:
+            if col not in schema_names:
+                continue
+            pchip = _pchip_point_values(
+                native=nwp_lf, grid=time_grid, group_cols=group_cols, column=col
+            )
             upsampled = (
                 upsampled.drop(col)
-                .join(pchip, on=[*group_cols, "valid_time"], how="left", maintain_order="left")
+                .join(pchip, on=[*group_cols, "valid_time"], how="left")
                 .select(schema_names)
             )
     return upsampled
@@ -273,22 +272,16 @@ def _pchip_point_values(
 
     The interpolant is the piecewise cubic Hermite interpolating polynomial (PCHIP) of Fritsch and
     Carlson, with the slopes SciPy's `PchipInterpolator` uses, fitted per group through the
-    group's non-null, non-NaN native values. Interior slopes are the weighted harmonic mean of the
-    two neighbouring secants, or zero where those secants differ in sign or either is zero, which
-    keeps the curve from overshooting the data. The two end slopes come from `_pchip_edge_slope`,
-    which applies SciPy's one-sided rule. Native step widths may be uneven, such as ECMWF ENS's
-    3-hourly steps to 144 hours and 6-hourly steps after.
+    group's non-null native values.
 
-    Production must never raise on an incomplete run, so every pattern of missing values has an
-    answer. A null or NaN native value is skipped, and the curve passes through the remaining
-    values across the gap. Two values give a straight line between them. A single value is
-    returned only at its own timestamp. A grid timestamp before a group's first value or after
-    its last is null, never extrapolated.
+    A null native value is skipped, and the curve passes through the remaining values across the
+    gap. Two values give a straight line between them. A single value is returned only at its own
+    timestamp. A grid timestamp before a group's first value or after its last is null, never
+    extrapolated.
 
     Args:
         native: One row per `group_cols` and `valid_time`, holding `column` as a nullable float.
-            Each `valid_time` must lie on `grid`, as the native stamps do on the half-hour grid
-            spanning them; any interval ending at an off-grid stamp comes out null.
+            Each `valid_time` must lie on `grid`.
         grid: Exactly `group_cols` and `valid_time`, one row per half-hour of each group.
         group_cols: The columns identifying one independent run, member, and series.
         column: The name of the column to interpolate.
@@ -304,7 +297,7 @@ def _pchip_point_values(
     value = pl.col("_value")
     knots = (
         native.select(*group_cols, "valid_time", _value=pl.col(column).cast(pl.Float64))
-        .filter(value.is_not_null() & value.is_not_nan())
+        .filter(value.is_not_null())
         .with_columns(
             _earlier_width=hours,
             _earlier_secant=value.diff().over(group_cols, order_by="valid_time") / hours,
@@ -386,5 +379,5 @@ def _pchip_point_values(
         + (t**3 - t**2) * width * pl.col("_later_derivative")
     )
     # A null offset (before the first value) or a null width (after the last) leaves the row null.
-    interpolated = pl.when(offset == 0).then(value).when(offset < width).then(hermite)
+    interpolated = pl.when(offset == 0).then(value).otherwise(hermite)
     return located.select(*group_cols, "valid_time", **{column: interpolated.cast(dtype)})

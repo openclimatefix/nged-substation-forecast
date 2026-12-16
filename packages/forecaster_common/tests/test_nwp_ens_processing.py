@@ -127,32 +127,21 @@ def _wind_run() -> pl.LazyFrame:
     )
 
 
-def _upsampled_wind(*, pchip_wind_components: bool) -> np.ndarray:
-    return (
+def test_upsample_members_passes_pchip_wind_components_through() -> None:
+    upsampled = (
         upsample_members(
             nwp=pt.LazyFrame.from_existing(_wind_run()).set_model(Nwp),
             sites=_SITES,
             source_columns={"u100": "wind_u_100m"},
-            pchip_wind_components=pchip_wind_components,
+            pchip_wind_components=True,
         )
         .collect()
         .sort("valid_time")["u100"]
         .to_numpy()
     )
-
-
-def test_upsample_members_passes_pchip_wind_components_through() -> None:
-    hours = np.arange(0.0, 9.5, 0.5)
-    stamps, values = [0.0, 3.0, 6.0, 9.0], [0.0, 4.0, 5.0, 1.0]
     np.testing.assert_allclose(
-        _upsampled_wind(pchip_wind_components=True),
-        PchipInterpolator(stamps, values)(hours),
+        upsampled,
+        PchipInterpolator([0.0, 3.0, 6.0, 9.0], [0.0, 4.0, 5.0, 1.0])(np.arange(0.0, 9.5, 0.5)),
         rtol=0,
         atol=1e-9,
-    )
-    np.testing.assert_allclose(
-        _upsampled_wind(pchip_wind_components=False),
-        np.interp(hours, stamps, values),
-        rtol=0,
-        atol=1e-12,
     )

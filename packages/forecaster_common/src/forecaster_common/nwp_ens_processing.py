@@ -36,8 +36,7 @@ def upsample_members(
         pchip_wind_components: Interpolate the four wind components (`wind_u_10m`, `wind_v_10m`,
             `wind_u_100m`, and `wind_v_100m`) with a piecewise cubic Hermite interpolating
             polynomial (PCHIP) through each member's non-null native values, rather than
-            linearly. A half-hour outside a member's first and last non-null value is null. Every
-            other column is interpolated as it is without the flag.
+            linearly. A half-hour outside a member's first and last non-null value is null.
 
     Returns:
         One row per (`nwp_init_time`, `time_series_id`, `ensemble_member`, `valid_time`):
