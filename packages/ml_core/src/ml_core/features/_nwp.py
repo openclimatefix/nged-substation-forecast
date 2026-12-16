@@ -18,7 +18,7 @@ import polars as pl
 from contracts.common import UTC_DATETIME_DTYPE
 from contracts.weather_schemas import Nwp
 
-from ml_core.features._radiation import _resample_radiation
+from ml_core.features._radiation import _pchip_edge_slope, _resample_radiation
 
 NWP_PUBLICATION_DELAY_HOURS: Final[int] = 9
 """Hours after an NWP run's ``init_time`` before we treat that run as usable.
@@ -133,12 +133,21 @@ _RESAMPLE_KEY_COLUMNS: Final[frozenset[str]] = frozenset(
 )
 """The columns that identify one independent run, ensemble member, and series for resampling."""
 
+WIND_COMPONENT_COLUMNS: Final[tuple[str, ...]] = (
+    "wind_u_10m",
+    "wind_v_10m",
+    "wind_u_100m",
+    "wind_v_100m",
+)
+"""The eastward and northward wind components that `pchip_wind_components` interpolates."""
+
 
 def _upsample_nwp_to_half_hourly(
     nwp_lf: pl.LazyFrame,
     *,
     solar_coordinates: pl.LazyFrame | None = None,
     strict_radiation_schedule: bool = True,
+    pchip_wind_components: bool = False,
 ) -> pl.LazyFrame:
     """Resample weather to half-hours within each independent run/member/series.
 
@@ -156,6 +165,8 @@ def _upsample_nwp_to_half_hourly(
         solar_coordinates: Site latitude/longitude by time_series_id, required for short-wave.
         strict_radiation_schedule: Raise on unsupported radiation source/lead times. Serving passes
             False to log the fault and retain null radiation over unsupported windows.
+        pchip_wind_components: Interpolate the columns of `WIND_COMPONENT_COLUMNS` with PCHIP
+            through each group's non-null native values, rather than linearly.
 
     Returns:
         A lazy half-hourly frame with the original columns and numeric dtypes.
@@ -239,4 +250,134 @@ def _upsample_nwp_to_half_hourly(
             .join(radiation, on=[*group_cols, "valid_time"], how="left")
             .select(schema_names)
         )
+    if pchip_wind_components:
+        for col in WIND_COMPONENT_COLUMNS:
+            if col not in schema_names:
+                continue
+            pchip = _pchip_point_values(
+                native=nwp_lf, grid=time_grid, group_cols=group_cols, column=col
+            )
+            upsampled = (
+                upsampled.drop(col)
+                .join(pchip, on=[*group_cols, "valid_time"], how="left")
+                .select(schema_names)
+            )
     return upsampled
+
+
+def _pchip_point_values(
+    *, native: pl.LazyFrame, grid: pl.LazyFrame, group_cols: list[str], column: str
+) -> pl.LazyFrame:
+    """Return the PCHIP interpolant of one point-valued column at every half-hour of the grid.
+
+    The interpolant is the piecewise cubic Hermite interpolating polynomial (PCHIP) of Fritsch and
+    Carlson, with the slopes SciPy's `PchipInterpolator` uses, fitted per group through the
+    group's non-null native values.
+
+    A null native value is skipped, and the curve passes through the remaining values across the
+    gap. Two values give a straight line between them. A single value is returned only at its own
+    timestamp. A grid timestamp before a group's first value or after its last is null, never
+    extrapolated.
+
+    Args:
+        native: One row per `group_cols` and `valid_time`, holding `column` as a nullable float.
+            Each `valid_time` must lie on `grid`.
+        grid: Exactly `group_cols` and `valid_time`, one row per half-hour of each group.
+        group_cols: The columns identifying one independent run, member, and series.
+        column: The name of the column to interpolate.
+
+    Returns:
+        Exactly `group_cols`, `valid_time`, and `column` in its source dtype, one row per row of
+        `grid`, in no particular order.
+    """
+    dtype = native.collect_schema()[column]
+    hours = (
+        pl.col("valid_time").diff().over(group_cols, order_by="valid_time")
+    ).dt.total_microseconds() / 3.6e9
+    value = pl.col("_value")
+    knots = (
+        native.select(*group_cols, "valid_time", _value=pl.col(column).cast(pl.Float64))
+        .filter(value.is_not_null())
+        .with_columns(
+            _earlier_width=hours,
+            _earlier_secant=value.diff().over(group_cols, order_by="valid_time") / hours,
+        )
+        .with_columns(
+            _later_width=pl.col("_earlier_width").shift(-1).over(group_cols, order_by="valid_time"),
+            _later_secant=pl.col("_earlier_secant")
+            .shift(-1)
+            .over(group_cols, order_by="valid_time"),
+        )
+    )
+    left_h, right_h = pl.col("_earlier_width"), pl.col("_later_width")
+    left_d, right_d = pl.col("_earlier_secant"), pl.col("_later_secant")
+    left_weight, right_weight = 2 * right_h + left_h, right_h + 2 * left_h
+    derivative = (
+        pl.when(left_h.is_not_null() & right_h.is_not_null())
+        .then(
+            pl.when(left_d * right_d > 0)
+            .then((left_weight + right_weight) / (left_weight / left_d + right_weight / right_d))
+            .otherwise(0.0)
+        )
+        .when(right_h.is_not_null())
+        .then(
+            _pchip_edge_slope(
+                width=right_h,
+                next_width=right_h.shift(-1).over(group_cols, order_by="valid_time"),
+                slope=right_d,
+                next_slope=right_d.shift(-1).over(group_cols, order_by="valid_time"),
+            )
+        )
+        .when(left_h.is_not_null())
+        .then(
+            _pchip_edge_slope(
+                width=left_h,
+                next_width=left_h.shift(1).over(group_cols, order_by="valid_time"),
+                slope=left_d,
+                next_slope=left_d.shift(1).over(group_cols, order_by="valid_time"),
+            )
+        )
+        # A lone value has no slope, and is only ever read at its own timestamp.
+        .otherwise(0.0)
+    )
+    knots = (
+        knots.with_columns(_derivative=derivative)
+        .with_columns(
+            _later_value=value.shift(-1).over(group_cols, order_by="valid_time"),
+            _later_derivative=pl.col("_derivative")
+            .shift(-1)
+            .over(group_cols, order_by="valid_time"),
+        )
+        .select(
+            *group_cols,
+            "_value",
+            "_derivative",
+            "_later_width",
+            "_later_value",
+            "_later_derivative",
+            _knot_time=pl.col("valid_time"),
+        )
+    )
+    # Each grid row takes the last native value at or before it, which with that value's
+    # successor brackets the interval the row falls in.
+    located = (
+        grid.join(
+            knots.select(*group_cols, "_knot_time", valid_time=pl.col("_knot_time")),
+            on=[*group_cols, "valid_time"],
+            how="left",
+        )
+        .with_columns(pl.col("_knot_time").forward_fill().over(group_cols, order_by="valid_time"))
+        .join(knots, on=[*group_cols, "_knot_time"], how="left")
+    )
+    width = pl.col("_later_width")
+    offset = (pl.col("valid_time") - pl.col("_knot_time")).dt.total_microseconds() / 3.6e9
+    t = offset / width
+    hermite = (
+        (2 * t**3 - 3 * t**2 + 1) * value
+        + (t**3 - 2 * t**2 + t) * width * pl.col("_derivative")
+        + (-2 * t**3 + 3 * t**2) * pl.col("_later_value")
+        + (t**3 - t**2) * width * pl.col("_later_derivative")
+    )
+    # A null offset (before the first value) or a null width (after the last) leaves the row null.
+    interpolated = pl.when(offset == 0).then(value).otherwise(hermite)
+    return located.select(*group_cols, "valid_time", **{column: interpolated.cast(dtype)})

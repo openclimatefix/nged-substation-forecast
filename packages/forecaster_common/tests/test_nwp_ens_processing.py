@@ -7,6 +7,7 @@ import patito as pt
 import polars as pl
 from contracts.weather_schemas import Nwp, NwpSite
 from forecaster_common.nwp_ens_processing import summarise_members, upsample_members
+from scipy.interpolate import PchipInterpolator
 
 _INIT = datetime(2026, 4, 17, tzinfo=UTC)
 _SITES = NwpSite.DataFrame(
@@ -105,3 +106,61 @@ def test_the_summary_drops_a_cell_with_no_site_and_is_sorted_by_valid_time() -> 
     # The 42 half-hours from init + 3.5 hours to the run's last valid time, init + 24 hours.
     assert summary["time_series_id"].to_list() == [7] * 42
     assert summary["valid_time"].is_sorted()
+
+
+def _wind_run() -> pl.LazyFrame:
+    """One member whose eastward 100 m wind rises and falls over four 3-hourly stamps."""
+    return pl.LazyFrame(
+        {
+            "init_time": [_INIT] * 4,
+            "valid_time": [_INIT + timedelta(hours=h) for h in (0, 3, 6, 9)],
+            "ensemble_member": [0] * 4,
+            "h3_index": [_SITES["h3_index"][0]] * 4,
+            "wind_u_100m": [0.0, 4.0, 5.0, 1.0],
+        },
+        schema_overrides={
+            "init_time": pl.Datetime("us", "UTC"),
+            "valid_time": pl.Datetime("us", "UTC"),
+            "ensemble_member": pl.Int8,
+            "wind_u_100m": pl.Float64,
+        },
+    )
+
+
+def test_upsample_members_passes_pchip_wind_components_through() -> None:
+    upsampled = (
+        upsample_members(
+            nwp=pt.LazyFrame.from_existing(_wind_run()).set_model(Nwp),
+            sites=_SITES,
+            source_columns={"u100": "wind_u_100m"},
+            pchip_wind_components=True,
+        )
+        .collect()
+        .sort("valid_time")["u100"]
+        .to_numpy()
+    )
+    np.testing.assert_allclose(
+        upsampled,
+        PchipInterpolator([0.0, 3.0, 6.0, 9.0], [0.0, 4.0, 5.0, 1.0])(np.arange(0.0, 9.5, 0.5)),
+        rtol=0,
+        atol=1e-9,
+    )
+
+
+def test_upsample_members_interpolates_the_wind_components_linearly_by_default() -> None:
+    upsampled = (
+        upsample_members(
+            nwp=pt.LazyFrame.from_existing(_wind_run()).set_model(Nwp),
+            sites=_SITES,
+            source_columns={"u100": "wind_u_100m"},
+        )
+        .collect()
+        .sort("valid_time")["u100"]
+        .to_numpy()
+    )
+    np.testing.assert_allclose(
+        upsampled,
+        np.interp(np.arange(0.0, 9.5, 0.5), [0.0, 3.0, 6.0, 9.0], [0.0, 4.0, 5.0, 1.0]),
+        rtol=0,
+        atol=1e-9,
+    )
