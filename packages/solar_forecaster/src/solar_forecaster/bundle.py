@@ -339,13 +339,13 @@ def load_bundle(path: Path) -> SolarFarmBundle:
         The bundle's constants, farms, climatology, and both stages' standardisers and weights.
 
     Raises:
-        ValueError: If the format version, the component kind, a quantile level, or another
-            constant is one this package does not implement; if a stage reads a column this
-            package cannot build, or `weather_to_power` does not read `pl_mean`, or a weights
-            file's first or last layer does not match its stage; if the two stages' quantile caps
-            differ; if a farm's climatology table lacks a (month, half-hour) row or holds a
-            non-finite value; if a key this package reads is missing; or if a file this package
-            reads is missing.
+        ValueError: If the format version, the component kind, a quantile level, or another constant
+            is one this package does not implement; if the manifest's `refit_time_utc` is not a UTC
+            time with its offset; if a stage reads a column this package cannot build, or
+            `weather_to_power` does not read `pl_mean`, or a weights file's first or last layer does
+            not match its stage; if the two stages' quantile caps differ; if a farm's climatology
+            table lacks a (month, half-hour) row or holds a non-finite value; if a key this package
+            reads is missing; or if a file this package reads is missing.
     """
     try:
         return _read_bundle(path)

@@ -149,6 +149,19 @@ def test_a_bundle_the_service_cannot_serve_fails_the_check(bundle_dir: Path) -> 
     assert "cams_columns_source" in result.stderr
 
 
+def test_a_refit_time_without_a_utc_offset_fails_on_one_line(
+    bundle_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    manifest["refit_time_utc"] = "2026-10-01T00:00:00"
+    (bundle_dir / "manifest.json").write_text(json.dumps(manifest))
+    assert verify_bundle.main(bundle_dir, "primary_substation") == 1
+    assert capsys.readouterr().err == (
+        "  [FAIL] the loader for 'primary_substation' rejects the bundle: bundle refit_time_utc is "
+        "'2026-10-01T00:00:00'; it must be a UTC time ending in +00:00 or Z\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("library_versions", "fault"),
     [
