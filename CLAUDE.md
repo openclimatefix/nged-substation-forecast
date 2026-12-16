@@ -63,6 +63,7 @@ one, the mistake is already written.
 | `plan-issue` | deciding what to build for a GitHub issue (`/plan-issue <N>`) — sizes the issue, then writes a reviewed plan unless it is trivial, no code |
 | `simplicity-clean-room` | testing whether an existing module is more complicated than its problem requires |
 | `implement-issue` | writing code for an approved plan: implement in the draft PR `plan-issue` opened, verify set, mark it ready, up to three adversarial reviews, stop |
+| `port-research-model` | planning, implementing or reviewing the serving of a neural network that `nged-ml-research` exports as a bundle, or asking research to export one — the bundle layout, the naming rule, the order of work, and the traps the earlier ports met |
 | `update-dependencies` | upgrading the locked dependencies (`uv lock --upgrade`) — the baseline-test, upgrade, fix, research-the-API-changes routine that ends in a PR report and waits for approval |
 | `github-issue-pr-workflow` | `gh issue create`, `gh pr create`, `gh issue/pr comment`, `gh pr merge`, or ship-time triage |
 | `github-graphql` | any `gh api graphql` call — sub-issue attach/reorder, issue Type, project fields |
