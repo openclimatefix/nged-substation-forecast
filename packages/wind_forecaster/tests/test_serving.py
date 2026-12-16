@@ -8,8 +8,10 @@ import numpy as np
 import pytest
 from _wind_farm_nn_v2_bundle_test_data import CELLS, native_frame, wind_run_records
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
-from wind_forecaster.inputs import FORECAST_HALF_HOURS
-from wind_forecaster.serving import ServedWindFarms, load_served
+from wind_forecaster.bundle import WindFarmBundle
+from wind_forecaster.forecast import network_quantiles
+from wind_forecaster.inputs import FORECAST_HALF_HOURS, build_inputs
+from wind_forecaster.serving import ServedWindFarms, load_served, run_forecast
 
 _DAY: Final[datetime] = datetime(2026, 4, 17, tzinfo=UTC)
 
@@ -68,3 +70,20 @@ def test_prepare_returns_no_checks_and_run_returns_sorted_quantiles_and_the_mask
 def test_prepare_raises_without_weather(served: ServedWindFarms) -> None:
     with pytest.raises(ValueError, match="reads weather"):
         served.prepare(nwp_init_time=_DAY, weather_init_time=None, weather=None, cleaned_power=None)
+
+
+def test_run_forecast_serves_the_seed_mean_times_each_farms_capacity(
+    bundle: WindFarmBundle,
+) -> None:
+    matrix = build_inputs(
+        native=native_frame(wind_run_records(_DAY)),
+        bundle=bundle,
+        weather_init_time=_DAY,
+        nwp_init_time=_DAY,
+    )
+    served = run_forecast(bundle=bundle, matrix=matrix).quantiles_mw
+    capacity = served["time_series_id"].replace_strict({33: 20.0, 31: 10.0, 32: 4.0}).to_numpy()
+    np.testing.assert_allclose(
+        served.select(POWER_FCST_QUANTILE_COLUMNS).to_numpy(),
+        network_quantiles(bundle=bundle, matrix=matrix).mean * capacity[:, None],
+    )

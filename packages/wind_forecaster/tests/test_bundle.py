@@ -90,8 +90,14 @@ def test_load_bundle_rejects_standardisers_of_different_columns(tmp_path: Path) 
         (lambda shared: shared["network_lead_hours"].update(run_to_stamp_hours=12.0), "stamp"),
         (lambda shared: shared["end_label_lead_hours"].update(last=371.5), "end_label"),
         (lambda shared: shared.update(ens_members=50), "ens_members"),
+        (lambda shared: shared["ens_stamps_hours"].pop(), "ens_stamps_hours"),
     ],
-    ids=["a different lead origin", "a different last lead", "a different member count"],
+    ids=[
+        "a different lead origin",
+        "a different last lead",
+        "a different member count",
+        "a missing ENS lead",
+    ],
 )
 def test_load_bundle_rejects_a_shared_constant_it_does_not_implement(
     tmp_path: Path, edit_shared: Any, match: str
@@ -101,6 +107,44 @@ def test_load_bundle_rejects_a_shared_constant_it_does_not_implement(
 
     with pytest.raises(ValueError, match=match):
         load_bundle(write_wind_bundle(tmp_path, edit_config=edit))
+
+
+@pytest.mark.parametrize(
+    ("edit_component", "match"),
+    [
+        (lambda component: component["weather_columns"].reverse(), "config weather_columns"),
+        (
+            lambda component: component["mixture_readout"].update(components=2),
+            r"mixture_readout\.components",
+        ),
+    ],
+    ids=["weather columns in another order", "a two-component mixture"],
+)
+def test_load_bundle_rejects_a_component_constant_it_does_not_implement(
+    tmp_path: Path, edit_component: Any, match: str
+) -> None:
+    def edit(config: dict[str, Any]) -> None:
+        edit_component(config["components"]["wind_s"])
+
+    with pytest.raises(ValueError, match=match):
+        load_bundle(write_wind_bundle(tmp_path, edit_config=edit))
+
+
+@pytest.mark.parametrize(
+    "fill_values",
+    [[*FILL_VALUES[:-1], float("nan")], list(FILL_VALUES[:-1])],
+    ids=["a NaN", "one value short"],
+)
+def test_load_bundle_rejects_fill_values_that_are_not_one_finite_number_per_weather_column(
+    tmp_path: Path, fill_values: list[float]
+) -> None:
+    path = write_wind_bundle(tmp_path)
+    columns_path = path / "components" / "wind_s" / "columns.json"
+    columns = json.loads(columns_path.read_text())
+    columns["fill_values"] = fill_values
+    columns_path.write_text(json.dumps(columns))
+    with pytest.raises(ValueError, match="fill_values"):
+        load_bundle(path)
 
 
 def test_load_bundle_rejects_a_widening_factor_that_is_not_above_zero(tmp_path: Path) -> None:

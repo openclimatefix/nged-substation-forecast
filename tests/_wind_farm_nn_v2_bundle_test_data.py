@@ -97,7 +97,7 @@ _STD: Final[tuple[float, ...]] = (
     0.4,
 )
 
-SEEDS: Final[tuple[int, ...]] = (100, 101)
+SEEDS: Final[tuple[int, ...]] = (100, 101, 102)
 _HIDDEN: Final[int] = 16
 CENTRE: Final[float] = 0.25
 K_FULL_WEATHER: Final[float] = 1.2

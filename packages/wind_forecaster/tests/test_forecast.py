@@ -13,7 +13,12 @@ import numpy as np
 import polars as pl
 import pytest
 import torch
-from _wind_farm_nn_v2_bundle_test_data import native_frame, wind_run_records, write_wind_bundle
+from _wind_farm_nn_v2_bundle_test_data import (
+    SEEDS,
+    native_frame,
+    wind_run_records,
+    write_wind_bundle,
+)
 from _wind_reference_arithmetic import reference_quantiles
 from wind_forecaster.bundle import WindFarmBundle, load_bundle
 from wind_forecaster.forecast import network_quantiles, quantiles_mw, standardise
@@ -74,7 +79,7 @@ def test_each_seed_is_clamped_and_sorted_before_the_mean_is_clamped_and_sorted_a
 ) -> None:
     quantiles = network_quantiles(bundle=bundle, matrix=_matrix(bundle))
     per_seed = quantiles.per_seed
-    assert per_seed.shape == (2, 3 * FORECAST_HALF_HOURS, _LEVELS)
+    assert per_seed.shape == (len(SEEDS), 3 * FORECAST_HALF_HOURS, _LEVELS)
     assert (np.diff(per_seed, axis=2) >= 0).all()
     assert per_seed.min() >= 0.0
     assert per_seed.max() <= bundle.quantile_cap
@@ -82,6 +87,22 @@ def test_each_seed_is_clamped_and_sorted_before_the_mean_is_clamped_and_sorted_a
     np.testing.assert_array_equal(quantiles.mean, expected)
     # The synthetic network's lowest level sits below zero, so the clamp is exercised.
     assert (per_seed[..., 0] == 0.0).any()
+    # The seeds differ, so a median of the three seeds would not match the mean.
+    assert not np.array_equal(per_seed[0], per_seed[1])
+
+
+def test_a_seed_mean_above_the_cap_is_clamped_to_the_cap(bundle: WindFarmBundle) -> None:
+    raised = dataclasses.replace(bundle, centre=bundle.centre + 1.0)
+    quantiles = network_quantiles(bundle=raised, matrix=_matrix(bundle))
+    assert (quantiles.mean == bundle.quantile_cap).any()
+    assert quantiles.mean.max() == bundle.quantile_cap
+
+
+def test_the_inputs_are_standardised_in_float64(bundle: WindFarmBundle) -> None:
+    matrix = _matrix(bundle)
+    raw = matrix.rows.select(bundle.columns).to_numpy().astype(np.float64)
+    expected = ((raw - bundle.mean) / bundle.std).astype(np.float32)
+    np.testing.assert_array_equal(standardise(bundle=bundle, matrix=matrix).numpy(), expected)
 
 
 def test_the_centre_is_added_in_float64(bundle: WindFarmBundle) -> None:
