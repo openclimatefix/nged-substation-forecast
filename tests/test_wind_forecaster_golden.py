@@ -49,7 +49,7 @@ from wind_forecaster import MODEL_NAME
 from wind_forecaster.bundle import WEATHER_INPUT_COLUMNS, WindFarmBundle, load_bundle
 from wind_forecaster.forecast import SeedQuantiles, network_quantiles
 from wind_forecaster.inputs import WEATHER_COLUMNS, InputMatrix, build_inputs
-from wind_forecaster.serving import ServedWindFarms
+from wind_forecaster.serving import ServedWindFarms, run_forecast
 
 from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS
 
@@ -116,16 +116,13 @@ def _build(*, fixture: Path, bundle: WindFarmBundle) -> Run:
     matrix = build_inputs(
         native=native, bundle=bundle, weather_init_time=weather_init_time, nwp_init_time=day
     )
-    prepared = served.prepare(
-        nwp_init_time=day, weather_init_time=weather_init_time, weather=native, cleaned_power=None
-    )
     contract = delivery_rows(
-        quantiles_mw=prepared.run().quantiles_mw,
+        quantiles_mw=run_forecast(bundle=bundle, matrix=matrix).quantiles_mw,
         sites=served.sites,
         release=served.release,
         model_name=MODEL_NAME,
         experiment_name=_ENTRY.experiment_name,
-        weather_init_time=prepared.weather_init_time,
+        weather_init_time=weather_init_time,
         nwp_init_time=day,
     )
     return Run(

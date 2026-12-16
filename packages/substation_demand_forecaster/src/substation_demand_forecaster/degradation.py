@@ -28,7 +28,7 @@ HISTORY_DAYS: Final[int] = 13
 09:00 UTC native origin, which is how far the cold-snap column looks back."""
 
 FALLBACK: Final[str] = "training-mean weather"
-"""What replaces weather that is missing, as the degradation messages name it."""
+"""What replaces weather that is missing, completing "took ..." in the degradation messages."""
 
 DAY_LAG_MISSING: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index("day_lag_missing")
 WEEK_LAG_MISSING: Final[int] = PRIMARY_SUBSTATION_NN_V1_COLUMNS.index("week_lag_missing")

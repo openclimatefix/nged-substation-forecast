@@ -125,9 +125,6 @@ def prepare_forecast(
 ) -> PreparedForecast:
     """Build the input columns of one forecast from the run the asset chose.
 
-    The inputs are built here rather than on first read, because the package reports no input
-    check that a failing build could pre-empt.
-
     Args:
         bundle: The bundle.
         nwp_init_time: The day's 00Z run, which sets the forecast's origin.

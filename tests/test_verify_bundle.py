@@ -103,8 +103,7 @@ def test_a_wind_bundle_that_lists_holidays_and_pvlib_as_not_applicable_loads_wit
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = write_wind_bundle(tmp_path / "wind_bundle")
-    versions = {"torch": _installed_versions()["torch"]}
-    _seal(root, library_versions=versions, libraries_not_applicable=["holidays", "pvlib"])
+    _seal(root, library_versions={"torch": _installed_versions()["torch"]})
     assert verify_bundle.main(root, "wind_farm") == 0
     assert "3 sites, every SHA-256 matches" in capsys.readouterr().out
 

@@ -727,10 +727,7 @@ partition replaces that `power_fcst_init_time`'s rows of this asset only.
 - the day's 00Z ENS run and the 13 daily runs before the day's run, in the farms' H3 cells, from the
   `nwp` table that `ecmwf_ens` writes;
 - the bundle of the Wind farm neural net v2, the `wind_farm` subdirectory of the bundles
-  directory, which the production image carries at `/app/bundles/wind_farm`. The bundle holds the
-  farms with their locations and scales, each seed's weights, the standardisers, the fill value of
-  each weather input, the two widening factors of the quantile read-out, and the recipe's
-  constants.
+  directory, which the production image carries at `/app/bundles/wind_farm`.
 
 **One neural network serves every half-hour, whether or not the weather is there.** The neural
 network was trained with some of its weather masked. A half-hour whose weather the run used does not
@@ -744,17 +741,13 @@ place of `widening_constant_k_full_weather`. A half-hour is masked in three case
   lead the neural network reads stays inside the range it was trained on;
 - the half-hour falls at or after the run's first missing step. A member, a grid cell, or a step
   absent, or a null, NaN, or infinite value, in any farm's H3 cell, at any step up to 354 hours,
-  masks every half-hour of every farm from that step onwards. A fault at the 360-hour step alone
-  masks nothing, because no half-hour of the forecast reads that step.
-
-There is no climatology table.
+  masks every half-hour of every farm from that step onwards.
 
 **Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the ENS run the
 forecast's weather came from, as for the Primary substation forecast. `none` means no run in the 14
 runs read was usable, and every half-hour is a masked row. The metadata also gives `n_rows`,
 `n_time_series`, the bundle's `model_release`, `research_commit`, and `refit_month`, and
-`n_masked_rows`, the masked rows across all the farms. On a normal day `n_masked_rows` is 0. From a
-run k days old it is 48 × k per farm.
+`n_masked_rows`, the masked rows across all the farms. On a normal day `n_masked_rows` is 0.
 
 **The sensor `rerun_live_wind_forecasts_on_the_day_run` reruns today's forecast once the day's ENS
 run lands late**, under the same rule as the [Primary substation forecast's

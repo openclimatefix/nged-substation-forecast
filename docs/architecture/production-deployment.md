@@ -253,12 +253,10 @@ each Primary's own power, which still carry information without the weather.
 ## Forecast the wind farms with one neural network trained with missing weather
 
 **`live_wind_forecasts` forecasts, for 14 days, the metered wind farms that the bundle names, with
-the Wind farm neural net v2.** The registry entry `wind_farm` builds the asset, so the wind forecast
-shares the solar forecast's partitions, schedule, origin, run choice, rerun sensor, retry,
-refit-time guard, and stale-bundle report. The asset writes 13 quantiles in megawatts per
-half-hour to `power_forecasts` under `experiment_name="wind_farm_forecaster"` and `fold_id="live"`,
-and checks in to its own Sentry cron monitor, `live-wind-forecasts`. Like the solar forecast, the
-wind forecast reads weather only.
+the Wind farm neural net v2.** The registry entry `wind_farm` builds the asset the same way. The
+asset writes 13 quantiles in megawatts per half-hour to `power_forecasts` under
+`experiment_name="wind_farm_forecaster"` and `fold_id="live"`, and checks in to its own Sentry cron
+monitor, `live-wind-forecasts`. Like the solar forecast, the wind forecast reads weather only.
 
 **Where the weather is missing, the same neural network forecasts from fill values, so the wind
 forecast has no climatology table.** The neural network was trained with some weather masked: on a

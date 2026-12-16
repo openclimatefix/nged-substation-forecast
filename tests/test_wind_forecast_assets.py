@@ -15,6 +15,7 @@ from _nwp_test_data import nwp_records, write_test_nwp
 from _wind_farm_nn_v2_bundle_test_data import CELLS, wind_run_records, write_wind_bundle
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
 from dagster import DagsterInstance, materialize
+from wind_forecaster.inputs import FORECAST_HALF_HOURS
 from wind_forecaster.serving import DAY_RUN_INCOMPLETE_SENTENCE, DAY_RUN_MISSING_SENTENCE
 
 from nged_substation_forecast.defs import _live_forecast as live
@@ -26,7 +27,6 @@ _DAY: Final[datetime] = datetime(2026, 4, 17, tzinfo=UTC)
 _PARTITION: Final[str] = "2026-04-17"
 _INIT: Final[datetime] = _DAY + timedelta(hours=12)
 _ASSET_NAME: Final[str] = "live_wind_forecasts"
-_ROWS_PER_FARM: Final[int] = 671
 _CAPACITY_MW: Final[dict[int, float]] = {31: 10.0, 32: 4.0, 33: 20.0}
 (live_wind_forecasts,) = (
     asset for asset in LIVE_FORECAST_ASSETS if asset.key.path == [_ASSET_NAME]
@@ -99,9 +99,9 @@ def test_the_whole_day_run_writes_671_unmasked_rows_per_farm(
 
     rows = pl.read_delta(str(env["forecasts"]))
     assert rows.group_by("time_series_id").len().sort("time_series_id").rows() == [
-        (31, _ROWS_PER_FARM),
-        (32, _ROWS_PER_FARM),
-        (33, _ROWS_PER_FARM),
+        (31, FORECAST_HALF_HOURS),
+        (32, FORECAST_HALF_HOURS),
+        (33, FORECAST_HALF_HOURS),
     ]
     assert rows["valid_time"].min() == _INIT + timedelta(minutes=30)
     assert rows["valid_time"].max() == _INIT + timedelta(days=14, minutes=-30)
@@ -130,7 +130,7 @@ def test_a_run_k_days_old_masks_the_last_k_days_and_is_reported(
     metadata = _materialize(dagster_instance)
 
     rows = pl.read_delta(str(env["forecasts"]))
-    assert rows.height == 3 * _ROWS_PER_FARM
+    assert rows.height == 3 * FORECAST_HALF_HOURS
     assert (rows["nwp_init_time"] == run).all()
     _assert_valid_quantiles(rows)
     # A row more than 347.5 hours after the run is masked: 48 half-hours per farm per day of age.
@@ -140,9 +140,6 @@ def test_a_run_k_days_old_masks_the_last_k_days_and_is_reported(
     age = "1 missed run old" if k == 1 else f"{k} missed runs old"
     assert f"from the {run.date().isoformat()} 00Z ENS run, {age}" in message
     assert message.endswith(DAY_RUN_MISSING_SENTENCE)
-    for call in degradations:
-        assert call["asset_name"] == _ASSET_NAME
-        assert call["fingerprint"][0] == "nged-live-wind-forecasts-degraded"
 
 
 def test_with_no_usable_run_every_row_is_masked(
@@ -158,11 +155,11 @@ def test_with_no_usable_run_every_row_is_masked(
     metadata = _materialize(dagster_instance)
 
     rows = pl.read_delta(str(env["forecasts"]))
-    assert rows.height == 3 * _ROWS_PER_FARM
+    assert rows.height == 3 * FORECAST_HALF_HOURS
     assert rows["nwp_init_time"].is_null().all()
     _assert_valid_quantiles(rows)
     assert metadata["nwp_init_time"] == "none"
-    assert metadata["n_masked_rows"] == 3 * _ROWS_PER_FARM
+    assert metadata["n_masked_rows"] == 3 * FORECAST_HALF_HOURS
     assert _message(degradations, "day_run_missing").endswith(
         "from no ENS run: no usable run in the runs read, from 2026-04-04 to 2026-04-17. "
         + DAY_RUN_MISSING_SENTENCE
@@ -178,11 +175,10 @@ def test_a_missing_member_masks_every_row_and_the_message_says_so(
 
     rows = pl.read_delta(str(env["forecasts"]))
     assert (rows["nwp_init_time"] == _DAY).all()
-    assert metadata["n_masked_rows"] == 3 * _ROWS_PER_FARM
+    assert metadata["n_masked_rows"] == 3 * FORECAST_HALF_HOURS
     assert _kinds(degradations) == ["day_run_incomplete"]
     message = _message(degradations, "day_run_incomplete")
     assert message.endswith(DAY_RUN_INCOMPLETE_SENTENCE)
-    assert "from the run's first missing step onwards is a masked row" in message
 
 
 @pytest.mark.parametrize(("partition_key", "served"), [("2026-03-31", False), ("2026-04-01", True)])

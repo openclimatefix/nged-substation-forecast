@@ -6,7 +6,15 @@ from typing import Any
 
 import numpy as np
 import pytest
-from _wind_farm_nn_v2_bundle_test_data import COLUMNS, SEEDS, write_wind_bundle
+from _wind_farm_nn_v2_bundle_test_data import (
+    CENTRE,
+    COLUMNS,
+    FILL_VALUES,
+    K_FULL_WEATHER,
+    K_MASKED,
+    SEEDS,
+    write_wind_bundle,
+)
 from wind_forecaster.bundle import WindFarmBundle, load_bundle
 
 
@@ -18,9 +26,9 @@ def test_a_bundle_is_read_with_its_farms_columns_seeds_and_widening_factors(
     assert bundle.columns == COLUMNS
     assert bundle.seeds == SEEDS
     assert len(bundle.weights) == len(SEEDS)
-    assert (bundle.std_scale_full_weather, bundle.std_scale_masked) == (1.2, 1.5)
+    assert (bundle.std_scale_full_weather, bundle.std_scale_masked) == (K_FULL_WEATHER, K_MASKED)
     assert bundle.quantile_cap == 1.025
-    assert bundle.centre == 0.25
+    assert bundle.centre == CENTRE
     assert bundle.mixture.bisection_range == 2.0
     assert bundle.release.model_release == 0
 
@@ -129,6 +137,4 @@ def test_load_bundle_turns_a_missing_file_into_a_value_error(tmp_path: Path) -> 
 
 
 def test_the_fill_values_are_read_in_weather_column_order(bundle: WindFarmBundle) -> None:
-    np.testing.assert_array_equal(
-        bundle.fill_values, [7.0, 1.0, 9.0, 1.3, -0.2, 0.3, 0.1, 0.3, 10.0, 0.6]
-    )
+    np.testing.assert_array_equal(bundle.fill_values, FILL_VALUES)

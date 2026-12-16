@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from _wind_farm_nn_v2_bundle_test_data import CELLS, native_frame, wind_run_records
 from contracts.power_schemas import POWER_FCST_QUANTILE_COLUMNS
+from wind_forecaster.inputs import FORECAST_HALF_HOURS
 from wind_forecaster.serving import ServedWindFarms, load_served
 
 _DAY: Final[datetime] = datetime(2026, 4, 17, tzinfo=UTC)
@@ -60,7 +61,7 @@ def test_prepare_returns_no_checks_and_run_returns_sorted_quantiles_and_the_mask
     assert callable(n_masked_rows)
     assert n_masked_rows() == 3 * 48
     quantiles = forecast.quantiles_mw.select(POWER_FCST_QUANTILE_COLUMNS).to_numpy()
-    assert quantiles.shape == (3 * 671, 13)
+    assert quantiles.shape == (3 * FORECAST_HALF_HOURS, 13)
     assert (np.diff(quantiles, axis=1) >= 0).all()
 
 

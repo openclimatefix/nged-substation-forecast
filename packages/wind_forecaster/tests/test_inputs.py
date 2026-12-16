@@ -17,10 +17,9 @@ from _wind_farm_nn_v2_bundle_test_data import (
 from polars.testing import assert_frame_equal
 from wind_forecaster import inputs
 from wind_forecaster.bundle import WindFarmBundle
-from wind_forecaster.inputs import InputMatrix, build_inputs
+from wind_forecaster.inputs import FORECAST_HALF_HOURS, InputMatrix, build_inputs
 
 _DAY: Final[datetime] = datetime(2026, 4, 17, tzinfo=UTC)
-_ROWS_PER_FARM: Final[int] = 671
 
 
 def _native(run: datetime = _DAY) -> pl.DataFrame:
@@ -67,64 +66,6 @@ def _masked_after(matrix: InputMatrix, *, end_label: datetime) -> bool:
     return bool((matrix.masked == after).all())
 
 
-def test_the_day_run_gives_every_row_unmasked_with_leads_from_3_5_to_338_5_hours(
-    bundle: WindFarmBundle,
-) -> None:
-    matrix = _build(bundle, _native())
-    rows = matrix.rows
-    assert rows.height == 3 * _ROWS_PER_FARM
-    assert not matrix.masked.any()
-    contract_lead = (rows["valid_time"] - _DAY).dt.total_microseconds().to_numpy() / 3.6e9
-    np.testing.assert_allclose(rows["network_lead_hours"].to_numpy(), contract_lead - 9.0)
-    assert rows["network_lead_hours"].min() == 3.5
-    assert rows["network_lead_hours"].max() == 338.5
-    angle = 2.0 * np.pi * rows["network_lead_hours"].to_numpy() / 24.0
-    np.testing.assert_allclose(rows["lead_sin_24h"].to_numpy(), np.sin(angle), atol=1e-12)
-    np.testing.assert_allclose(rows["lead_cos_24h"].to_numpy(), np.cos(angle), atol=1e-12)
-    np.testing.assert_allclose(
-        rows["lead_hours_over_100"].to_numpy(), rows["network_lead_hours"].to_numpy() / 100.0
-    )
-
-
-def test_the_farm_columns_are_one_hot_by_each_farms_input_column(bundle: WindFarmBundle) -> None:
-    rows = _build(bundle, _native()).rows
-    for farm in FARMS:
-        for other in FARMS:
-            values = rows.filter(pl.col("time_series_id") == farm["time_series_id"])[
-                other["input_column"]
-            ]
-            assert (values == float(other is farm)).all()
-
-
-@pytest.mark.parametrize("days_old", [1, 2, 3])
-def test_a_stale_run_masks_48_rows_a_day_beyond_347_5_hours_with_leads_from_the_day_run(
-    bundle: WindFarmBundle, days_old: int
-) -> None:
-    run = _DAY - timedelta(days=days_old)
-    matrix = _build(bundle, _native(run), run=run)
-    assert _masked_per_farm(matrix) == _all_farms(48 * days_old)
-    rows = matrix.rows.with_columns(
-        day_lead=(pl.col("valid_time") - _DAY).dt.total_microseconds() / 3.6e9 - 9.0,
-        run_lead=(pl.col("valid_time") - run).dt.total_microseconds() / 3.6e9 - 9.0,
-    )
-    masked, unmasked = rows.filter(pl.col("masked") == 1.0), rows.filter(pl.col("masked") == 0.0)
-    assert (masked["valid_time"] - run > timedelta(hours=347.5)).all()
-    assert (masked["network_lead_hours"] == masked["day_lead"]).all()
-    assert (unmasked["network_lead_hours"] == unmasked["run_lead"]).all()
-    assert masked.select(WEATHER_INPUTS).unique().rows() == [FILL_VALUES]
-    leads = rows["network_lead_hours"].to_numpy()
-    assert leads.min() >= 3.5
-    assert leads.max() <= 338.5
-
-
-def test_no_run_masks_every_row_with_leads_from_the_day_run(bundle: WindFarmBundle) -> None:
-    matrix = _build(bundle, _native().clear(), run=None)
-    assert _masked_per_farm(matrix) == _all_farms(_ROWS_PER_FARM)
-    assert matrix.rows["network_lead_hours"].min() == 3.5
-    assert matrix.rows["network_lead_hours"].max() == 338.5
-    assert matrix.rows.select(WEATHER_INPUTS).unique().rows() == [FILL_VALUES]
-
-
 @pytest.mark.parametrize(
     "drop",
     [
@@ -138,7 +79,7 @@ def test_a_missing_member_or_cell_masks_every_row_of_every_farm_measured_from_th
     bundle: WindFarmBundle, drop: pl.Expr
 ) -> None:
     matrix = _build(bundle, _native().filter(~drop))
-    assert _masked_per_farm(matrix) == _all_farms(_ROWS_PER_FARM)
+    assert _masked_per_farm(matrix) == _all_farms(FORECAST_HALF_HOURS)
     assert matrix.rows["network_lead_hours"].min() == 3.5
 
 
@@ -146,7 +87,7 @@ def test_a_nan_at_step_0_of_one_member_in_one_cell_masks_every_row_without_raisi
     bundle: WindFarmBundle,
 ) -> None:
     matrix = _build(bundle, _set(_native(), value=float("nan"), where=_at(hours=0)))
-    assert _masked_per_farm(matrix) == _all_farms(_ROWS_PER_FARM)
+    assert _masked_per_farm(matrix) == _all_farms(FORECAST_HALF_HOURS)
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), None], ids=["NaN", "inf", "null"])

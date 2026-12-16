@@ -15,7 +15,7 @@ plain directory, described by its own `README.md`:
 - `components/<component>/weights_index.json` and `components/<component>/weights/seed<N>.npz`:
   each seed's layers, `w0`, `b0`, `w1`, `b1`, `w2`, and `b2`, for `y = x @ w.T + b`.
 
-`load_bundle` reads every file of the bundle once and returns a frozen `WindFarmBundle`, so nothing
+`load_bundle` reads every file of the bundle and returns a frozen `WindFarmBundle`, so nothing
 downstream reads a file.
 """
 

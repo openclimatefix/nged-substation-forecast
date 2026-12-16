@@ -167,7 +167,7 @@ def member_summary(*, run: pl.DataFrame, farms: pl.DataFrame) -> pl.DataFrame:
             for variable in SUMMARISED_VARIABLES
             for statistic, suffix in (("mean", "mean"), ("std", "sd"))
         },
-    ).select("time_series_id", "valid_time", *WEATHER_INPUT_COLUMNS)
+    )
 
 
 def _empty_summary() -> pl.DataFrame:
@@ -268,11 +268,7 @@ def build_inputs(
     )
     masked = beyond_the_run | past_the_last_step | weather_missing
     lead_origin = (
-        pl.lit(nwp_init_time)
-        if weather_init_time is None
-        else pl.when(beyond_the_run)
-        .then(pl.lit(nwp_init_time))
-        .otherwise(pl.lit(weather_init_time))
+        pl.when(beyond_the_run).then(pl.lit(nwp_init_time)).otherwise(pl.lit(weather_init_time))
     )
     network_lead_hours = (valid_time - lead_origin - RUN_TO_STAMP).dt.total_microseconds() / 3.6e9
     rows = rows.with_columns(**{MASKED_COLUMN: masked}, network_lead_hours=network_lead_hours)

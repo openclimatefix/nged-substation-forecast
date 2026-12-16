@@ -18,7 +18,7 @@ that trained the release.
 **One neural network serves every half-hour, missing weather included.** The neural network was
 trained with some weather masked, so a half-hour whose weather the run in use does not supply is a
 masked row: its weather inputs take the bundle's fill values, its `masked` input is 1.0, and its
-quantiles are read with a wider spread. The package has no climatology table.
+quantiles are read with a wider spread.
 
 **The modules run in the order of the forecast:**
 
@@ -39,5 +39,4 @@ which otherwise defaults to `bundles` under the local artifacts folder:
 BUNDLES_PATH=/path/to/bundles uv run pytest tests/test_wind_forecaster_golden.py
 ```
 
-**Run the golden tests locally before merging any change to `inputs` or `forecast`.** The golden
-tests skip in CI, because CI has no bundle.
+**Run the golden tests locally before merging any change to `inputs` or `forecast`.**

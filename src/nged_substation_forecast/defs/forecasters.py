@@ -188,7 +188,7 @@ when no run is usable, when it falls more than 347.5 hours after the run used, o
 or after the run's first missing step: a member, a grid cell, or a step absent, or a null, NaN,
 or infinite value, in any farm's cell, up to the 354-hour step. A masked half-hour more than 347.5
 hours after the run used, or of a forecast with no usable run, measures its lead from the day's
-00Z run. There is no climatology table.
+00Z run.
 
 **When it runs.** ``live_wind_forecasts_schedule`` fires the asset at 12:00 UTC, after
 ``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The asset never waits for

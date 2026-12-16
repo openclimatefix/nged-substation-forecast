@@ -96,12 +96,14 @@ _STD: Final[tuple[float, ...]] = (
 )
 
 SEEDS: Final[tuple[int, ...]] = (100, 101)
-HIDDEN: Final[int] = 16
+_HIDDEN: Final[int] = 16
 CENTRE: Final[float] = 0.25
 K_FULL_WEATHER: Final[float] = 1.2
 K_MASKED: Final[float] = 1.5
+_WEIGHT_SCALE: Final[float] = 0.1
+"""The standard deviation of the random weights."""
 
-CONFIG: Final[dict[str, Any]] = {
+_CONFIG: Final[dict[str, Any]] = {
     "bundle_format_version": "2",
     "shared": {
         "network_lead_hours": {"run_to_stamp_hours": 9.0, "first": 3.0, "last": 338.5},
@@ -144,7 +146,6 @@ def write_wind_bundle(
     standardiser_columns: tuple[str, ...] = COLUMNS,
     first_layer_inputs: int = len(COLUMNS),
     head_outputs: int = 9,
-    weight_scale: float = 0.1,
 ) -> Path:
     """Write a synthetic bundle of Wind farm neural net v2 under `root`, and return `root`.
 
@@ -155,7 +156,6 @@ def write_wind_bundle(
         standardiser_columns: The `columns` list of `standardisers.json`.
         first_layer_inputs: The input width of each seed's first layer.
         head_outputs: The output width of each seed's last layer.
-        weight_scale: The standard deviation of the random weights.
 
     Returns:
         `root`.
@@ -163,11 +163,11 @@ def write_wind_bundle(
     rng = np.random.default_rng(0)
     component = root / _COMPONENT
     shapes = {
-        "w0": (HIDDEN, first_layer_inputs),
-        "b0": (HIDDEN,),
-        "w1": (HIDDEN, HIDDEN),
-        "b1": (HIDDEN,),
-        "w2": (head_outputs, HIDDEN),
+        "w0": (_HIDDEN, first_layer_inputs),
+        "b0": (_HIDDEN,),
+        "w1": (_HIDDEN, _HIDDEN),
+        "b1": (_HIDDEN,),
+        "w2": (head_outputs, _HIDDEN),
         "b2": (head_outputs,),
     }
     for seed in SEEDS:
@@ -175,7 +175,7 @@ def write_wind_bundle(
         path.parent.mkdir(parents=True, exist_ok=True)
         # `Any` values, because `ty` checks a `**` mapping of arrays against `allow_pickle: bool`.
         arrays: dict[str, Any] = {
-            name: (rng.standard_normal(shape) * weight_scale).astype(np.float32)
+            name: (rng.standard_normal(shape) * _WEIGHT_SCALE).astype(np.float32)
             for name, shape in shapes.items()
         }
         # Log standard deviations near -2.5 keep each component narrow against the 0 to 1.025 range
@@ -204,7 +204,7 @@ def write_wind_bundle(
             "constant": CENTRE,
         },
     )
-    config = json.loads(json.dumps(CONFIG))
+    config = json.loads(json.dumps(_CONFIG))
     if edit_config is not None:
         edit_config(config)
     _write_json(root / "config.json", config)
@@ -247,13 +247,11 @@ def wind_run_records(
     init_time: datetime,
     *,
     members: tuple[int, ...] = tuple(range(51)),
-    cells: tuple[int, ...] = CELLS,
 ) -> list[dict]:
     """Return contract-valid `Nwp` rows of a whole 00Z run in the farms' cells, every lead."""
     whole_run = [init_time, init_time + timedelta(hours=ECMWF_ENS_LEAD_TIME_HOURS[-1])]
     records = []
-    for cell in cells:
-        cell_index = CELLS.index(cell) if cell in CELLS else len(CELLS)
+    for cell_index, cell in enumerate(CELLS):
         for record in nwp_records(cell, init_time, members, valid_times=whole_run):
             lead_hours = (record["valid_time"] - init_time) / timedelta(hours=1)
             for column in WEATHER_COLUMNS:

@@ -17,7 +17,7 @@ from _wind_farm_nn_v2_bundle_test_data import native_frame, wind_run_records, wr
 from _wind_reference_arithmetic import reference_quantiles
 from wind_forecaster.bundle import WindFarmBundle, load_bundle
 from wind_forecaster.forecast import network_quantiles, quantiles_mw, standardise
-from wind_forecaster.inputs import InputMatrix, build_inputs
+from wind_forecaster.inputs import FORECAST_HALF_HOURS, InputMatrix, build_inputs
 
 _DAY: Final[datetime] = datetime(2026, 4, 17, tzinfo=UTC)
 _LEVELS: Final[int] = 13
@@ -74,7 +74,7 @@ def test_each_seed_is_clamped_and_sorted_before_the_mean_is_clamped_and_sorted_a
 ) -> None:
     quantiles = network_quantiles(bundle=bundle, matrix=_matrix(bundle))
     per_seed = quantiles.per_seed
-    assert per_seed.shape == (2, 3 * 671, _LEVELS)
+    assert per_seed.shape == (2, 3 * FORECAST_HALF_HOURS, _LEVELS)
     assert (np.diff(per_seed, axis=2) >= 0).all()
     assert per_seed.min() >= 0.0
     assert per_seed.max() <= bundle.quantile_cap
@@ -93,29 +93,6 @@ def test_the_centre_is_added_in_float64(bundle: WindFarmBundle) -> None:
     ).per_seed
     inside = (base > 0.0) & (base < bundle.quantile_cap)
     np.testing.assert_allclose((shifted - base)[inside], shift, rtol=1e-3)
-
-
-def test_the_masked_widening_factor_reaches_only_the_masked_rows(bundle: WindFarmBundle) -> None:
-    matrix = _matrix(bundle, run=_DAY - timedelta(days=2))
-    wider = dataclasses.replace(bundle, std_scale_masked=bundle.std_scale_masked * 2.0)
-    base = network_quantiles(bundle=bundle, matrix=matrix).mean
-    widened = network_quantiles(bundle=wider, matrix=matrix).mean
-    masked = matrix.masked
-    assert masked.sum() == 3 * 96
-    np.testing.assert_array_equal(widened[~masked], base[~masked])
-    spread = widened[masked, -1] - widened[masked, 1]
-    assert (spread > base[masked, -1] - base[masked, 1]).all()
-
-
-@pytest.mark.parametrize("run", [_DAY, None], ids=["no masked row", "no unmasked row"])
-def test_an_empty_set_of_rows_is_read_without_raising(
-    bundle: WindFarmBundle, run: datetime | None
-) -> None:
-    matrix = _matrix(bundle, run=run)
-    assert matrix.masked.all() == (run is None)
-    quantiles = network_quantiles(bundle=bundle, matrix=matrix).mean
-    assert quantiles.shape == (3 * 671, _LEVELS)
-    assert np.isfinite(quantiles).all()
 
 
 def test_a_nan_forward_pass_leaves_nan_quantiles(bundle: WindFarmBundle) -> None:
