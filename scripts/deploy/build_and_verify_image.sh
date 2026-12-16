@@ -12,8 +12,10 @@
 #
 # <bundles-dir> holds one subdirectory (or symlink to a directory) per registry entry, named as the
 # entry is: `primary_substation`, the exported Primary substation neural net v1 bundle that the
-# live_primary_substation_forecasts asset serves, and `solar_farm`, the exported Solar farm neural
-# net v1 bundle that the live_solar_forecasts asset serves. Each holds the bundle's manifest.json.
+# live_primary_substation_forecasts asset serves; `solar_farm`, the exported Solar farm neural net
+# v1 bundle that the live_solar_forecasts asset serves; and `wind_farm`, the exported Wind farm
+# neural net v2 bundle that the live_wind_forecasts asset serves. Each holds the bundle's
+# manifest.json.
 # The script copies the directory, following symlinks, into a staging directory, because a Docker
 # build context does not follow symlinks that point outside it. The staging directory reaches the
 # image as the named build context `bundles`, so the bundles do not have to sit inside the
@@ -32,11 +34,11 @@
 # slower than native but correct. The script checks the emulator is registered and prints the fix if
 # it is not.
 #
-# The image tag is "<git commit>-d<demand model_release>-s<solar model_release>", derived by
-# _image_tag.sh, which push_and_deploy_image.sh sources too. Every software release and every bundle
-# refit therefore gets a new tag, and the previous image stays available for rollback. The GIT_SHA
-# build arg becomes an Open Container Initiative (OCI) label purely for traceability (inspect with
-# `docker inspect`).
+# The image tag is "<git commit>-d<demand model_release>-s<solar model_release>-w<wind
+# model_release>", derived by _image_tag.sh, which push_and_deploy_image.sh sources too. Every
+# software release and every bundle refit therefore gets a new tag, and the previous image stays
+# available for rollback. The GIT_SHA build arg becomes an Open Container Initiative (OCI) label
+# purely for traceability (inspect with `docker inspect`).
 #
 # The smoke test runs `dagster definitions validate` in the image with --network=none and no
 # credentials. Validation imports every asset, check, job, and schedule module and resolves the
@@ -59,8 +61,8 @@ set -euo pipefail
 
 if [[ $# -ne 1 || ! -d "$1" ]]; then
   echo "usage: $0 <bundles-dir>" >&2
-  echo "       a directory holding one bundle per registry entry: primary_substation and" >&2
-  echo "       solar_farm, each holding manifest.json." >&2
+  echo "       a directory holding one bundle per registry entry: primary_substation," >&2
+  echo "       solar_farm, and wind_farm, each holding manifest.json." >&2
   exit 2
 fi
 BUNDLES_DIR="$(cd "$1" && pwd)"
@@ -81,7 +83,7 @@ fi
 
 STAGING_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGING_DIR"' EXIT
-ENTRIES=(primary_substation solar_farm)
+ENTRIES=(primary_substation solar_farm wind_farm)
 for ENTRY in "${ENTRIES[@]}"; do
   rsync --archive --copy-links --exclude=fixtures --exclude='*.pt' \
     "${BUNDLES_DIR}/${ENTRY}/" "${STAGING_DIR}/${ENTRY}/"

@@ -31,7 +31,16 @@ OLDEST_WEATHER_RUN_DAYS: Final[int] = 13
 Solar farm neural net v1 was trained on leads up to 347.5 hours, so a run 13 days old still covers
 the first day of the forecast, and a run 14 days old covers no half-hour of it."""
 
-FALLBACK: Final[str] = "the climatology table"
+DAY_RUN_MISSING_SENTENCE: Final[str] = (
+    "Where weather is missing, the forecast used the climatology table."
+)
+"""The sentence that ends the shared `day_run_missing` messages."""
+
+DAY_RUN_INCOMPLETE_SENTENCE: Final[str] = (
+    "The forecast used what is present: the ensemble mean and spread are those of the members with"
+    " a finite value, and where an input is still missing the forecast used the climatology table."
+)
+"""The sentence that ends the shared `day_run_incomplete` message."""
 
 
 def weather_needs(bundle: SolarFarmBundle) -> WeatherNeeds:
@@ -40,7 +49,8 @@ def weather_needs(bundle: SolarFarmBundle) -> WeatherNeeds:
         columns=WEATHER_COLUMNS,
         cells=frozenset(bundle.farms["h3_index"].to_list()),
         oldest_run_days=OLDEST_WEATHER_RUN_DAYS,
-        fallback=FALLBACK,
+        day_run_missing_sentence=DAY_RUN_MISSING_SENTENCE,
+        day_run_incomplete_sentence=DAY_RUN_INCOMPLETE_SENTENCE,
     )
 
 

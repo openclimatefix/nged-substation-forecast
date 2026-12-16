@@ -28,15 +28,16 @@ stack runs in — bring one up first:
   plane](connecting.md).
 
 Either UI shows every asset, most of which are nothing to do with running the service. Paste
-`tag:layer=production` into the asset-selection box to cut the view down to the six assets the
+`tag:layer=production` into the asset-selection box to cut the view down to the seven assets the
 deployment runs: `power_time_series_and_metadata`, `clean_nged_power_data`, `h3_grid_weights`,
-`ecmwf_ens`, `live_primary_substation_forecasts`, and `live_solar_forecasts`.
+`ecmwf_ens`, `live_primary_substation_forecasts`, `live_solar_forecasts`, and
+`live_wind_forecasts`.
 `tag:layer=research` is the rest: the cross-validation assets, which need MLflow and so run on your
 laptop whichever environment runs the ingest.
 
 ## The schedules
 
-Four schedules run the whole recurring pipeline. All four need the Dagster daemon running (see
+Five schedules run the whole recurring pipeline. All five need the Dagster daemon running (see
 [Prerequisites](#prerequisites-a-running-dagster-instance) above) to fire on time:
 
 - `power_time_series_and_metadata_schedule` fires at :55 past every hour. Its job runs
@@ -51,6 +52,9 @@ Four schedules run the whole recurring pipeline. All four need the Dagster daemo
 - `live_solar_forecasts_schedule` fires daily at 12:00 UTC and materialises today's
   `live_solar_forecasts` partition, from the same 00Z run. [The daily solar
   forecast](#the-daily-solar-forecast) below covers that asset.
+- `live_wind_forecasts_schedule` fires daily at 12:00 UTC and materialises today's
+  `live_wind_forecasts` partition, from the same 00Z run. [The daily wind
+  forecast](#the-daily-wind-forecast) below covers that asset.
 
 Nothing downstream waits on another job's run status: an asset that reads the ingested tables runs
 against whatever is already on disk — see [Inherent Stability → The
@@ -514,25 +518,27 @@ asset raises too on a partition whose 12:00 UTC origin is before the bundle's re
 ### Installing a new monthly bundle
 
 **A new monthly bundle reaches the service only through a new image.** The research repository
-exports one bundle per monthly refit of each neural network: the Primary substation neural net v1
-and the Solar farm neural net v1. The image carries one bundle of each. The image tag names the code
-and both bundles, as `<git commit>-d<demand model_release>-s<solar model_release>`, so a refit of
-either bundle with no code change still gets a new tag. The previous image therefore stays in the
+exports one bundle per monthly refit of each neural network: the Primary substation neural net v1,
+the Solar farm neural net v1, and the Wind farm neural net v2. The image carries one bundle of each.
+The image tag names the code and every bundle, as
+`<git commit>-d<demand model_release>-s<solar model_release>-w<wind model_release>`, so a refit of
+any bundle with no code change still gets a new tag. The previous image therefore stays in the
 Elastic Container Registry (ECR) under its own tag, ready for a rollback.
 
-These steps install a demand bundle. A solar bundle is installed the same way, with the
-differences that [Installing a new solar bundle](#installing-a-new-solar-bundle) lists.
+These steps install a demand bundle. A solar or wind bundle is installed the same way, with the
+differences that [Installing a new solar bundle](#installing-a-new-solar-bundle) and [Installing a
+new wind bundle](#installing-a-new-wind-bundle) list.
 
 **The bundles live in one directory, named by `BUNDLES_PATH`.** The directory holds one
 subdirectory, or one symlink to a directory, for each live forecaster, named as the forecaster's
-registry entry: `primary_substation` and `solar_farm`. `Settings` rejects any key in the `.env`
-file that it does not know, so a `.env` file that names a per-forecaster bundle path
+registry entry: `primary_substation`, `solar_farm`, and `wind_farm`. `Settings` rejects any key in
+the `.env` file that it does not know, so a `.env` file that names a per-forecaster bundle path
 (`PRIMARY_SUBSTATION_BUNDLE_PATH` or `SOLAR_BUNDLE_PATH`) stops the Dagster code location loading,
 so no schedule or sensor fires and no Sentry event is sent until that line is replaced by
-`BUNDLES_PATH`. The only alarm is the missed Sentry cron check-ins. An exported environment
-variable with one of those names raises nothing and is ignored, so a command that sets it reads the
-bundles from `<LOCAL_ARTIFACTS_PATH>/bundles`. A refit replaces the contents of one subdirectory and
-leaves the other alone.
+`BUNDLES_PATH`. The only alarm is the missed Sentry cron check-ins. An exported environment variable
+with one of those names raises nothing and is ignored, so a command that sets it reads the bundles
+from `<LOCAL_ARTIFACTS_PATH>/bundles`. A refit replaces the contents of one subdirectory and leaves
+the other subdirectories alone.
 
 **On a workstation that runs `dg dev`, switch the `.env` file in the same minute as the code.**
 The code before and after the single bundles setting each reject the other's `.env` keys, so pull
@@ -686,7 +692,7 @@ bundle](#installing-a-new-monthly-bundle), with three differences:**
 **This table maps each `model_release` of Solar farm neural net v1 to the refit that produced the
 bundle.** The forecast rows carry the release number as `power_fcst_model_version`. The refit time
 is the `refit_time_utc` field of the bundle's `manifest.json`, and the asset refuses a partition
-whose 12:00 UTC origin is before it. The experiment numbers are those of the
+whose 12:00 UTC origin is before the refit time. The experiment numbers are those of the
 [nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository. The research
 commit is the first 8 characters of the manifest's `research_git.commit` field.
 
@@ -701,6 +707,128 @@ research commit of release 0 is the head of the branch of research's pull reques
 that pull request was squash-merged. The commit is reachable on that branch and is not in the
 history of the research repository's main branch. The squash commit on `main` holds the changes of
 that pull request.
+
+## The daily wind forecast
+
+**Trigger:** a Sentry event tagged `degraded_asset:live_wind_forecasts`, a missed check-in on the
+`live-wind-forecasts` cron monitor, or a new wind bundle to deploy.
+
+**`live_wind_forecasts` writes one 14-day forecast per day for each metered wind farm the bundle
+names.** Each run writes 671 half-hourly rows per farm to the `power_forecasts` table, with
+`power_fcst_init_time` at 12:00 UTC on the partition's day and valid times from 12:30 UTC that day
+to 11:30 UTC 14 days later. The rows carry `experiment_name="wind_farm_forecaster"`,
+`power_fcst_model_name="wind_forecaster"`, and `fold_id="live"`. The `power_fcst_model_version`
+column holds the deployed wind bundle's `model_release`. The 13 quantile columns are in megawatts,
+sorted, at least zero, and at most 1.025 times the farm's scale in the bundle. Re-materialising a
+partition replaces that `power_fcst_init_time`'s rows of this asset only.
+
+**The asset reads two inputs, and no power data:**
+
+- the day's 00Z ENS run and the 13 daily runs before the day's run, in the farms' H3 cells, from the
+  `nwp` table that `ecmwf_ens` writes;
+- the bundle of the Wind farm neural net v2, the `wind_farm` subdirectory of the bundles
+  directory, which the production image carries at `/app/bundles/wind_farm`.
+
+**One neural network serves every half-hour, whether or not the weather is there.** The neural
+network was trained with some of its weather masked. A masked row is a half-hour for which the run
+used does not supply all the weather. A masked row's 10 weather inputs take the bundle's fill
+values, and its `masked` input is 1.0. A half-hour is masked in three cases:
+
+- no run in the 14 runs read is usable;
+- the half-hour is more than 347.5 hours after the run used, which happens only when the run used
+  is older than the day's run. A half-hour more than 347.5 hours after the run used measures its
+  lead from the day's 00Z run, so every lead the neural network reads stays inside the range the
+  neural network was trained on;
+- the half-hour ends after the last native step before the run's first missing step. The first
+  missing step is the earliest native step, up to the 354-hour step, at which any farm's H3 cell
+  has no row for some member, or a null, NaN, or infinite value in a weather column the forecast
+  reads. The masking starts one native interval before the first missing step: a NaN at the
+  96-hour step masks every half-hour of every farm from the half-hour ending 93.5 hours after the
+  run onwards.
+
+**On release 0, a masked row's band is wider than a full-weather row's because of the neural
+network, not because of the widening constant.** The read-out widens each mixture component's
+standard deviation by a constant from the bundle: `widening_constant_k_masked` on a masked row, and
+`widening_constant_k_full_weather` on any other row. Release 0's `widening_constant_k_masked`
+(1.175) is a little below its `widening_constant_k_full_weather` (1.2). The neural network itself
+gives a masked row a wider mixture: on the bundle's windiest fixture run, masking every row widens
+the mean width of the band from the 10th to the 90th percentile by about a third.
+
+**Read `nwp_init_time` in the run's metadata first.** `nwp_init_time` names the ENS run the
+forecast's weather came from, as for the Primary substation forecast. `none` means the forecast took
+no weather from any run, and every half-hour is a masked row: either no run in the 14 runs read was
+usable, or a fault in the chosen run masked every half-hour, as one member missing from one cell at
+the run's 3-hour step does. The rows' `nwp_init_time` column is null in both cases, so the rerun
+sensor below reruns today's forecast once a repaired run lands. The metadata also gives `n_rows`,
+`n_time_series`, the bundle's `model_release`, `research_commit`, `refit_month`, and
+`n_masked_rows`, which counts the masked rows across all the farms. On a normal day
+`n_masked_rows` is 0.
+
+**The sensor `rerun_live_wind_forecasts_on_the_day_run` reruns today's forecast once the day's ENS
+run lands late**, under the same rule as the [Primary substation forecast's
+sensor](#the-daily-primary-substation-forecast). The sensor starts stopped, and [Step 16 of the AWS
+runbook](aws.md#step-16-turn-on-the-schedules-and-verify-end-to-end) switches it on with the
+schedules.
+
+**A missed check-in on `live-wind-forecasts` means no wind forecast landed today.** The causes and
+the first place to look are the same as for the Primary substation forecast's check-in, which
+[The daily Primary substation forecast](#the-daily-primary-substation-forecast) describes.
+
+**Each degradation reaches Sentry tagged `degraded_asset:live_wind_forecasts`.** Sentry groups the
+events by kind. None of the three kinds stops the forecast:
+
+| Kind | What happened | What the asset did | What to do |
+|---|---|---|---|
+| `day_run_missing` | The day's 00Z run was not in the `nwp` table when the forecast ran, or had no rows after its 09:00 UTC native origin in the farms' H3 cells | Forecast at once from the freshest usable run from the 13 days before the day's run, whose date and age in missed runs the message names. A run k days old supplies no weather for the last k days of the forecast, so those 48 × k half-hours per farm are masked rows, with their lead measured from the day's 00Z run. With no usable run, every half-hour is a masked row, and the rows' `nwp_init_time` is null. Either way the forecast was written, and today's partition checked in | Recover the `ecmwf_ens` partition. For today, the rerun sensor then reruns the forecast; for a past day, materialise that day's `live_wind_forecasts` partition |
+| `day_run_incomplete` | The run the forecast used has, in some but not all of the farms' H3 cells, no rows; or, in some H3 cell, fewer than 51 members at some lead, a missing lead, a last lead short of 360 hours, or a null, NaN, or infinite value in a weather column the forecast reads | The asset masked every half-hour of every farm that ends after the last native step before the run's first missing step, and `n_masked_rows` counts those rows. A fault at the 360-hour step alone masks no half-hour. Where the faults mask every half-hour, the rows' `nwp_init_time` is null and the `nwp_init_time` metadata reads `none` | Chase Dynamical.org, then re-materialise the `ecmwf_ens` partition and then the `live_wind_forecasts` partition once the complete run is republished |
+| `bundle_stale` | The day's run falls 2 or more months after the wind bundle's refit month, or 1 month after it and after the 7th of the month | Forecast with the old bundle | [Install a current wind bundle](#installing-a-new-wind-bundle) |
+
+**Storage faults, report failures, and our own faults are handled as for the Primary substation
+forecast.** The asset raises on a bundle that is missing or has an unknown format version, component
+kind, quantile level, input column, or recipe constant. The asset also raises on output that fails
+the `PowerForecast` contract, and on a partition whose 12:00 UTC origin is before the bundle's refit
+time.
+
+### Installing a new wind bundle
+
+**A wind bundle is installed with the steps of [Installing a new monthly
+bundle](#installing-a-new-monthly-bundle), with three differences:**
+
+- steps 1 and 5 use the [released wind bundles](#released-wind-bundles) table in place of the
+  [released bundles](#released-bundles) table;
+- step 2 runs the wind golden tests, which skip when the bundle holds no fixtures and need no
+  `DATA_PATH_INTERNAL`, because they read their weather from the bundle's fixtures:
+
+    ```bash
+    BUNDLES_PATH=<bundles-dir> uv run pytest tests/test_wind_forecaster_golden.py
+    ```
+
+- the wind bundle records no `holidays` or `pvlib` version and lists both in its manifest's
+  `libraries_not_applicable` list, because the wind recipe reads no calendar and no sun position.
+
+### Released wind bundles
+
+**This table maps each `model_release` of Wind farm neural net v2 to the refit that produced the
+bundle.** The forecast rows carry the release number as `power_fcst_model_version`. The refit time
+is the `refit_time_utc` field of the bundle's `manifest.json`, and the asset refuses a partition
+whose 12:00 UTC origin is before the refit time. The experiment numbers are those of the
+[nged-ml-research](https://openclimatefix.github.io/nged-ml-research/) repository. The research
+commit is the first 8 characters of the manifest's `research_git.commit` field.
+
+| `model_release` | Refit month | Refit time (UTC) | Research experiments | Research commit |
+|---|---|---|---|---|
+| 0 | 2026-12 | 2026-12-01 00:00 | 814 (arm A, trained with missing weather), 818 (refit and export) | `25e9c475` |
+
+**To find the training code behind a forecast row, look up the row's `power_fcst_model_version` in
+this table, then open the listed experiments in the research repository.** The materialization
+metadata of `live_wind_forecasts` also carries the full research commit as `research_commit`. The
+research commit of release 0 is on the branch of research's pull request 568, which was open when
+the bundle was exported.
+
+**No experiment in the research repository has scored the masked rows that fall more than 347.5
+hours after the run used, when that run is older than the day's run.** The neural network was
+trained with masked weather at every lead, but the masked rows of a stale run measure their lead
+from the day's run. Research has not measured how well calibrated those rows are.
 
 ## Inspecting forecasts
 
@@ -747,8 +875,11 @@ the forecast recover differently:
 - **`live_solar_forecasts`** has the same daily partitions too, and is backfilled the same way.
   Select by name a partition whose earlier forecast was made from an older ENS run or from the
   climatology table alone (see [The daily solar forecast](#the-daily-solar-forecast)).
+- **`live_wind_forecasts`** has the same daily partitions too, and is backfilled the same way.
+  Select by name a partition whose earlier forecast was made from an older ENS run or had every
+  row masked (see [The daily wind forecast](#the-daily-wind-forecast)).
 
-The rest of this section applies to both forecast assets, each with its own bundle.
+The rest of this section applies to every forecast asset, each with its own bundle.
 
 **A backfill of the forecast sends no Sentry check-in, and does not retry a run more than 36 hours
 old.** Only today's partition sends a check-in. When a backfill's own 00Z run is absent from the
@@ -758,8 +889,9 @@ A storage fault in a backfill more than 36 hours old fails the run at once.
 
 **A backfill of a day before the deployed bundle's refit time needs an earlier bundle.** The asset
 compares the partition's 12:00 UTC origin with the `refit_time_utc` field of the bundle's
-`manifest.json`, which the [released bundles](#released-bundles) table (or, for the solar
-forecast, the [released solar bundles](#released-solar-bundles) table) lists. The refit trained on
+`manifest.json`, which the [released bundles](#released-bundles) table (or, for the solar and wind
+forecasts, the [released solar bundles](#released-solar-bundles) and [released wind
+bundles](#released-wind-bundles) tables) lists. The refit trained on
 rows whose origin is at or before that time, so a forecast from an earlier origin would have seen
 the readings the forecast covers. The asset fails a partition whose origin is before the refit time
 with a Dagster `Failure` that names the partition, the refit time, and the refit month, before the
@@ -773,8 +905,9 @@ backfill, and the asset does not check which bundle wrote a day's rows. A backfi
 of the refit month, for example, replaces the forecast that the previous month's bundle served live
 on those days. The new rows carry the deployed bundle's `model_release` as
 `power_fcst_model_version`, and the [released bundles](#released-bundles) table (or, for the solar
-forecast, the [released solar bundles](#released-solar-bundles) table) maps that number to the
-bundle's refit. Re-materialise a day only when you mean to replace its forecast.
+and wind forecasts, the [released solar bundles](#released-solar-bundles) and [released wind
+bundles](#released-wind-bundles) tables) maps that number to the bundle's refit. Re-materialise a
+day only when you mean to replace its forecast.
 
 **A backfilled forecast sees the same weather as the live forecast unless a missing ENS run has
 landed since, and its lags can differ.** A

@@ -17,6 +17,8 @@ from solar_forecaster import MODEL_NAME as SOLAR_MODEL_NAME
 from solar_forecaster.serving import load_served as load_served_solar_farms
 from substation_demand_forecaster import MODEL_NAME as PRIMARY_SUBSTATION_MODEL_NAME
 from substation_demand_forecaster.serving import load_served as load_served_primaries
+from wind_forecaster import MODEL_NAME as WIND_MODEL_NAME
+from wind_forecaster.serving import load_served as load_served_wind_farms
 
 PRIMARY_SUBSTATION_DESCRIPTION: Final[str] = """\
 Forecast the 16 Primaries' demand for 14 days from the freshest usable 00Z ECMWF ENS run.
@@ -164,6 +166,76 @@ so it sees the weather the live forecast saw, unless a run that was missing on t
 since.
 """
 
+WIND_DESCRIPTION: Final[str] = """\
+Forecast the metered wind farms for 14 days from the freshest usable 00Z ECMWF ENS run.
+
+**What it reads and writes.** The partition is a day of ``ecmwf_ens_partitions``. The asset reads
+that day's 00Z ENS run and the 13 daily runs before it from the ``nwp`` Delta table that
+``ecmwf_ens`` writes, in the farms' H3 cells. It loads the bundle of Wind farm neural net v2,
+which names the farms, and reads no power data, because the neural network has no power input. It
+writes to ``power_forecasts``, under ``experiment_name`` ``wind_farm_forecaster`` and ``fold_id``
+``"live"``, with ``power_fcst_init_time`` at 12:00 UTC on the partition's day: 671 half-hours per
+farm. Each row's ``nwp_init_time`` names the ENS run the weather came from. ``nwp_init_time`` is
+null when the forecast takes no weather from any run: when no run is usable, and when a fault in
+the chosen run masks every half-hour, as one member missing from one cell at the run's 3-hour step
+does. A re-run replaces that ``power_fcst_init_time``'s rows.
+
+**How it forecasts.** The weather comes from the freshest usable run initialised at or before the
+day's run, where a run is usable when it has at least one row after its own 09:00 UTC native
+origin in the farms' H3 cells. One neural network, trained with some weather masked, serves every
+half-hour of every farm. A half-hour whose weather the run does not supply in full is a masked
+row: its 10 weather inputs take the bundle's fill values, its ``masked`` input is 1.0, and its
+quantiles are read out with the bundle's ``widening_constant_k_masked`` in place of
+``widening_constant_k_full_weather``.
+
+**Which half-hours are masked.** A half-hour is masked when no run is usable, when it falls more
+than 347.5 hours after the run used, or when it ends after the last native step before the run's
+first missing step. The first missing step is the earliest native step, up to the 354-hour step,
+at which a farm's H3 cell lacks a row for any of the 51 members, or holds a null, NaN, or infinite
+weather value. A farm's H3 cell absent from the run altogether makes the run's first step its first
+missing step. A masked half-hour more than 347.5 hours after the run used, or of a forecast with
+no usable run, measures its lead from the day's 00Z run.
+
+**When it runs.** ``live_wind_forecasts_schedule`` fires the asset at 12:00 UTC, after
+``ecmwf_ens_schedule`` (10:30 UTC) has normally written the day's run. The asset never waits for
+the day's run. The sensor ``rerun_live_wind_forecasts_on_the_day_run`` reruns today's partition
+once ``ecmwf_ens`` has materialised today's partition and the latest forecast was written without
+the day's run. On success for today's partition, the asset sends a check-in to the Sentry cron
+monitor ``live-wind-forecasts``, which alarms if no check-in arrives by 17:00 UTC.
+
+**What a degraded run looks like.** Each of the three degradations below reaches Sentry tagged
+``degraded_asset=live_wind_forecasts``. The kind of degradation names the Sentry issue:
+
+- ``bundle_stale``: the day's run falls two or more months after the bundle's refit month, or one
+  month after it and past the 7th of the month. The asset forecasts with the old bundle.
+- ``day_run_missing``: the day's run is absent, or has no rows after its native origin in the
+  farms' H3 cells. The asset forecasts at once from the freshest usable older run, naming that run
+  and its age in missed runs. A run k days old supplies no weather for the last k days of the
+  forecast, so those 48 × k half-hours per farm are masked rows. With no usable run in the 14 runs
+  read, every half-hour is a masked row, and the rows' ``nwp_init_time`` is null. Either way the
+  forecast is written, and today's partition checks in.
+- ``day_run_incomplete``: the run used has fewer than 51 members at a lead, a missing lead, a short
+  run, a missing cell, or a null, NaN, or infinite weather value, judged cell by cell. The asset
+  masks every half-hour of every farm that ends after the last native step before the run's first
+  missing step, and the report names the faults. A fault at the 360-hour step alone masks no
+  half-hour. Where the faults mask every half-hour, the rows' ``nwp_init_time`` is null and the
+  ``nwp_init_time`` metadata reads ``none``, so the rerun sensor reruns today's partition once a
+  repaired run lands.
+
+``n_masked_rows`` in the output metadata counts the masked rows across every farm.
+
+A passing storage fault in the ``nwp`` read or in the write is retried every 30 minutes, up to
+``MAX_RETRIES`` (8) times in all, with a Sentry warning on the first retry. A backfill of a
+partition whose 00Z run is more than 36 hours old does not retry, and sends no check-in.
+
+A bundle that is missing or has an unknown format version, component kind, quantile level, input
+column, or recipe constant raises, because a bad bundle is a deployment fault of ours. So does a
+partition whose 12:00 UTC origin is before the bundle's ``refit_time_utc``, because the bundle was
+trained on the readings that forecast would cover. A backfill reads the ENS runs initialised up to
+its own day, so it sees the weather the live forecast saw, unless a run that was missing on the day
+has landed since.
+"""
+
 
 @dataclass(frozen=True)
 class LiveForecaster:
@@ -234,5 +306,14 @@ LIVE_FORECASTERS: Final[tuple[LiveForecaster, ...]] = (
         load_served=load_served_solar_farms,
         deps=("ecmwf_ens",),
         description=SOLAR_DESCRIPTION,
+    ),
+    LiveForecaster(
+        name="wind_farm",
+        asset_name="live_wind_forecasts",
+        experiment_name="wind_farm_forecaster",
+        model_name=WIND_MODEL_NAME,
+        load_served=load_served_wind_farms,
+        deps=("ecmwf_ens",),
+        description=WIND_DESCRIPTION,
     ),
 )

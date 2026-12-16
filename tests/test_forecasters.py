@@ -11,6 +11,7 @@ from typing import Final
 import pytest
 from _primary_substation_nn_v1_bundle_test_data import write_bundle
 from _solar_farm_nn_v1_bundle_test_data import write_solar_bundle
+from _wind_farm_nn_v2_bundle_test_data import write_wind_bundle
 from dagster import DefaultSensorStatus
 from forecaster_common.served import ServedForecaster, ServedSites
 
@@ -20,6 +21,7 @@ from nged_substation_forecast.defs.forecasters import LIVE_FORECASTERS, LiveFore
 _WRITE_BUNDLE: Final[dict[str, Callable[[Path], Path]]] = {
     "primary_substation": write_bundle,
     "solar_farm": write_solar_bundle,
+    "wind_farm": write_wind_bundle,
 }
 """Each entry's synthetic bundle writer, keyed by the entry's name."""
 
@@ -90,4 +92,5 @@ def test_the_monitor_slugs_are_the_ones_sentry_already_watches() -> None:
     assert {entry.monitor_slug for entry in LIVE_FORECASTERS} == {
         "live-primary-substation-forecasts",
         "live-solar-forecasts",
+        "live-wind-forecasts",
     }

@@ -46,9 +46,12 @@ class WeatherNeeds:
     """The H3 cells of the sites."""
     oldest_run_days: int
     """How many days before the day's run the read reaches."""
-    fallback: str
-    """A noun phrase for what replaces weather that is missing, completing "took ..." in the
-    degradation messages: "training-mean weather" or "the climatology table"."""
+    day_run_missing_sentence: str
+    """The sentence that ends both `day_run_missing` messages, for a forecast from an older run and
+    for a forecast from no run: what the forecaster does with the half-hours that lack weather."""
+    day_run_incomplete_sentence: str
+    """The sentence that ends the `day_run_incomplete` message: what the forecaster does with the
+    weather of a run that falls short of a whole run."""
 
 
 class ServedSites(pt.Model):

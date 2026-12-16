@@ -1,0 +1,24 @@
+[project]
+name = "wind_forecaster"
+version = "0.1.0"
+description = "Inference of research's Wind farm neural net v2 forecast for the metered wind farms, from an exported bundle"
+readme = "README.md"
+authors = [
+    { name = "Jack Kelly", email = "jack@openclimatefix.org" }
+]
+requires-python = ">=3.14"
+# `torch` is pinned to the version in the bundle manifest's `library_versions`, because the forward
+# pass must reproduce the values research trained the neural network on.
+dependencies = [
+    "contracts",
+    "forecaster_common",
+    "numpy>=1.24",
+    "patito",
+    "polars>=1.0.0",
+    "torch==2.15.0",
+    "weather_utils",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13.0"]
+build-backend = "uv_build"

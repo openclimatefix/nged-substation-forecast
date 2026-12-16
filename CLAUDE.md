@@ -586,8 +586,9 @@ in
 | `geo` | H3 spatial indexing utilities |
 | `weather_utils` | Shared NWP query helpers used by both the dashboard and the feature pipeline (the analysis-proxy selection) |
 | `substation_demand_forecaster` | Serves the demand forecast for the 16 Primaries of Primary substation neural net v1 from a bundle the research repository exports: bundle loading, the summary of the ECMWF ensemble (ENS), the 60 input columns, and the PyTorch forward pass. Imports nothing from the research repository |
-| `forecaster_common` | Inference code the demand and solar forecasters share, and the wind forecaster planned in issue 1733 will share, so that no forecaster package imports another: the ENS member summary, pvlib's sun position, the read-out of quantiles from a Gaussian mixture, the bundle header (format version, component kind, release), the `ServedForecaster` interface that the generic live forecast asset drives, the choice of the weather run and its checks, and the delivery rows (the clamp, the window, and the contract columns) |
+| `forecaster_common` | Inference code the demand, solar, and wind forecasters share, so that no forecaster package imports another: the 10 m and 100 m wind-component names, the ENS member summary, pvlib's sun position, the read-out of quantiles from a Gaussian mixture, the bundle header (format version, component kind, release), the `ServedForecaster` interface that the generic live forecast asset drives, the choice of the weather run and its checks, and the delivery rows (the clamp, the window, and the contract columns) |
 | `solar_forecaster` | Serves the solar forecast for the metered solar farms of Solar farm neural net v1 from a bundle the research repository exports: bundle loading, the input columns from the ENS summary and the sun's position, the two-stage PyTorch forward pass, and the climatology fallback. Imports nothing from the research repository |
+| `wind_forecaster` | Serves the wind forecast for the metered wind farms of Wind farm neural net v2 from a bundle the research repository exports: bundle loading, the input columns from the ENS summary with half-hours of missing weather masked, the PyTorch forward pass, and the quantile read-out with a widening constant of its own on masked rows. Imports nothing from the research repository |
 | `baseline_forecasters` | Naive baseline `BaseForecaster` implementations that any trained forecasting model must beat, currently `manual_heuristic` and `climatology` |
 | `plotting` | The OCF-brand Altair theme and shared plotting helpers |
 | `dashboard` | Marimo web apps for visualisation (`view_forecasts.py`, `map_and_timeseries.py`) plus their shared helpers in `src/dashboard/` |
@@ -595,8 +596,8 @@ in
 
 ### Dagster Assets (`src/nged_substation_forecast/defs/assets.py`)
 
-Six production assets. One asset factory, `defs/live_forecast_assets.py`, builds the last two from
-the registry `defs/forecasters.py`. The registry also supplies each Sentry monitor slug, and
+Seven production assets. One asset factory, `defs/live_forecast_assets.py`, builds the last three
+from the registry `defs/forecasters.py`. The registry also supplies each Sentry monitor slug, and
 `defs/schedules.py` builds each job, schedule, and rerun sensor from the registry entries:
 
 - `power_time_series_and_metadata` — pulls NGED telemetry from S3, appends to Delta Lake, upserts
@@ -619,6 +620,11 @@ the registry `defs/forecasters.py`. The registry also supplies each Sentry monit
   (`<Settings.bundles_path>/solar_farm`, carried in the image), takes each farm's climatology
   quantiles where no run covers a daylight half-hour, writes `fold_id="live"` rows to
   `power_forecasts`, and checks in to the Sentry cron monitor `live-solar-forecasts`
+- `live_wind_forecasts` — daily at 12:00 UTC, forecasts the metered wind farms for 14 days from
+  the freshest usable 00Z ENS run with the bundle of Wind farm neural net v2
+  (`<Settings.bundles_path>/wind_farm`, carried in the image), masks each half-hour whose weather
+  the run does not supply in full, writes `fold_id="live"` rows to `power_forecasts`, and checks in
+  to the Sentry cron monitor `live-wind-forecasts`
 
 ### Data Contracts (`packages/contracts/`)
 

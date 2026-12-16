@@ -121,12 +121,12 @@ every local Dagster process (the webserver and each run worker) has Sentry activ
 everything with your `SENTRY_ENVIRONMENT`. But the telemetry is deliberately narrow — running
 Dagster on your laptop does **not** forward everything to Sentry:
 
-- **Failures of the four scheduled jobs are sent.** `power_time_series_and_metadata_job`,
-  `ecmwf_ens_job`, `live_primary_substation_forecasts_job`, and `live_solar_forecasts_job` each
-  attach the
-  `sentry_capture_failure` hook, so a failed step in any of them forwards the live exception —
-  traceback intact — to Sentry Issues, tagged with your environment. This fires whether the run was
-  launched by its schedule or started by hand as that named job.
+- **Failures of the five scheduled jobs are sent.** `power_time_series_and_metadata_job`,
+  `ecmwf_ens_job`, `live_primary_substation_forecasts_job`, `live_solar_forecasts_job`, and
+  `live_wind_forecasts_job` each attach the `sentry_capture_failure` hook, so a failed step in any
+  of them forwards the live exception — traceback intact — to Sentry Issues, tagged with your
+  environment. This fires whether the run was launched by its schedule or started by hand as that
+  named job.
 - **Ad-hoc asset materialisations are *not* sent.** Clicking "Materialize" on an asset in the
   Dagster UI runs it outside those jobs, so no failure hook is attached and a failure there never
   reaches Sentry — it is yours to watch at the UI. To exercise the real hook end to end, launch
@@ -218,11 +218,13 @@ check-in, according to [Sentry's Crons
 documentation](https://docs.sentry.io/product/crons/job-monitoring/), so the second `OK` check-in
 raises nothing.
 
-**A second cron monitor, `live-solar-forecasts`, does the same for the solar forecast.** Each
-successful run of today's `live_solar_forecasts` partition sends one `OK` check-in to it, and the
-sensor `rerun_live_solar_forecasts_on_the_day_run` can send a second. Both monitors share one
-configuration, because both assets run at 12:00 UTC with the same retries, so everything below
-applies to both monitors.
+**Two more cron monitors, `live-solar-forecasts` and `live-wind-forecasts`, do the same for the
+solar and wind forecasts.** Each successful run of today's `live_solar_forecasts` partition sends
+one `OK` check-in to `live-solar-forecasts`, and the sensor
+`rerun_live_solar_forecasts_on_the_day_run` can send a second. `live_wind_forecasts` and the sensor
+`rerun_live_wind_forecasts_on_the_day_run` check in to `live-wind-forecasts` the same way. The three
+monitors share one configuration, because the three assets run at 12:00 UTC with the same retries.
+Everything below therefore applies to every monitor.
 
 **Each monitor's slug is its asset's name with every underscore replaced by a hyphen.** The slug
 comes from `LiveForecaster.monitor_slug` in `src/nged_substation_forecast/defs/forecasters.py`, so

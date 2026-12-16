@@ -51,10 +51,10 @@ Scale](performance.md).
       primary structural axis — spending it here would foreclose grouping the same assets by
       pipeline stage later, whereas a tag composes with any grouping chosen instead — and not a
       `kind` either, which Dagster reserves (`dagster/kind/*`) for naming the technology an asset
-      uses. The six `production` assets — `power_time_series_and_metadata`,
+      uses. The seven `production` assets — `power_time_series_and_metadata`,
       `clean_nged_power_data`, `h3_grid_weights`, `ecmwf_ens`,
-      `live_primary_substation_forecasts`, and `live_solar_forecasts` — are everything the
-      deployment runs. The `research`
+      `live_primary_substation_forecasts`, `live_solar_forecasts`, and `live_wind_forecasts` — are
+      everything the deployment runs. The `research`
       assets are everything else:
       the cross-validation assets, which need an MLflow tracking server the deployment does not
       reach. The tag says whether the service needs an asset, not where the asset runs: the
