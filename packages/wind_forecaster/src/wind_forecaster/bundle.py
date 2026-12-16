@@ -11,7 +11,8 @@ plain directory, described by its own `README.md`:
 - `components/<component>/columns.json`: the input columns in the neural network's order, the 10
   weather columns, and the `fill_values` a masked row's weather columns take;
 - `components/<component>/standardisers.json`: each input column's mean and standard deviation,
-  and the `constant` the mixture is centred on;
+  and the `constant` the mixture is centred on. One file serves every seed: research folds each
+  seed's own standardisation into that seed's first layer, so the inputs are standardised once;
 - `components/<component>/weights_index.json` and `components/<component>/weights/seed<N>.npz`:
   each seed's layers, `w0`, `b0`, `w1`, `b1`, `w2`, and `b2`, for `y = x @ w.T + b`.
 

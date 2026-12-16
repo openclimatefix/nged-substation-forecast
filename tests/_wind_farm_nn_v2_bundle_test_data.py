@@ -1,6 +1,8 @@
 """A synthetic bundle of Wind farm neural net v2, for the forecaster's and the asset's tests.
 
-The bundle has three farms at made-up locations and random weights. `farms.json` is not in
+The bundle has three farms at made-up locations and random weights. As in research's bundle, one
+`standardisers.json` serves every seed, because research folds each seed's own standardisation
+into that seed's first layer. `farms.json` is not in
 `time_series_id` order, and the one-hot column names follow neither the IDs nor the list order, as
 in research's bundle. The weather helpers write whole 51-member ENS runs whose wind and temperature
 vary with the member, the cell, and the lead, so the member spread is not zero.
@@ -192,6 +194,10 @@ def write_wind_bundle(
             "columns": list(COLUMNS),
             "weather_columns": list(WEATHER_INPUTS),
             "fill_values": list(FILL_VALUES),
+            "fill_rule": {
+                "indicator": "the column `masked` is 1.0 on a masked row and 0.0 otherwise",
+                "never_masked": "the lead terms and the farm one-hot",
+            },
         },
     )
     _write_json(
