@@ -197,10 +197,9 @@ one of them that is absent, which both packages' loaders turn into a `ValueError
 - `research_git`: an object with a `commit` key, not a plain string;
 - `shared_files`: the path to `config.json` under the key `config`, and the path to the site file.
 
-**`refit_time_utc` must carry an explicit UTC offset, `+00:00` or `Z`.** `read_bundle_header`
-parses the value with `datetime.fromisoformat` and checks no timezone, so a naive value loads and
-passes `verify_bundle.py`. The asset's refit-time guard then compares the naive value with the
-partition's timezone-aware origin, and raises `TypeError` on every partition.
+**`refit_time_utc` must carry an explicit UTC offset, `+00:00` or `Z`.** The asset's refit-time
+guard compares `refit_time_utc` with the partition's timezone-aware origin, and Python cannot
+compare a time with no timezone against a time that has one.
 
 `read_bundle_header` reads only the `config` key of `shared_files`. The package reads the key of
 its own site file itself: `farms` for the solar package, `primaries` for the Primary substation
