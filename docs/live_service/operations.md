@@ -826,8 +826,8 @@ research commit of release 0 is a commit on the branch of research's pull reques
 squash-merged into the research repository's main branch as `92bdecebd`. The commit `25e9c475` is
 therefore not in the history of the main branch, and GitHub serves `25e9c475` from the pull
 request's list of commits. Experiment 818's folders in `92bdecebd` differ from `25e9c475` only in
-the write-up, its figures, and a script that draws the charts, so the training code is in
-`92bdecebd` on the main branch.
+the experiment's write-up, figures, and chart script, so the training code is in `92bdecebd` on the
+main branch.
 
 **No experiment in the research repository has scored the masked rows that fall more than 347.5
 hours after the run used, when that run is older than the day's run.** The neural network was
