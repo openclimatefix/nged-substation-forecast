@@ -703,10 +703,10 @@ commit is the first 8 characters of the manifest's `research_git.commit` field.
 **To find the training code behind a forecast row, look up the row's `power_fcst_model_version` in
 this table, then open the listed experiments in the research repository.** The materialization
 metadata of `live_solar_forecasts` also carries the full research commit as `research_commit`. The
-research commit of release 0 is the head of the branch of research's pull request 560, taken before
-that pull request was squash-merged. The commit is reachable on that branch and is not in the
-history of the research repository's main branch. The squash commit on `main` holds the changes of
-that pull request.
+research commit of release 0 is a commit on the branch of research's pull request 560, which was
+squash-merged into the research repository's main branch as `074ad8728`. The commit `76b94691` is
+therefore not in the history of the main branch, and GitHub serves `76b94691` from the pull
+request's list of commits. The squash commit `074ad8728` holds the changes of that pull request.
 
 ## The daily wind forecast
 
@@ -822,8 +822,12 @@ commit is the first 8 characters of the manifest's `research_git.commit` field.
 **To find the training code behind a forecast row, look up the row's `power_fcst_model_version` in
 this table, then open the listed experiments in the research repository.** The materialization
 metadata of `live_wind_forecasts` also carries the full research commit as `research_commit`. The
-research commit of release 0 is on the branch of research's pull request 568, which was open when
-the bundle was exported.
+research commit of release 0 is a commit on the branch of research's pull request 568, which was
+squash-merged into the research repository's main branch as `92bdecebd`. The commit `25e9c475` is
+therefore not in the history of the main branch, and GitHub serves `25e9c475` from the pull
+request's list of commits. Experiment 818's folders in `92bdecebd` differ from `25e9c475` only in
+the experiment's write-up, figures, and chart script, so the training code is in `92bdecebd` on the
+main branch.
 
 **No experiment in the research repository has scored the masked rows that fall more than 347.5
 hours after the run used, when that run is older than the day's run.** The neural network was
