@@ -194,7 +194,8 @@ Concrete steps:
 - Confirm with NGED what can run in NGED's AWS account, which network ingress and egress are
   permitted, and how NGED staff authenticate to internal web UIs.
 - Confirm whether NGED's standards permit long-lived access keys, because the source-bucket
-  credentials depend on them (see [Setting up the live service on AWS](../live_service/aws.md)).
+  credentials depend on them, and so does any tool that reads our buckets through an IAM user in
+  NGED's account (see [Setting up the live service on AWS](../live_service/aws.md)).
 - Agree with NGED which teams own which parts of operation: the Dagster level, the operating system,
   and the AWS account. That split changes what the runbooks need to cover, and whom the game days
   train.

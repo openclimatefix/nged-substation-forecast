@@ -1348,16 +1348,15 @@ checks to run on a new bundle first.
 **NGED reads both buckets from NGED's own AWS account, through a bucket policy on each bucket.** We
 create no IAM user and hand over no access key: NGED's account holds the credentials, and NGED's
 AWS administrator decides which NGED users and roles may read. NGED's AWS account ID is
-`685515466452`. Access needs a policy on both sides, and neither policy alone is enough.
+`685515466452`. Access needs a policy on both sides.
 
 **On our side, the bucket policy names NGED as the principal and allows listing and reading
 only.** The principal is either NGED's whole account, `arn:aws:iam::685515466452:root`, or the full
 IAM ARN of each NGED user or role that reads, whichever NGED chooses. The [IAM documentation on
-the `Principal`
-element](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html)
-names an account as `arn:aws:iam::<account-id>:root` or as the bare account ID, so use one of
-those, not the Account Management ARN `arn:aws:account::<account-id>:account`. Put the policy on
-each bucket, with `<principal>` replaced by the agreed ARN:
+the `Principal` element][iam-principal] names an account as `arn:aws:iam::<account-id>:root` or as
+the bare account ID, so use the root ARN or the bare account ID, not the Account Management ARN
+`arn:aws:account::<account-id>:account`. Put the policy on each bucket, with `<principal>` replaced
+by the agreed ARN:
 
 ```bash
 for b in nged-forecast-delivery nged-forecast-internal; do
@@ -1381,6 +1380,8 @@ with `aws s3api get-bucket-policy --bucket <bucket>` and merge the two. Block Pu
 on, because a policy naming one AWS account is not public. Both buckets use SSE-S3 encryption, which
 needs no key policy for a reader in another account.
 
+[iam-principal]: https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html
+
 **On NGED's side, NGED's administrator attaches an identity policy to each user or role that
 reads.** The identity policy allows the same three actions on the same resources:
 
@@ -1396,11 +1397,16 @@ reads.** The identity policy allows the same three actions on the same resources
 }
 ```
 
-**A tool that signs in only with an access key, such as Power BI's S3 connector, needs an IAM user
-in NGED's account.** NGED creates that IAM user and its access key, and the bucket policy covers
-the IAM user when the principal is NGED's whole account.
+**A tool that signs in only with an access key, such as a third-party S3 connector for Power BI,
+needs an IAM user in NGED's account.** NGED creates that IAM user and its access key. A bucket
+policy whose principal is NGED's whole account covers the IAM user. A bucket policy that names NGED's
+users and roles needs the IAM user's ARN added.
 
-**We pay for the data NGED reads out of AWS.** S3 bills data transfer out of the region to the
+**A bucket policy that names an NGED user or role stops applying if NGED deletes and recreates that
+user or role.** Re-save the bucket policy with the same ARN to restore access. A bucket policy whose
+principal is NGED's whole account has no such dependency.
+
+**We pay for NGED's reads.** S3 bills the requests and the data transfer out of the region to the
 bucket owner, so a reader outside `eu-west-2` adds to our bill. Check Cost Explorer against the
 [cost model](../architecture/aws-costs.md) once NGED's reads start.
 
