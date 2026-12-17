@@ -1,6 +1,6 @@
 [project]
 name = "wind_forecaster"
-version = "0.1.0"
+version = "1.0.0"
 description = "Inference of research's Wind farm neural net v2 forecast for the metered wind farms, from an exported bundle"
 readme = "README.md"
 authors = [

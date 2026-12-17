@@ -1,6 +1,6 @@
 [project]
 name = "forecaster_common"
-version = "0.2.1"
+version = "1.0.0"
 description = "Inference code the demand, solar, and wind forecasters share: the ENS member summary, the sun position, and the mixture quantile read-out"
 readme = "README.md"
 authors = [

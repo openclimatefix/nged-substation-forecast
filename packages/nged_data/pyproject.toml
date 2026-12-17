@@ -1,6 +1,6 @@
 [project]
 name = "nged_data"
-version = "0.2.1"
+version = "1.0.0"
 description = "Package for handling NGED JSON data"
 requires-python = ">=3.14"
 dependencies = [
