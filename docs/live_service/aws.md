@@ -1267,7 +1267,10 @@ daemons with green heartbeats.
    `live_primary_substation_forecasts` reads the day's run of the ECMWF ensemble (ENS) and the 14
    daily runs before it, and reports any of the 13 history runs it finds missing as a degradation.
    Backfill those 13 partitions from the UI before turning the forecast schedules on, so the first
-   scheduled forecast does not run on a partial history.
+   scheduled forecast does not run on a partial history. If an earlier deployment materialised
+   these partitions and the `NWP` table has since been deleted, the Dagster UI still shows them as
+   materialised, and a backfill of only the failed and missing partitions skips them. Wipe their
+   materialisations first, or backfill every partition in the selection.
 4. **UI → Automation**: switch on `power_time_series_and_metadata_schedule`, `ecmwf_ens_schedule`,
    `live_primary_substation_forecasts_schedule`, `live_solar_forecasts_schedule`, and
    `live_wind_forecasts_schedule`, and the sensors

@@ -334,7 +334,7 @@ readings, and then writes the whole listing as the new list. A file that NGED re
 `LastModified`, so the ingest downloads it again.
 
 **Run the ingest once by hand on a new deployment.** With no list, the first run downloads every
-file in the bucket: about 22,000 files (33 series, 165 days of history). Time one request first to
+file in the bucket: about 35,000 files for 33 series. Time one request first to
 estimate the run. Expect a few minutes, because the ingest keeps at most 32 requests open at a time.
 The first run also parses every historical file that has no readings, so a malformed old file fails
 the run (see the last paragraph of this section).
