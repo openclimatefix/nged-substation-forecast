@@ -55,6 +55,7 @@ def mixture_quantiles(
         below = cdf < level_tensor
         lo, hi = torch.where(below, mid, lo), torch.where(below, hi, mid)
     # A NaN row makes every `cdf < level` false, so the bisection would end at the bracket's lower
-    # end, a finite value.
+    # end, a finite value. A row holding an infinite value is treated as the same broken forward
+    # pass.
     row_is_finite = torch.isfinite(raw).all(dim=1, keepdim=True)
     return torch.where(row_is_finite, 0.5 * (lo + hi), float("nan"))
