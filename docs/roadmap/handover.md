@@ -36,10 +36,11 @@ explicit so we don't accidentally undo them:
 - **Changing the live forecaster is rebuild + redeploy**, auditable via image tags — no live mutable
   model registry for an operator to mis-drive.
 - **No static AWS keys for OCF's own resources** (IAM roles throughout) removes a whole class of
-  credential-expiry incidents. The two static credentials that remain sit at the boundary with NGED
-  — the NGED read-access user and the source-bucket credentials. [Workstream
+  credential-expiry incidents. The one static credential that remains sits at the boundary with
+  NGED: the access key for NGED's source bucket. NGED reads our buckets from NGED's own AWS account,
+  so we hold no credential for that access. [Workstream
   5](#5-confirm-ngeds-cloud-and-security-standards-early) checks whether NGED's standards permit
-  them.
+  the source-bucket access key.
 - **The pipeline runs end-to-end on a laptop** — the live schedules were dress-rehearsed locally
   under `dg dev` before any AWS compute existed. And the standing preference is portable application
   logic over cloud-native glue (e.g. no EventBridge rules) wherever a portable option exists.
