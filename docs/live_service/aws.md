@@ -1343,6 +1343,24 @@ checks to run on a new bundle first.
    13](#step-13-install-docker-and-pull-the-image)), update `IMAGE` in `~/nged-forecast/.env`, and
    `docker compose up -d`.
 
+**Before changing `default_limit` in `dagster.yaml` on a running instance, set every existing pool's
+limit explicitly.** Dagster 1.13.32 records a pool's limit in Postgres the first time a run claims a
+slot in the pool, and marks the limit as taken from `default_limit`. After `default_limit` changes,
+the next run that claims a slot in that pool fails with `UniqueViolation: duplicate key value
+violates unique constraint "concurrency_limits_concurrency_key_key"`, followed by
+`InFailedSqlTransaction`. Dagster tries to insert the pool's row again, the insert fails because the
+row exists, and Postgres then rejects Dagster's fallback update in the same transaction. A pool
+whose limit was set with `dagster instance concurrency set` is never re-initialised, so list the
+pools and set each one before changing the default:
+
+```bash
+docker compose exec daemon dagster instance concurrency get --all
+docker compose exec daemon dagster instance concurrency set <pool> <limit>
+```
+
+A run that already failed this way wrote nothing, so re-materialise its partition once the pool's
+limit is set.
+
 ## Granting NGED read access
 
 **NGED reads both buckets from NGED's own AWS account, through a bucket policy on each bucket.** We
