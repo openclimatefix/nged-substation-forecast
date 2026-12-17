@@ -153,3 +153,9 @@ current code (each fails), and ran the three golden test files with the fix appl
 output. Accepted: the docstring says a row with an infinite log standard deviation is NaN although
 `log_std_clamp` would bound it; one sentence in the `port-research-model` skill says
 `mixture_quantiles` already guards a non-finite row, so a future port adds no guard of its own.
+
+**Cut-down review (diff).** Accepted: reuse one `ExpectedRows` constant across the demand tests;
+drop `# fmt: skip` and the assertions another assertion implies (solar's seed mean, demand's seed 0
+on Primary 1); build the `mixture_quantiles` test rows from `_RAW_BEYOND_THE_CLAMP`; shorten the
+test name; cut the docstring's reason clause; tighten the comment and name the mask
+`row_is_finite`. Nothing rejected.

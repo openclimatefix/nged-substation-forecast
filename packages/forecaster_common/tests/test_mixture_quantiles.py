@@ -89,11 +89,11 @@ def test_std_scale_multiplies_each_std_after_the_clamp() -> None:
     np.testing.assert_allclose(out, after, rtol=0, atol=1e-6)
 
 
-def test_a_row_with_a_nan_or_an_infinite_raw_value_is_nan_and_leaves_other_rows_unchanged() -> None:
-    finite = [0.2, -0.4, 1.1, -1.0, 0.5, 2.0, -0.5, 0.3, 0.1]
-    with_nan = [0.2, -0.4, 1.1, -1.0, math.nan, 2.0, -0.5, 0.3, 0.1]
-    # A log standard deviation of +inf, which `log_std_clamp` alone would bound.
-    with_inf = [0.2, -0.4, 1.1, -1.0, 0.5, 2.0, -0.5, math.inf, 0.1]
-    out = _quantiles(torch.tensor([finite, with_nan, with_inf]), _LEVELS).numpy()
+def test_a_non_finite_raw_row_is_nan_and_leaves_other_rows_unchanged() -> None:
+    finite = _RAW_BEYOND_THE_CLAMP[0]
+    with_nan, with_inf = finite.clone(), finite.clone()
+    with_nan[4] = math.nan  # a mean
+    with_inf[7] = math.inf  # a log standard deviation, which `log_std_clamp` alone would bound
+    out = _quantiles(torch.stack([finite, with_nan, with_inf]), _LEVELS).numpy()
     assert np.isnan(out[1:]).all()
-    np.testing.assert_array_equal(out[0], _quantiles(torch.tensor([finite]), _LEVELS)[0].numpy())
+    np.testing.assert_array_equal(out[0], _quantiles(finite[None], _LEVELS)[0].numpy())

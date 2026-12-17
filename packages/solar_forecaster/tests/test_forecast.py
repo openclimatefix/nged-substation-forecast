@@ -257,7 +257,6 @@ def test_a_nan_forward_pass_leaves_nan_quantiles(bundle: SolarFarmBundle) -> Non
     weather_to_power, assembled = _forecast(bundle, matrix)
     assert np.isnan(weather_to_power.per_seed[0, run]).all()
     assert not np.isnan(weather_to_power.per_seed[1, run]).any()
-    assert np.isnan(weather_to_power.mean[run]).all()
     assert np.isnan(_megawatts(assembled)[run]).all()
 
 
