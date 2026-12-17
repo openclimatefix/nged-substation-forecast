@@ -72,9 +72,11 @@ calls `delivery_rows`. The upper-bound clip excludes NaN explicitly and the MVA 
 quantile column raises `DataFrameValidationError`. The asset run fails, the failure hook reports the
 error to Sentry, no rows are written for that partition, and the Sentry cron monitor records a
 failed check-in. This is the path wind already takes, and the path `inherent-stability.md` reserves
-for our own bugs: no outside input can produce a non-finite network output, because each forecaster
-replaces missing or non-finite inputs before the forward pass (demand's `nan_to_num`, solar's
-`covered` mask, wind's masking with fill values).
+for our own bugs. A missing or non-finite input does not reach the forward pass, because each
+forecaster replaces such inputs first (demand's clip then `nan_to_num`, solar's `covered` mask,
+wind's masking with fill values). What remains is corrupt weights, which no loader checks for
+finiteness, or a float32 overflow inside the forward pass from an extreme finite input. A broken
+row fails the whole partition rather than one site, as wind does today.
 
 ### File by file
 
@@ -83,8 +85,8 @@ replaces missing or non-finite inputs before the forward pass (demand's `nan_to_
   says a row with a non-finite raw value gives NaN at every level.
 - `packages/wind_forecaster/src/wind_forecaster/forecast.py`: delete the `broken` mask, its comment,
   and `offsets[broken] = float("nan")` — a pure deletion. The docstring sentence "A row whose
-  forward pass gives a non-finite output has NaN quantiles" stays true. If the wind golden tests or
-  `test_a_nan_forward_pass_leaves_nan_quantiles` change on deletion, keep the guard instead.
+  forward pass gives a non-finite output has NaN quantiles" stays true. A wind test that turns red
+  after the deletion means the shared fix is wrong, not that the guard should stay.
 - `packages/substation_demand_forecaster/src/substation_demand_forecaster/neural_network.py`: no
   change. Its module docstring mentions `mixture_quantiles`; check it still reads true.
 
@@ -102,12 +104,15 @@ change routes it to the contract check instead of writing a plausible wrong fore
 
 Each new test fails on `main` because the bisection returns a finite value for the NaN row.
 
-- `packages/forecaster_common/tests/test_mixture_quantiles.py`: a three-row raw tensor whose middle
-  row holds a NaN (and a second test row holding `inf`) gives NaN at every level of that row, and the
-  other rows equal the read-out of those rows alone, exactly (`assert_array_equal`).
-- `packages/solar_forecaster/tests/test_forecast.py`: with one `weather_to_power` seed whose final
-  bias holds NaN, the per-seed and seed-mean quantiles of every row the stage ran on are NaN, and
-  the assembled megawatts are NaN on those rows (the path to `delivery_rows`).
+- `packages/forecaster_common/tests/test_mixture_quantiles.py`: one test on a three-row raw tensor
+  (a finite row, a row holding NaN, a row holding `inf`): the two broken rows are NaN at every level,
+  and the finite row equals the read-out of that row alone, exactly (`assert_array_equal`). The
+  golden tests skip in CI, so this exact comparison is the only CI pin that finite rows are
+  untouched.
+- `packages/solar_forecaster/tests/test_forecast.py`, mirroring wind's test: with seed 0's
+  `weather_to_power` final bias holding NaN, seed 0's quantiles and the seed mean are NaN on every
+  row the stage ran on, seed 1's have no NaN, and the assembled megawatts after `calibrate` and
+  `assemble` are NaN on those rows (the input to `delivery_rows`).
 - `packages/substation_demand_forecaster/tests/test_neural_network.py`: with seed 0's embedding row
   for Primary 0 set to NaN, `forecast`'s seed-0 and mean quantiles are NaN on Primary 0's rows and
   finite on Primary 1's rows.
@@ -127,8 +132,17 @@ Each new test fails on `main` because the bisection returns a finite value for t
 (`tests/test_substation_demand_forecaster_golden.py`, `tests/test_solar_forecaster_golden.py`,
 `tests/test_wind_forecaster_golden.py`), confirming they run rather than skip.
 
-## Risks and open questions
+## Review log
 
-- A NaN row fails the whole partition rather than one site. Recommendation: keep. A non-finite
-  output is a bug in the weights or the code, and one broken site's rows would mean the bundle is
-  broken for every site.
+**Simplicity review (plan).** Accepted: drop the fallback of keeping wind's guard; fold the NaN and
+`inf` cases into one `mixture_quantiles` test; mirror wind's test shape for solar; drop the Risks
+section (the whole-partition failure is wind's existing behaviour, now in the walk through); soften
+the claim that no outside input can cause a non-finite output. Rejected:
+
+- Drop the exact finite-row comparison: the golden tests skip in CI, so the comparison is the only
+  CI check that finite rows are bit-identical.
+- Drop solar's assembled-megawatts assertion: the brief requires showing a NaN row reaches the path
+  into `delivery_rows`; the assertion is one line.
+- Drop the issue-body update: the maintainer's brief asks for it in this PR.
+- Demand's `nan_to_num` turns `inf` into float max: the clip at `input_clip_sd` runs first, so an
+  `inf` input is bounded before `nan_to_num`.
