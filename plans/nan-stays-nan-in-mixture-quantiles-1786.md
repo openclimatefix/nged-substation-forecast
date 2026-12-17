@@ -146,3 +146,10 @@ the claim that no outside input can cause a non-finite output. Rejected:
 - Drop the issue-body update: the maintainer's brief asks for it in this PR.
 - Demand's `nan_to_num` turns `inf` into float max: the clip at `input_clip_sd` runs first, so an
   `inf` input is bounded before `nan_to_num`.
+
+**Correctness review (plan).** No defects. The reviewer ran every proposed test against the
+current code (each fails), and ran the three golden test files with the fix applied: 593 calls to
+`mixture_quantiles` over 977,724 rows, none non-finite, every output `torch.equal` to the current
+output. Accepted: the docstring says a row with an infinite log standard deviation is NaN although
+`log_std_clamp` would bound it; one sentence in the `port-research-model` skill says
+`mixture_quantiles` already guards a non-finite row, so a future port adds no guard of its own.

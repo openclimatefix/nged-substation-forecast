@@ -1,5 +1,6 @@
 """Unit tests of the bundle loader, the ENS summary, and the neural network's forecast."""
 
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,13 @@ from substation_demand_forecaster.features import PRIMARY_SUBSTATION_NN_V1_COLUM
 from substation_demand_forecaster.neural_network import forecast, forward
 
 _LEVELS = (0.01, 0.1, 0.5, 0.9, 0.99)
+_NO_EXPECTED_ROWS = ExpectedRows(
+    primary_index=np.zeros(0, dtype=np.int64),
+    half_hour_index=np.zeros(0, dtype=np.int64),
+    run_init_time=np.zeros(0, dtype="datetime64[us]"),
+    raw=np.zeros((0, 28), dtype=np.float32),
+    standardised=np.zeros((0, 28), dtype=np.float16),
+)
 
 
 def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(
@@ -66,6 +74,25 @@ def test_forecast_scales_each_seed_by_its_primary_and_averages_the_seeds(
     assert not np.allclose(out.per_seed[0], out.per_seed[1])
     np.testing.assert_allclose(out.mean, np.sort(out.per_seed.mean(axis=0), axis=1), atol=1e-7)
     assert (np.diff(out.mean, axis=-1) >= 0).all()
+
+
+def test_a_nan_forward_pass_leaves_nan_quantiles(bundle: PrimarySubstationBundle) -> None:
+    rows = 20
+    matrix = np.zeros((rows, len(PRIMARY_SUBSTATION_NN_V1_COLUMNS)), dtype=np.float32)
+    matrix[:, 43:45] = -1  # both lags missing, so both read the zero expected-weather row
+    primary = np.arange(rows, dtype=np.int64) % 2
+    broken = [dict(weights) for weights in bundle.weights]
+    broken[0]["embedding.weight"] = broken[0]["embedding.weight"].clone()
+    broken[0]["embedding.weight"][0] = torch.nan
+    out = forecast(
+        bundle=dataclasses.replace(bundle, weights=tuple(broken)), matrix=matrix,
+        primary_index=primary, expected_rows=_NO_EXPECTED_ROWS, levels=_LEVELS,
+    )  # fmt: skip
+    assert np.isnan(out.per_seed[0, primary == 0]).all()
+    assert not np.isnan(out.per_seed[0, primary == 1]).any()
+    assert not np.isnan(out.per_seed[1]).any()
+    assert np.isnan(out.mean[primary == 0]).all()
+    assert not np.isnan(out.mean[primary == 1]).any()
 
 
 def test_forecast_raises_when_a_lag_has_no_expected_row(bundle: PrimarySubstationBundle) -> None:

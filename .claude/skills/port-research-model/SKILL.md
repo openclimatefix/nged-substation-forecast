@@ -525,6 +525,8 @@ reader re-raise it, as `inputs()` in the Primary `prepare_forecast` does.
 `PowerForecast` validation. `clip(upper_bound=...)` and `clip(lower_bound=...)` leave NaN as NaN.
 `delivery_rows` excludes NaN from its upper bound explicitly, and a package's own clamp, such as a
 clamp of an MW series at zero, uses `clip(lower_bound=0.0)` or `when(value < 0.0)`.
+`mixture_quantiles` returns NaN at every level of a row whose raw output holds a NaN or an
+infinite value, so a package needs no guard of its own around the read-out.
 
 ### Golden tests
 
