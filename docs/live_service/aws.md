@@ -1106,8 +1106,9 @@ run_launcher:
 
 concurrency:
   pools:
-    # Caps how many `ecmwf_ens` partitions run at once. The limit applies to every pool,
-    # because Dagster's YAML takes no per-pool limits — those are set with
+    # Caps how many `ecmwf_ens` partitions run at once, until a limit is set on the `ECMWF`
+    # pool itself. The limit applies to every pool without a limit of its own, because
+    # Dagster's YAML takes no per-pool limits — those are set with
     # `dagster instance concurrency set <pool> <n>` and live in the instance database.
     # The `NGED_INGEST` pool needs a limit of 1, so run
     # `dagster instance concurrency set NGED_INGEST 1` once the instance exists.
@@ -1268,7 +1269,7 @@ daemons with green heartbeats.
    daily runs before it, and reports any of the 13 history runs it finds missing as a degradation.
    Backfill those 13 partitions from the UI before turning the forecast schedules on, so the first
    scheduled forecast does not run on a partial history. If an earlier deployment materialised
-   these partitions and the `NWP` table has since been deleted, the Dagster UI still shows them as
+   these partitions and the `nwp` table has since been deleted, the Dagster UI still shows them as
    materialised, and a backfill of only the failed and missing partitions skips them. Wipe their
    materialisations first, or backfill every partition in the selection.
 4. **UI → Automation**: switch on `power_time_series_and_metadata_schedule`, `ecmwf_ens_schedule`,
@@ -1346,20 +1347,24 @@ checks to run on a new bundle first.
    13](#step-13-install-docker-and-pull-the-image)), update `IMAGE` in `~/nged-forecast/.env`, and
    `docker compose up -d`.
 
-**Before changing `default_limit` in `dagster.yaml` on a running instance, set every existing pool's
-limit explicitly.** Dagster 1.13.32 records a pool's limit in Postgres the first time a run claims a
-slot in the pool, and marks the limit as taken from `default_limit`. After `default_limit` changes,
-the next run that claims a slot in that pool fails with `UniqueViolation: duplicate key value
-violates unique constraint "concurrency_limits_concurrency_key_key"`, followed by
+**Before changing `default_limit` in `dagster.yaml` on a running instance, set every existing pool
+to the limit it should have after the change.** Dagster 1.13.32 records a pool's limit in Postgres
+the first time a run uses the pool, and marks the limit as taken from `default_limit`. After
+`default_limit` changes, the next run that claims a slot in that pool fails with
+`UniqueViolation: duplicate key value violates unique constraint
+"concurrency_limits_concurrency_key_key"`, followed by
 `InFailedSqlTransaction`. Dagster tries to insert the pool's row again, the insert fails because the
-row exists, and Postgres then rejects Dagster's fallback update in the same transaction. A pool
-whose limit was set with `dagster instance concurrency set` is never re-initialised, so list the
+row exists, and Postgres then rejects Dagster's fallback update in the same transaction. Dagster
+never re-initialises a pool whose limit was set with `dagster instance concurrency set`. List the
 pools and set each one before changing the default:
 
 ```bash
 docker compose exec daemon dagster instance concurrency get --all
 docker compose exec daemon dagster instance concurrency set <pool> <limit>
 ```
+
+A pool set this way no longer follows `default_limit`. On the production box the `ECMWF` pool is set
+to 4, so change its limit with `dagster instance concurrency set ECMWF <n>`, not in `dagster.yaml`.
 
 A run that already failed this way wrote nothing, so re-materialise its partition once the pool's
 limit is set.
