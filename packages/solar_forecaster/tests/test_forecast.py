@@ -245,6 +245,21 @@ def test_each_stage_averages_its_seeds(bundle: SolarFarmBundle) -> None:
         )
 
 
+def test_a_nan_forward_pass_leaves_nan_quantiles(bundle: SolarFarmBundle) -> None:
+    broken = [dict(weights) for weights in bundle.weather_to_power.weights]
+    broken[0]["net.4.bias"] = broken[0]["net.4.bias"].clone()
+    broken[0]["net.4.bias"][3] = torch.nan
+    bundle = replace(
+        bundle, weather_to_power=replace(bundle.weather_to_power, weights=tuple(broken))
+    )
+    matrix = _matrix(bundle)
+    run = matrix.runs_the_model
+    weather_to_power, assembled = _forecast(bundle, matrix)
+    assert np.isnan(weather_to_power.per_seed[0, run]).all()
+    assert not np.isnan(weather_to_power.per_seed[1, run]).any()
+    assert np.isnan(_megawatts(assembled)[run]).all()
+
+
 def test_model_rows_are_the_quantiles_times_the_farms_power_scale(bundle: SolarFarmBundle) -> None:
     matrix = _matrix(bundle)
     run = matrix.runs_the_model

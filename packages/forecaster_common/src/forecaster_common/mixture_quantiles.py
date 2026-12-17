@@ -29,7 +29,9 @@ def mixture_quantiles(
             the clamp.
 
     Returns:
-        Float64 (rows, levels), in the target's standardised units.
+        Float64 (rows, levels), in the target's standardised units. A row whose raw output holds a
+        NaN or an infinite value is NaN at every level, even where the infinite value is a log
+        standard deviation that `log_std_clamp` would bound.
     """
     # `k` mixture components; `w` the component weights (`log_w` before exponentiating), each
     # component a Gaussian with its `mean` and `std`. `lo_s` and `hi_s` bound the log std.
@@ -52,4 +54,8 @@ def mixture_quantiles(
         cdf = (w[:, None, :] * 0.5 * (1.0 + torch.erf(z))).sum(-1)
         below = cdf < level_tensor
         lo, hi = torch.where(below, mid, lo), torch.where(below, hi, mid)
-    return 0.5 * (lo + hi)
+    # A NaN row makes every `cdf < level` false, so the bisection would end at the bracket's lower
+    # end, a finite value. A row holding an infinite value is treated as the same broken forward
+    # pass.
+    row_is_finite = torch.isfinite(raw).all(dim=1, keepdim=True)
+    return torch.where(row_is_finite, 0.5 * (lo + hi), float("nan"))

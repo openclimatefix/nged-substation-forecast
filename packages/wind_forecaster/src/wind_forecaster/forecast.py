@@ -93,10 +93,6 @@ def network_quantiles(*, bundle: WindFarmBundle, matrix: InputMatrix) -> SeedQua
         for weights in bundle.weights:
             raw = forward(w=weights, x=x)
             offsets = torch.empty((len(raw), len(DELIVERY_QUANTILES)), dtype=torch.float64)
-            # The bisection turns a NaN output into a finite quantile at the bracket's lower end,
-            # so a row with a non-finite output is set to NaN after the read-out, and the
-            # `PowerForecast` validation then rejects the broken forward pass.
-            broken = ~torch.isfinite(raw).all(dim=1)
             for rows, std_scale in (
                 (~masked, bundle.std_scale_full_weather),
                 (masked, bundle.std_scale_masked),
@@ -110,7 +106,6 @@ def network_quantiles(*, bundle: WindFarmBundle, matrix: InputMatrix) -> SeedQua
                     bisection_steps=mixture.bisection_steps,
                     std_scale=std_scale,
                 )
-            offsets[broken] = float("nan")
             per_seed.append(
                 _clamp_and_sort(
                     quantiles=(offsets + bundle.centre).numpy(), cap=bundle.quantile_cap
