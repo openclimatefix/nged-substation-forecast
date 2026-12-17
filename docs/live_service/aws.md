@@ -1352,8 +1352,11 @@ AWS administrator decides which NGED users and roles may read. NGED's AWS accoun
 
 **On our side, the bucket policy names NGED as the principal and allows listing and reading
 only.** The principal is either NGED's whole account, `arn:aws:iam::685515466452:root`, or the full
-IAM ARN of each NGED user or role that reads, whichever NGED chooses. An account-level ARN of the
-form `arn:aws:account::<account-id>:account` cannot appear in a bucket policy. Put the policy on
+IAM ARN of each NGED user or role that reads, whichever NGED chooses. The [IAM documentation on
+the `Principal`
+element](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html)
+names an account as `arn:aws:iam::<account-id>:root` or as the bare account ID, so use one of
+those, not the Account Management ARN `arn:aws:account::<account-id>:account`. Put the policy on
 each bucket, with `<principal>` replaced by the agreed ARN:
 
 ```bash
