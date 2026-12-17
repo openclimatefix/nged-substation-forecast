@@ -116,12 +116,17 @@ def test_the_centre_is_added_in_float64(bundle: WindFarmBundle) -> None:
     np.testing.assert_allclose((shifted - base)[inside], shift, rtol=1e-3)
 
 
-def test_a_nan_forward_pass_leaves_nan_quantiles(bundle: WindFarmBundle) -> None:
+@pytest.mark.parametrize(("run", "masked"), [(_DAY, False), (None, True)])
+def test_a_nan_forward_pass_leaves_nan_quantiles(
+    bundle: WindFarmBundle, run: datetime | None, masked: bool
+) -> None:
+    matrix = _matrix(bundle, run)
+    assert (matrix.masked == masked).all()
     broken = [dict(weights) for weights in bundle.weights]
     broken[0]["b2"] = broken[0]["b2"].clone()
     broken[0]["b2"][3] = torch.nan
     quantiles = network_quantiles(
-        bundle=dataclasses.replace(bundle, weights=tuple(broken)), matrix=_matrix(bundle)
+        bundle=dataclasses.replace(bundle, weights=tuple(broken)), matrix=matrix
     )
     assert np.isnan(quantiles.per_seed[0]).all()
     assert not np.isnan(quantiles.per_seed[1]).any()

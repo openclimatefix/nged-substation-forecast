@@ -159,3 +159,10 @@ drop `# fmt: skip` and the assertions another assertion implies (solar's seed me
 on Primary 1); build the `mixture_quantiles` test rows from `_RAW_BEYOND_THE_CLAMP`; shorten the
 test name; cut the docstring's reason clause; tighten the comment and name the mask
 `row_is_finite`. Nothing rejected.
+
+**Correctness review (diff).** No defects. The reviewer ran the four packages' tests and the three
+golden tests (326 passed, none skipped) and an in-memory mutation run (guard removed, `.any` for
+`.all`, `isnan` for `isfinite`, NaN on the whole batch): each mutant fails at least one test.
+Accepted: wind's NaN test never reached the masked rows, so the test now runs on a matrix with no
+masked rows and on one with every row masked. The separate mutation pass is not run, because this
+review's mutation run already covers every mutant of the five-line change.
