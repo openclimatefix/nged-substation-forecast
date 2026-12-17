@@ -1345,20 +1345,70 @@ checks to run on a new bundle first.
 
 ## Granting NGED read access
 
-**Current proposal, to be agreed with NGED: a single dedicated IAM user.** Check that the mechanism
-has been agreed before creating the IAM user. [Forecast Delivery: Securing
-it](../architecture/forecast-delivery.md#securing-it) assumes a single authenticated AWS user for
-NGED, with no per-user entitlement matrix, because NGED is the only consumer. A single consumer
-points at a dedicated IAM user rather than a cross-account role. The desktop analytics tools named
-on that same page, such as Power BI, don't support AWS role-assumption: they need a plain access key
-and secret, the same shape of credential an IAM user provides.
+**NGED reads both buckets from NGED's own AWS account, through a bucket policy on each bucket.** We
+create no IAM user and hand over no access key: NGED's account holds the credentials, and NGED's
+AWS administrator decides which NGED users and roles may read. NGED's AWS account ID is
+`685515466452`. Access needs a policy on both sides.
 
-The proposed shape is **one** IAM user (not one per bucket — the stability signal comes from the
-bucket split itself, not from access segmentation), with a read-only policy across both bucket ARNs,
-`nged-forecast-delivery` and `nged-forecast-internal` (`s3:GetObject`, `s3:ListBucket` — no
-`PutObject`/`DeleteObject`). The access key would be provided to NGED the same way [Step
-2](#step-2-grant-data-access-with-iam)'s dashboard credentials are configured, and rotated
-periodically once the access is live.
+**On our side, the bucket policy names NGED as the principal and allows listing and reading
+only.** The principal is either NGED's whole account, `arn:aws:iam::685515466452:root`, or the full
+IAM ARN of each NGED user or role that reads, whichever NGED chooses. The [IAM documentation on
+the `Principal` element][iam-principal] names an account as `arn:aws:iam::<account-id>:root` or as
+the bare account ID, so use the root ARN or the bare account ID, not the Account Management ARN
+`arn:aws:account::<account-id>:account`. Put the policy on each bucket, with `<principal>` replaced
+by the agreed ARN:
+
+```bash
+for b in nged-forecast-delivery nged-forecast-internal; do
+aws s3api put-bucket-policy --bucket $b --policy "{
+  \"Version\": \"2012-10-17\",
+  \"Statement\": [
+    {\"Sid\": \"NgedListBucket\", \"Effect\": \"Allow\",
+     \"Principal\": {\"AWS\": \"<principal>\"},
+     \"Action\": [\"s3:ListBucket\", \"s3:GetBucketLocation\"],
+     \"Resource\": \"arn:aws:s3:::$b\"},
+    {\"Sid\": \"NgedReadObjects\", \"Effect\": \"Allow\",
+     \"Principal\": {\"AWS\": \"<principal>\"},
+     \"Action\": \"s3:GetObject\",
+     \"Resource\": \"arn:aws:s3:::$b/*\"}
+  ]}"
+done
+```
+
+`put-bucket-policy` replaces any policy already on the bucket, so read the current policy first
+with `aws s3api get-bucket-policy --bucket <bucket>` and merge the two. Block Public Access stays
+on, because a policy naming one AWS account is not public. Both buckets use SSE-S3 encryption, which
+needs no key policy for a reader in another account.
+
+[iam-principal]: https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html
+
+**On NGED's side, NGED's administrator attaches an identity policy to each user or role that
+reads.** The identity policy allows the same three actions on the same resources:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+     "Resource": ["arn:aws:s3:::nged-forecast-delivery", "arn:aws:s3:::nged-forecast-internal"]},
+    {"Effect": "Allow", "Action": "s3:GetObject",
+     "Resource": ["arn:aws:s3:::nged-forecast-delivery/*", "arn:aws:s3:::nged-forecast-internal/*"]}
+  ]
+}
+```
+
+**A tool that signs in only with an access key, such as a third-party S3 connector for Power BI,
+needs an IAM user in NGED's account.** NGED creates that IAM user and its access key. A bucket
+policy whose principal is NGED's whole account covers the IAM user. A bucket policy that names NGED's
+users and roles needs the IAM user's ARN added.
+
+**A bucket policy that names an NGED user or role stops applying if NGED deletes and recreates that
+user or role.** Re-save the bucket policy with the same ARN to restore access. A bucket policy whose
+principal is NGED's whole account has no such dependency.
+
+**We pay for NGED's reads.** S3 bills the requests and the data transfer out of the region to the
+bucket owner, so a reader outside `eu-west-2` adds to our bill. Check Cost Explorer against the
+[cost model](../architecture/aws-costs.md) once NGED's reads start.
 
 ## See also
 

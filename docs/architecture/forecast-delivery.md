@@ -375,10 +375,10 @@ spend on the forecasts themselves instead.
 Both buckets hold data about NGED's customers, so neither is public: both are protected with
 standard S3/IAM authentication. With a single consumer this is straightforward — one authenticated
 principal, no entitlement matrix. Every tool named above supports authenticated S3 access natively.
-That "single authenticated principal" would be a dedicated IAM **user**, not a cross-account role:
-many desktop analytics tools — including the connectors that give BI tools such as Power BI access
-to S3 — have no support for AWS role-assumption; they need a plain access key and secret, which only
-an IAM user (not a role) provides.
+That single principal is NGED's own AWS account. A bucket policy on each bucket lets NGED's account
+list and read, and NGED's AWS administrator decides which NGED users and roles may read. A desktop
+analytics tool that signs in only with an access key, such as a third-party S3 connector for Power
+BI, uses an IAM user that NGED creates in NGED's account.
 
 **Two buckets, not one.** OCF shares more than the five delivery tables with NGED — there's no
 reason to withhold the NWP and raw-telemetry tables OCF's own pipeline works with day to day, and
@@ -388,9 +388,11 @@ schemas may change shape at any time, with no deprecation cycle, exactly because
 supposed to depend on them staying stable. Splitting them into a second, separately-named S3 bucket
 makes that distinction impossible to miss — a bucket name in a URI survives being pasted into a
 script or a Slack message even out of context, where a path prefix within one bucket is easier to
-skim past. The same single IAM user would read both buckets; the split is a naming/documentation
-signal, not an access-control boundary. See [Setting up the live service on
-AWS](../live_service/aws.md#step-1-create-the-s3-buckets) for the concrete bucket/IAM setup and
+skim past. NGED's account reads both buckets; the split is a naming/documentation signal, not an
+access-control boundary. See [Setting up the live service on
+AWS](../live_service/aws.md#step-1-create-the-s3-buckets) for the concrete bucket/IAM setup,
+[Granting NGED read access](../live_service/aws.md#granting-nged-read-access) for the bucket policy,
+and
 [Delivery tables](../roadmap/delivery-tables.md) for exactly which five tables are the stable
 contract.
 

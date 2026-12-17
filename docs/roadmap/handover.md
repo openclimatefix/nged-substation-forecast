@@ -36,10 +36,11 @@ explicit so we don't accidentally undo them:
 - **Changing the live forecaster is rebuild + redeploy**, auditable via image tags — no live mutable
   model registry for an operator to mis-drive.
 - **No static AWS keys for OCF's own resources** (IAM roles throughout) removes a whole class of
-  credential-expiry incidents. The two static credentials that remain sit at the boundary with NGED
-  — the NGED read-access user and the source-bucket credentials. [Workstream
+  credential-expiry incidents. The one static credential that remains sits at the boundary with
+  NGED: the access key for NGED's source bucket. NGED reads our buckets from NGED's own AWS account,
+  so we hold no credential for that access. [Workstream
   5](#5-confirm-ngeds-cloud-and-security-standards-early) checks whether NGED's standards permit
-  them.
+  the source-bucket access key.
 - **The pipeline runs end-to-end on a laptop** — the live schedules were dress-rehearsed locally
   under `dg dev` before any AWS compute existed. And the standing preference is portable application
   logic over cloud-native glue (e.g. no EventBridge rules) wherever a portable option exists.
@@ -192,9 +193,9 @@ Concrete steps:
 
 - Confirm with NGED what can run in NGED's AWS account, which network ingress and egress are
   permitted, and how NGED staff authenticate to internal web UIs.
-- Confirm whether NGED's standards permit long-lived access keys, because the NGED read-access user
-  and the source-bucket credentials both depend on them (see [Setting up the live service on
-  AWS](../live_service/aws.md)).
+- Confirm whether NGED's standards permit long-lived access keys, because the source-bucket
+  credentials depend on them, and so does any tool that reads our buckets through an IAM user in
+  NGED's account (see [Setting up the live service on AWS](../live_service/aws.md)).
 - Agree with NGED which teams own which parts of operation: the Dagster level, the operating system,
   and the AWS account. That split changes what the runbooks need to cover, and whom the game days
   train.
