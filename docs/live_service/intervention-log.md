@@ -91,7 +91,7 @@ counting the good weeks of an excluded window while discounting the bad weeks.
 | 2026-09-23 19:10 | `apt full-upgrade` on the control-plane box lost its SSH session mid-run | `infrastructure` | 15 | no | Upgrading Tailscale restarted `tailscaled`, which carried the SSH session away and left `apt` waiting on a `needrestart` prompt with nobody to answer it. Killed the stuck `needrestart` process, then finished with `dpkg --configure -a` and a `NEEDRESTART_MODE=a apt full-upgrade` inside `tmux`, so a dropped connection can no longer strand the prompt |
 | 2026-10-02 15:15 | Failed scheduled `ecmwf_ens` runs on 2026-10-01 and 2026-10-02 | `upstream-outage` | 10 | no | Both 08:30 UTC runs failed on missing values in Dynamical.org's store (the cause on 2026-10-01 is not established) and `ecmwf_ens` does not retry that failure ([#1020](https://github.com/openclimatefix/nged-substation-forecast/issues/1020)), so `ecmwf_ens_schedule`'s cron was hot-patched in the code-server container on the control-plane box until [#1022](https://github.com/openclimatefix/nged-substation-forecast/pull/1022) moves it to 10:30 UTC |
 | 2026-12-15 12:00 | `power_data_is_fresh` warned about series 32 on every hourly ingest | `upstream-outage` | 5 | yes | Series 32 last reported on 2024-09-26 and NGED's fault note reads "Analogues not working", so the maintainer approved adding it to `_SILENCED_TIME_SERIES_IDS`, as series 33 already was |
-| 2026-12-17 10:24 | The v1.0 deployment's first `ecmwf_ens` run failed | `infrastructure` | 10 | no | During the deployment, before the v1.0 period opens. Raising `default_limit` in `dagster.yaml` from 1 to 4 made Dagster 1.13.32 re-initialise the `ECMWF` pool's limit, and the insert of the existing row failed with `UniqueViolation` and then `InFailedSqlTransaction`. Fixed by setting the pool's limit explicitly with `dagster instance concurrency set ECMWF 4`; [Setting up the live service on AWS](aws.md#redeploying-new-code) now warns about it |
+| 2026-12-17 10:24 | The v1.0 deployment's first `ecmwf_ens` run failed | `infrastructure` | 10 | no | Raising `default_limit` in `dagster.yaml` from 1 to 4 made Dagster 1.13.32 re-initialise the `ECMWF` pool's limit, and the insert of the existing row failed with `UniqueViolation`. Fixed by `dagster instance concurrency set ECMWF 4`; [Setting up the live service on AWS](aws.md#redeploying-new-code) now warns about it |
 
 ## Periods covered
 
@@ -102,7 +102,7 @@ with no stated period is indistinguishable from a log nobody kept.
 |---|---|---|---|---|
 | 2026-07-15 18:00 UTC → 2026-08-14 00:00 UTC | v0.1 | 28 time series, 6-hourly `live_forecasts` on AWS | 1 | No — pre-v1.0 |
 | 2026-08-14 00:00 UTC → 2026-09-23 18:00 UTC | v0.2 | 31 time series, 6-hourly `live_forecasts` on AWS, with `live_forecasts_are_healthy` reporting on each slot | 0 | No — pre-v1.0 |
-| 2026-09-23 18:00 UTC → 2026-12-17 06:00 UTC | v0.2.1 | 31 time series, 6-hourly `live_forecasts` on AWS, under a champion retrained on corrected NGED timestamps | 4 | No — pre-v1.0 |
+| 2026-09-23 18:00 UTC → 2026-12-17 12:00 UTC | v0.2.1 | 31 time series, 6-hourly `live_forecasts` on AWS, under a champion retrained on corrected NGED timestamps | 5 | No — pre-v1.0 |
 | 2026-12-17 12:00 UTC → ongoing | v1.0 | 25 time series on AWS: daily neural-network forecasts for 16 Primaries, 6 solar farms, and 3 wind farms | 0 | Yes |
 
 Figures for the v0.2 period below are stated as of **08:00 UTC on 28 August 2026**, after that day's
