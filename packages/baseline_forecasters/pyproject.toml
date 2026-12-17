@@ -1,6 +1,6 @@
 [project]
 name = "baseline-forecasters"
-version = "0.2.1"
+version = "1.0.0"
 description = "Naive baseline forecasters that a trained model has to beat"
 readme = "README.md"
 authors = [

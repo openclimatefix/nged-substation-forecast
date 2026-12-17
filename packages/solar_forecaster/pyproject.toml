@@ -1,6 +1,6 @@
 [project]
 name = "solar_forecaster"
-version = "0.1.0"
+version = "1.0.0"
 description = "Inference of research's Solar farm neural net v1 forecast for the metered solar farms, from an exported bundle"
 readme = "README.md"
 authors = [
